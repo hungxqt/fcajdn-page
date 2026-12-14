@@ -5,11 +5,11 @@
 #   deploy/backup-app.sh [OPTIONS]
 #
 # Modes:
-#   Production (on EC2/VM):
+#   Production (on server):
 #     deploy/backup-app.sh --env-file deploy/.env.prod
 #
-#   Remote fetch from workstation (runs on EC2 over SSH, downloads & verifies locally):
-#     deploy/backup-app.sh --remote ec2-user@54.255.227.0 --ssh-key fcaj-dn.pem --env-file deploy/.env.prod
+#   Remote fetch from workstation (runs on server over SSH, downloads & verifies locally):
+#     deploy/backup-app.sh --remote deploy@your-server.example --ssh-key your-key.pem --env-file deploy/.env.prod
 #
 #   Local dev stack (docker-compose.yml):
 #     deploy/backup-app.sh --dev

@@ -1,7 +1,7 @@
 # Reverse proxy (design 11.10, 11.14): TLS termination, HTTP -> HTTPS, per-IP rate limits.
 # Files are COPYed into the image: bind mounts from the repo path do not work on Docker Desktop.
-FROM nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
-RUN apk add --no-cache openssl
+FROM nginx:1.30.8-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+RUN apk upgrade --no-cache && apk add --no-cache openssl
 # Only variables starting with PROXY_ are substituted into the template ($host etc. stay intact).
 ENV NGINX_ENVSUBST_FILTER=^PROXY_ \
     PROXY_HTTPS_PORT=443 \

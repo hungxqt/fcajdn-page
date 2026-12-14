@@ -83,6 +83,7 @@ The nginx rate limits and the health-endpoint allow-list assume nginx sees the r
 `cargo audit` and `cargo deny check` (config in `deny.toml` and `.cargo/audit.toml`; install with `cargo install --locked cargo-audit cargo-deny`).
 On Windows with MSYS2 on PATH, install them with `cargo +stable-x86_64-pc-windows-gnu install ...` from outside the repo.
 
-## CI
+## CI/CD
 
-`.github/workflows/ci.yaml`: fmt, clippy (`-D warnings`), test (PostgreSQL 17 and Mailpit service containers), cargo audit and cargo deny.
+- `.github/workflows/ci.yaml`: fmt, clippy (`-D warnings`), frontend lint/test/build, Rust test suite (PostgreSQL 17, Mailpit, MinIO), `cargo audit`, `cargo deny check`, Trivy container scan, and Playwright E2E on pull requests.
+- `.github/workflows/deploy.yml`: continuous delivery on `main` via Docker Hub (`tqhung0105/fcajdn-page`) and a self-hosted production runner (`docs/CI_CD_PIPELINE.md`).

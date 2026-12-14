@@ -41,6 +41,7 @@ esac
 
 m5_dir="deploy/artifacts/m5"
 db_url=""
+compose_file="deploy/docker-compose.prod.yml"
 env_file="deploy/.env.prod.local"
 local_profile=0
 minio_profile=0
@@ -51,6 +52,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --m5-dir) m5_dir="$2"; shift 2 ;;
     --db-url) db_url="$2"; shift 2 ;;
+    --compose-file) compose_file="$2"; shift 2 ;;
     --env-file) env_file="$2"; shift 2 ;;
     --local) local_profile=1; shift ;;
     --minio) minio_profile=1; shift ;;
@@ -62,17 +64,19 @@ while [ $# -gt 0 ]; do
 done
 
 compose_cmd() {
-  local profile=()
-  [ "$local_profile" = 1 ] && profile+=(--profile local)
-  [ "$minio_profile" = 1 ] && profile+=(--profile minio)
-  docker compose "${profile[@]}" -f deploy/docker-compose.prod.yml --env-file "$env_file" "$@"
+  local args=()
+  [ "$local_profile" = 1 ] && args+=(--profile local)
+  [ "$minio_profile" = 1 ] && args+=(--profile minio)
+  args+=(-f "$compose_file")
+  [ -n "$env_file" ] && args+=(--env-file "$env_file")
+  docker compose "${args[@]}" "$@"
 }
 
 run_psql() {
   if [ -n "$db_url" ]; then
     "${M5_PSQL_BIN:-psql}" "$db_url" -X -v ON_ERROR_STOP=1 "$@"
   else
-    [ -f "$env_file" ] || { echo "m5_gate: env file not found: $env_file (or pass --db-url)" >&2; exit 2; }
+    [ -z "$env_file" ] || [ -f "$env_file" ] || { echo "m5_gate: env file not found: $env_file (or pass --db-url)" >&2; exit 2; }
     compose_cmd run -T --rm --no-deps --entrypoint psql db-grants -X -v ON_ERROR_STOP=1 "$@"
   fi
 }
@@ -81,7 +85,7 @@ run_pg_dump() {
   if [ -n "$db_url" ]; then
     "${M5_PG_DUMP_BIN:-pg_dump}" "$db_url" "$@"
   else
-    [ -f "$env_file" ] || { echo "m5_gate: env file not found: $env_file (or pass --db-url)" >&2; exit 2; }
+    [ -z "$env_file" ] || [ -f "$env_file" ] || { echo "m5_gate: env file not found: $env_file (or pass --db-url)" >&2; exit 2; }
     compose_cmd run -T --rm --no-deps --entrypoint pg_dump db-grants "$@"
   fi
 }

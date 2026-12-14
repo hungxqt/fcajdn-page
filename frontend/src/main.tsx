@@ -18,7 +18,7 @@ import './styles/lab-checklist.css';
 import './styles/directory.css';
 import './styles/polls.css';
 import { registerWave5WebComponents } from './web-components';
-import { appRoutes } from './App';
+import { appRoutes } from './routes';
 
 registerWave5WebComponents();
 
