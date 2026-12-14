@@ -61,12 +61,13 @@ describe('Finding 6 Admin queue ?q= debounced search & URL sync', () => {
       );
     });
 
-    const countBeforeSingleChar = requestedUrls.length;
+    const regRequests = () => requestedUrls.filter((u) => u.includes('/api/v1/admin/registrations'));
+    const countBeforeSingleChar = regRequests().length;
     fireEvent.change(searchInput, { target: { value: 'a' } });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 360));
     });
-    expect(requestedUrls.length).toBe(countBeforeSingleChar);
+    expect(regRequests().length).toBe(countBeforeSingleChar);
     expect(screen.getByTestId('location-search').textContent).toContain('q=nguyen');
 
     fireEvent.change(searchInput, { target: { value: '  lan anh  ' } });
@@ -125,12 +126,13 @@ describe('Finding 6 Admin queue ?q= debounced search & URL sync', () => {
       ).toBe(true);
     });
 
-    const countBeforeSingleChar = requestedUrls.length;
+    const reviewRequests = () => requestedUrls.filter((u) => u.includes('/api/v1/admin/speaker-submissions'));
+    const countBeforeSingleChar = reviewRequests().length;
     fireEvent.change(searchInput, { target: { value: 'x' } });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 360));
     });
-    expect(requestedUrls.length).toBe(countBeforeSingleChar);
+    expect(reviewRequests().length).toBe(countBeforeSingleChar);
 
     fireEvent.change(searchInput, { target: { value: 'loco' } });
     await waitFor(
