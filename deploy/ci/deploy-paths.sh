@@ -40,6 +40,7 @@ if [ "$(git rev-parse "$base")" = "$(git rev-parse "$head")" ]; then
   exit 0
 fi
 
+changed_files="$(git diff --no-renames --name-only "$base" "$head")"
 matched=0
 while IFS= read -r f; do
   [ -n "$f" ] || continue
@@ -47,6 +48,6 @@ while IFS= read -r f; do
     echo "  deployable change: $f" >&2
     matched=1
   fi
-done < <(git diff --name-only "$base" "$head")
+done <<< "$changed_files"
 
 if [ "$matched" = 1 ]; then echo true; else echo "no backend/frontend source changes in ${base}..${head}" >&2; echo false; fi

@@ -257,7 +257,8 @@ jobs:
 
           update_nginx=false
           if [ "$deploy" = "true" ] && [ -n "$last" ] && git cat-file -e "${last}^{commit}" 2>/dev/null; then
-            if ! git diff --quiet "$last" "$SHA" -- deploy/nginx; then
+            nginx_changed="$(git diff --no-renames --name-only "$last" "$SHA" -- deploy/nginx)"
+            if [ -n "$nginx_changed" ]; then
               update_nginx=true
             fi
           fi
