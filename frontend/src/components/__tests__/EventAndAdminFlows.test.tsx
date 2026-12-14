@@ -42,8 +42,8 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
             title: 'Rust Conf Vietnam',
             description: 'Annual Rust conference.',
             status: 'published',
-            starts_at: '2026-12-10T02:00:00Z',
-            ends_at: '2026-12-10T09:00:00Z',
+            starts_at: '2099-12-10T02:00:00Z',
+            ends_at: '2099-12-10T09:00:00Z',
             timezone: 'Asia/Ho_Chi_Minh',
             location: {
               type: 'in_person',
@@ -57,7 +57,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
             registration_closes_at: null,
             speaker_application_window: {
               enabled: true,
-              closes_at: '2026-12-05T00:00:00Z',
+              closes_at: '2099-12-05T00:00:00Z',
               is_open: true,
             },
             speaker_materials_closes_at: null,
@@ -169,7 +169,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
               id: 'ev-1',
               title: 'Rust Conf Vietnam',
               status: 'published',
-              starts_at: '2026-12-10T02:00:00Z',
+              starts_at: '2099-12-10T02:00:00Z',
             },
             applicant: {
               id: 'user-2',
@@ -238,7 +238,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
               id: 'ev-1',
               title: 'Rust Conf Vietnam',
               status: 'published',
-              starts_at: '2026-12-10T02:00:00Z',
+              starts_at: '2099-12-10T02:00:00Z',
             },
             applicant: {
               id: 'user-2',

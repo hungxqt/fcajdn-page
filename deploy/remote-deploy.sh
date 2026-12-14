@@ -9,7 +9,7 @@
 #
 # Options:
 #   --host HOST          Remote server IP/hostname (or DEPLOY_HOST)
-#   --user USER          SSH username (or DEPLOY_USER, default: ec2-user)
+#   --user USER          SSH username (or DEPLOY_USER, default: deploy)
 #   --key PATH           SSH private key file (or DEPLOY_SSH_KEY)
 #   --port PORT          SSH port (or DEPLOY_SSH_PORT, default: 22)
 #   --remote-dir DIR     Remote compose working dir (or DEPLOY_REMOTE_DIR, default: fcajdn-page)
@@ -76,7 +76,7 @@ keep_images="${DEPLOY_KEEP_IMAGES:-}"
 
 load_local_cfg
 
-user="${user:-ec2-user}"
+user="${user:-deploy}"
 ssh_port="${ssh_port:-22}"
 remote_dir="${remote_dir:-fcajdn-page}"
 remote_env_file="${remote_env_file:-deploy/.env.prod}"

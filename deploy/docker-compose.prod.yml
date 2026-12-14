@@ -28,7 +28,7 @@ x-logging: &logging
     max-file: "5"
 
 x-app: &app
-  image: event-platform:${IMAGE_TAG:-local}
+  image: ${APP_IMAGE:-event-platform:${IMAGE_TAG:-local}}
   restart: unless-stopped
   logging: *logging
   security_opt: ["no-new-privileges:true"]
@@ -155,7 +155,7 @@ services:
 
   # Optional bundled MinIO S3 storage (`STORAGE_PROVIDER=minio` / `--profile minio`).
   minio:
-    image: cgr.dev/chainguard/minio@sha256:634c989a2f1029162fc2676c263caa181213b9410449968532f750a6fb77532d
+    image: cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e
     profiles: ["minio"]
     restart: unless-stopped
     logging: *logging
@@ -183,7 +183,7 @@ services:
       retries: 12
 
   minio-init:
-    image: cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
+    image: cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e
     profiles: ["minio"]
     restart: "no"
     logging: *logging

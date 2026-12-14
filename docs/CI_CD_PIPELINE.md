@@ -1,215 +1,215 @@
-# CI/CD Pipeline Design
+# CI/CD Pipeline Architecture
 
-Status: implemented (`.github/workflows/ci.yaml`, `.github/workflows/deploy.yml`, `deploy/ci/`).
-Target: one production EC2 host `fcaj-dn` (`i-0f0da11782d288ea6`, ap-southeast-1, Amazon Linux 2023, x86_64)
-running the Docker Compose stack from `deploy/docker-compose.prod.yml`.
+This document defines the continuous integration (`.github/workflows/ci.yaml`), cache maintenance (`.github/workflows/cache-warm.yml`, `.github/workflows/cache-cleanup.yml`), and continuous delivery (`.github/workflows/deploy.yml`) architecture for `event_platform`.
 
-## 1. Goals and rules
+## 1. CI and CD Responsibilities
 
-| # | Rule |
-|---|------|
-| G1 | Every push to `main` runs the full CI (fmt, clippy, full test suite, frontend lint/test/build, audit, image scan). PRs targeting `main` run the full applicable test suite; PRs to other branches run Rust unit tests only (§3.1). |
-| G2 | **Build + deploy happen only when backend or frontend source changed** since the last successful deploy (§3). Docs, tests, CI and deploy-script-only pushes never build or deploy. |
-| G3 | Nothing deploys unless CI for that exact commit is green. |
-| G4 | No long-lived cloud credentials in GitHub; no SSH keys in CI; no inbound SSH needed on the host. |
-| G5 | The server never gets source code; it only receives a compiled image + `deploy/` runtime scripts (same contract as `deploy/remote-deploy.sh`). |
-| G6 | Reuse `deploy/release.sh` unchanged: migrations, grant hardening, `doctor`, rolling restart and smoke tests stay in one place for manual and automated releases. |
-| G7 | One deploy at a time; rollbacks are one click. |
+| Workflow | Trigger | Runner | Responsibility |
+|---|---|---|---|
+| **CI** (`ci.yaml`) | `pull_request` | GitHub-hosted (`ubuntu-latest`) | Path classification (`deploy/ci/ci-paths.sh`), `cargo fmt`, `cargo clippy`, TypeScript binding drift check, frontend lint/test/build (`npm ci --ignore-scripts`), Rust unit/integration/migration/E2E tests, `cargo audit`, `cargo deny check`, Docker image build and Trivy vulnerability/secret scan, Playwright browser E2E. |
+| **Cache Warm** (`cache-warm.yml`) | `push` to `main` (manifests/CI), weekly cron, manual | GitHub-hosted (`ubuntu-latest`) | Pre-warms `rust-tests` and `clippy` caches on `main` for pull requests. |
+| **Cache Cleanup** (`cache-cleanup.yml`) | `pull_request_target` (`closed`) | GitHub-hosted (`ubuntu-latest`) | Deletes closed pull request caches (`refs/pull/<pr>/merge`). |
+| **CD** (`deploy.yml`) | `push` to `main`, `workflow_dispatch` (`main` only) | Self-hosted (`plan`, `deploy`) + GitHub-hosted (`build`) | Evaluates deployment necessity against persistent server state, builds and pushes the application image to Docker Hub, pulls by digest on the production host, executes migrations/hardening/doctor/rollout/smoke checks, records state atomically, and prunes old images. |
 
-## 2. Architecture
+CI jobs run exclusively on GitHub-hosted runners. Pull Request CI jobs must never run on the production self-hosted runner.
+
+## 2. Target Delivery Flow
 
 ```mermaid
 flowchart LR
-  dev[pull request] --> ci[CI workflow<br/>fmt · clippy · tests · frontend · audit]
-  ci -- "merge to main<br/>(push, CI not repeated)" --> plan
+  pr[Pull Request] --> ci[CI workflow<br/>ubuntu-latest]
+  ci -- "merge to main" --> plan
   subgraph deploy.yml
-    plan[plan<br/>diff vs last deployed SHA] -- "src changed" --> build
-    plan -. "no src change" .-> stop((stop))
-    build[build<br/>docker buildx → ECR] --> dep
-    dep[deploy<br/>env: production] --> rec[record SHA<br/>SSM Parameter]
+    plan["plan<br/>[self-hosted, linux, production]<br/>diff vs server state"] -- "source changed" --> build
+    plan -. "no deployable change" .-> skip((stop))
+    build["build<br/>ubuntu-latest<br/>Buildx -> Docker Hub"] --> deploy
+    deploy["deploy<br/>[self-hosted, linux, production]<br/>env: production"]
   end
-  build -- push --> ecr[(ECR<br/>fcaj-dn/event-platform)]
-  dep -- "bundle deploy/" --> s3[(S3<br/>fcaj-dn-cicd-…)]
-  dep -- "SSM Run Command" --> ec2
-  subgraph ec2[EC2 fcaj-dn]
-    agent[SSM agent] --> apply[deploy/ci/ec2-apply.sh]
-    apply -- pull --> ecr
-    apply --> rel[deploy/release.sh --no-build]
-    rel --> stack[compose: proxy · api · worker · postgres]
-  end
-  s3 --> apply
+  build -- "push tag + digest" --> hub[(Docker Hub<br/>tqhung0105/fcajdn-page)]
+  deploy -- "pull by digest" --> hub
+  deploy -- "read/write state" --> state[(Server State File)]
+  deploy -- "reuse stack" --> compose[Docker Compose<br/>event-platform-prod]
 ```
 
-### 2.1 Stages
+## 3. Runner Responsibilities and Prerequisites
 
-| Stage | Where | What | AWS identity |
-|-------|-------|------|--------------|
-| **CI** (`ci.yaml`) | GitHub runner | `changes` (classifies a PR's files, §3.1), then fmt, clippy, library unit tests on non-main PRs or the full `Test` job (`cargo test --workspace`) with Postgres/Mailpit/MinIO on main PRs and pushes, frontend lint/test/build (`npm ci --ignore-scripts`), `cargo audit`/`cargo deny`, and `container-security` Trivy image scan on main PRs and pushes; third-party `uses:` pinned to 40-char SHAs with `persist-credentials: false` (plus Dependabot) | none |
-| **plan** | GitHub runner | resolve target commit (must be on `main`), read last deployed SHA from SSM Parameter Store, run `deploy/ci/deploy-paths.sh` | `fcaj-dn-gha-build` (OIDC, `ref:refs/heads/main`) |
-| **build** | GitHub runner | `docker buildx` the existing multi-stage `Dockerfile` for `linux/amd64`, push `…/fcaj-dn/event-platform:<sha12>`; skipped if the tag already exists (re-runs, rollbacks) | `fcaj-dn-gha-build` |
-| **deploy** | GitHub runner → EC2 | tar `deploy/` runtime files → S3, `ssm send-command` → host runs `deploy/ci/ec2-apply.sh` as `ec2-user`; full host log streamed back from S3 | `fcaj-dn-gha-deploy` (OIDC, `environment:production` only) |
-| **record** | GitHub runner | write the deployed full SHA to `/fcaj-dn/prod/deployed-sha` | `fcaj-dn-gha-deploy` |
+### 3.1 GitHub-Hosted Runners (`ubuntu-latest`)
+- Execute all CI checks on pull requests (formatting, Clippy, frontend tests/build, unit/integration/migration tests, security scans, Trivy scan, Playwright E2E).
+- Execute `deploy.yml` `build` job: builds `Dockerfile` for `linux/amd64` with Docker Buildx, reuses GitHub Actions build cache (`type=gha,scope=event-platform`), pushes to Docker Hub, and emits the exact image tag and `sha256` digest.
 
-On the host, `ec2-apply.sh` logs in to ECR with the instance role, pulls the image, retags it
-`event-platform:<sha12>`, logs out, runs `deploy/release.sh --no-build --image-tag <sha12>` and keeps the
-3 most recent app images for rollback.
+### 3.2 Production Self-Hosted Runner
+- Installed directly on the production Linux server with labels:
+  ```yaml
+  runs-on: [self-hosted, linux, production]
+  ```
+- Executes `deploy.yml` `plan` (evaluates path changes against persistent server state) and `deploy` (uses GitHub Environment `production`).
+- Does not rebuild application images and does not use SSH, AWS SSM Run Command, or an intermediary deployment host.
 
-## 3. Change detection ("only backend + frontend source")
+**Server prerequisites:**
+- Linux host with Docker Engine and Docker Compose v2 (`docker compose`).
+- GitHub Actions self-hosted runner service running under a user with Docker socket access and read/write permissions to `DEPLOY_DIR`.
+- Bash, `git`, `curl`, `jq` or `python3`, and `sha256sum` or `shasum`.
+- Pre-initialized Compose stack (`event-platform-prod`) and persistent volumes/configurations inside `DEPLOY_DIR`.
 
-The `deploy` decision diffs **target commit vs. last successfully deployed commit** (not just the
-last push). That way a batch of pushes, a failed deploy, or a CI run that finished out of order can't
-silently drop a change.
+## 4. Path-Based Change Detection
 
-| Triggers build + deploy | Never triggers on its own |
+### 4.1 CI Path Filtering (`deploy/ci/ci-paths.sh`)
+`ci.yaml` runs `deploy/ci/test-ci-paths.sh` and `deploy/ci/ci-paths.sh` in the `changes` job to toggle `rust`, `frontend`, and `image` job groups (failing closed to all groups on empty lists, `>= 3000` paths, or unclassified files).
+
+### 4.2 CD Path Filtering (`deploy/ci/deploy-paths.sh`)
+`plan` diffs `<last_deployed_sha>..<target_sha>` via `deploy/ci/deploy-paths.sh`. A build and deploy run only when files shipped inside the application image change:
+
+| Triggers build + deploy | Skipped at `plan` (unless `force=true` or rollback) |
 |---|---|
-| `src/**`, `migration/**` | `docs/**`, `*.md` |
-| `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml` | `tests/**`, `tests_e2e/**`, `**/__tests__/**`, `*.test.ts(x)`, `*.spec.ts(x)` |
-| `config/production.yaml`, `Dockerfile`, `.dockerignore` | `.github/**`, `deploy/**`, `examples/**` |
-| `frontend/src/**`, `frontend/public/**`, `frontend/index.html` | `config/development.yaml`, `config/test*.yaml` |
-| `frontend/package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig*.json` | `frontend/eslint.config.js` |
+| `src/**`, `migration/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml` | `docs/**`, `*.md`, `.agents/**`, `.claude/**` |
+| `config/production.yaml`, `Dockerfile`, `.dockerignore` | `tests/**`, `tests_e2e/**`, `**/__tests__/**`, `*.test.ts(x)`, `*.spec.ts(x)` |
+| `frontend/src/**`, `frontend/public/**`, `frontend/index.html` | `.github/**`, `deploy/**`, `examples/**` |
+| `frontend/package.json`, `frontend/package-lock.json`, `frontend/vite.config.ts`, `frontend/tsconfig*.json` | `config/development.yaml`, `config/test*.yaml`, `frontend/eslint.config.js` |
 
-Build manifests, the Dockerfile and `config/production.yaml` count as backend/frontend source because
-they change the shipped image. The list lives in one place: `deploy/ci/deploy-paths.sh`.
+Parity between `deploy/ci/deploy-paths.sh` (`is_deployable`) and `deploy/ci/ci-paths.sh` (`is_image_input`) is enforced by `deploy/ci/test-ci-paths.sh`.
 
-### 3.1 CI path filtering (pull requests only)
+When `deploy/nginx/**` changes alongside an eligible app deployment, `plan` sets `update_nginx=true` so `deploy` updates the proxy image before reloading Nginx. When `deploy/postgres/harden.sql` changes, `deploy` replays it idempotently during grant hardening.
 
-`ci.yaml` starts with a `changes` job. On a pull request it lists the PR's files through the GitHub API
-and runs `deploy/ci/ci-paths.sh`, which turns three job groups on or off. The jobs then use
-`needs: changes` and `if: needs.changes.outputs.<group> == 'true'`. A job skipped this way is reported
-as skipped, which counts as passed for required status checks (unlike a workflow-level `paths:` filter,
-which would leave required checks pending forever).
+## 5. Docker Hub Image Naming and Tagging
 
-| Group | Jobs | Runs when the PR changes |
+- **Repository:** `tqhung0105/fcajdn-page`
+- **Primary immutable tag:** `<sha12>` (first 12 characters of the full 40-character target commit SHA).
+- **Convenience tag (`latest`):** Published only on forward releases from `main`. Never overwritten during rollbacks or pinned historical `workflow_dispatch` deployments.
+- **Image reuse:** Before building, `build` checks `docker buildx imagetools inspect tqhung0105/fcajdn-page:<sha12>`. When an immutable commit-tagged image already exists on Docker Hub, the build is skipped, its digest is reused, and `:latest` is updated (via `imagetools create --prefer-index=false`) only if `publish_latest=true`.
+- **OCI metadata & hardening:** Builds pass `BUILD_SHA=<sha12>`, `provenance: false`, `sbom: false`, and attach labels `org.opencontainers.image.revision=<full_sha>` and `org.opencontainers.image.source=<repo_url>`.
+- **Authoritative reference:** `build` passes `image_tag`, `image_digest` (`sha256:...`), and `image_ref` (`tqhung0105/fcajdn-page:<sha12>@sha256:...`) to `deploy`. The `deploy` job cannot start if `build` or push fails, pulls explicitly by `@<digest>`, verifies `RepoDigests` and `org.opencontainers.image.revision`, and tags `<sha12>` locally for retention tracking.
+
+## 6. Required GitHub Actions Secrets and Variables
+
+### 6.1 Secrets
+| Name | Scope | Purpose |
 |---|---|---|
-| `rust` | Format, Clippy, Unit tests or Test (full suite), Dependency audit | `src/**`, `migration/**`, `tests/**`, `tests_e2e/**`, `examples/**`, `config/**`, Cargo manifests/lock, `rust-toolchain.toml`, `.cargo/**`, `deny.toml`; the deploy files the Rust tests read (`deploy/postgres/**`, `deploy/nginx/**`, `deploy/monitoring/**`, `deploy/docker-compose.prod.yml`, `deploy/.env.prod.example`); and the frontend build-contract files the Rust e2e tests read (`frontend/index.html`, `package.json`, `tsconfig*.json`, `vite.config.ts`) |
-| `frontend` | Frontend lint, test, build | anything under `frontend/**` |
-| `image` | Container security scan (Docker build + Trivy), on PRs targeting `main` and pushes to `main` | what ends up in the production image: the same list as the deploy decision in §3 (kept identical by `deploy/ci/test-ci-paths.sh`), plus `.trivyignore.yaml` |
+| `DOCKERHUB_USERNAME` | Repository Secret | Docker Hub username used by `build` on `ubuntu-latest`. |
+| `DOCKERHUB_TOKEN` | Repository Secret | Docker Hub access token (Read & Write) used only by `build` on `ubuntu-latest`. Never exposed to the production runner. |
+| `DOCKERHUB_PULL_USERNAME` | `production` Environment Secret *(optional if public)* | Separate Docker Hub username for read-only pulls in `deploy`. |
+| `DOCKERHUB_PULL_TOKEN` | `production` Environment Secret *(optional if public)* | Separate read-only Docker Hub access token for `deploy`. |
 
-PRs to integration and other non-main branches run `cargo test --workspace --lib` without database or object-storage services. This keeps quick feedback on Rust unit tests while deferring the 314-test `tests_e2e` target and the 660-test database-backed `tests/mod.rs` suite until a PR targets `main` or CI runs on `main`. PRs targeting `main` run the complete workspace suite with Postgres, Mailpit and MinIO. The production image build and Trivy scan are also deferred to main-targeting PRs and pushes to `main`; the production merge/deploy gate therefore retains both checks.
+### 6.2 Variables
+Configure deployment path variables at **Repository** level so both `plan` and `deploy` can read them:
 
-Rules that keep this safe:
-- **CI runs on pull requests only**; a merge to `main` is deployed without re-running it, so branch protection must require the PR checks (a PR into `main` runs the full suite and the image scan).
-- **Fail closed**: an empty or unreadable file list, 3000 or more files, or any path that is not classified runs everything. Only docs, agent notes, `deploy/` tooling CI does not exercise, and `deploy.yml` can leave groups off.
-- Editing `.github/workflows/ci.yaml` or the classifier itself switches no job group on; the `changes` job still runs the classifier self-test on every PR.
-- The classifier has a self-test (`deploy/ci/test-ci-paths.sh`) that runs in the `changes` job on every PR, including a parity check against `deploy/ci/deploy-paths.sh`.
-- Dependency audit only runs on Rust changes in a PR; new advisories on untouched dependencies are only caught by the next PR that changes Rust (CI does not run on `main`).
+| Name | Scope | Default | Purpose |
+|---|---|---|---|
+| `DEPLOY_DIR` | Repository Variable *(required)* | — | Existing deployment directory on the production server (absolute or `~/...`, strictly outside `GITHUB_WORKSPACE`). |
+| `DEPLOY_COMPOSE_FILE` | Repository Variable *(optional)* | `docker-compose.local.yml` | Compose file path relative to `DEPLOY_DIR` (or absolute path inside `DEPLOY_DIR`). |
+| `DEPLOY_ENV_FILE` | Repository Variable *(optional)* | *(unset)* | Optional `--env-file` path relative to `DEPLOY_DIR` (required if using `deploy/docker-compose.prod.yml` without inline env vars). |
+| `DEPLOY_STATE_FILE` | Repository Variable *(optional)* | `${DEPLOY_DIR}/.deploy-state/production.json` | Persistent deployment state file path outside `GITHUB_WORKSPACE`. |
+| `DEPLOY_STORAGE_PROVIDER` | Repository Variable *(optional)* | Auto-detected (`minio` / `s3`) | Explicit storage mode override (`s3` or `minio`). |
+| `DEPLOY_BASE_URL` | Repository Variable *(optional)* | `https://localhost:<proxy_443_port>` | Base URL passed to `deploy/smoke.sh`. |
+| `DEPLOY_KEEP_IMAGES` | Repository Variable *(optional)* | `3` (minimum enforced `3`) | Number of distinct application image IDs retained locally (current + at least 2 previous). |
+| `BACKUP_BEFORE_DEPLOY` | Repository Variable *(optional)* | `false` | Set `true` to force a pre-migration `pg_dump` even on non-maintenance deployments. |
+| `M5_GATE_MODE` | Repository Variable *(optional)* | `auto` | Set `always` to force `deploy/m5_gate.sh verify` before migrations. |
+| `SMOKE_RUN_STORAGE_PROBE` | Repository Variable *(optional)* | `0` | Set `1` to run `task submission_file_cleanup` storage probe inside `deploy/smoke.sh`. |
+| `PUBLIC_URL` | Repository / Environment Variable *(optional)* | — | Display URL for GitHub Environment `production`. |
 
-Typical effect: a frontend-only change runs Frontend; a backend Rust PR to an integration branch runs Format, Clippy, Unit tests and Dependency audit; a PR to `main` runs the full applicable suite and image scan. Docs-only PRs run no build jobs.
+## 7. Deployment Directory and Compose Contract
 
-Additional guards in `plan`:
-- target older than the deployed commit (a later run already shipped it) → skip;
-- unknown/empty last SHA → full deploy;
-- the target must be reachable from `main`.
+### 7.1 Initial Manual Deployment Contract
+The production host is initialized manually from the standalone deployment package containing:
+- `docker-compose.local.yml`
+- `deploy/postgres/`
+- `deploy/nginx/`
 
-Changes to `deploy/` are synced to the host on the next app deploy. On each CI deploy,
-`deploy/ci/ec2-apply.sh` builds the proxy image on EC2 from the synced `deploy/nginx` before calling
-`deploy/release.sh --no-build`. The release reuses the existing custom Postgres image and still
-replays the synced `deploy/postgres/harden.sql`. With MinIO storage, the release runs the
-`minio-init` Compose service again.
+The Compose project name is fixed to `event-platform-prod`. Persistent data lives in named Docker volumes (`pgdata`, `miniodata`, `proxy_certs`, `proxy_public_certs`), while runtime credentials and TLS settings remain solely on the server.
 
-## 4. Triggers
+### 7.2 Required Compose Configuration for Automated CD
+Automated deployments reuse the existing `event-platform-prod` stack and never regenerate or overwrite `docker-compose.local.yml`, `.env*`, TLS certificates, or volumes.
 
-| Trigger | Behaviour |
-|---|---|
-| A `push` to `main` (a merged pull request) | plan → (build → deploy) if §3 matches. CI is **not** run again on `main`; the pull request's checks are the gate, so keep branch protection requiring them and an up-to-date branch |
-| Pull request runs | CI only; the Deploy workflow does nothing |
-| **Actions → Deploy → Run workflow** (`workflow_dispatch`, `main` only) | `ref` = commit to deploy (empty = `main` HEAD). Older commit = **rollback** (always deploys). `maintenance` = `release.sh --maintenance`. `force` = deploy even with no source change. |
+To support dynamic SHA tags and digest pinning without hardcoding `:latest`, the target server's Compose configuration (`docker-compose.local.yml`) must configure all application services (`api`, `worker`, `scheduler`, `migrate`, `doctor`) using the shared `x-app` anchor:
 
-Concurrency group `deploy-production` serializes deploys and never cancels a running one.
-
-## 5. Security model
-
-- **GitHub → AWS via OIDC only.** Two roles, both trusted only for `hungxqt/fcajdn-page`
-  (immutable-ID subject `repo:hungxqt@75252773/fcajdn-page@1456616273:…` and the plain form):
-  - `fcaj-dn-gha-build`: `ref:refs/heads/main` → ECR push to one repository, read one SSM parameter.
-  - `fcaj-dn-gha-deploy`: `environment:production` → `ssm:SendCommand` limited to the one instance
-    and `AWS-RunShellScript`, put/delete `bundles/*`, read `ssm-output/*`, read/write one parameter.
-- **GitHub environment `production`**: deployments allowed only from `main`. Add required reviewers
-  there if a human approval gate is wanted later; the workflow needs no change.
-- **EC2 instance role `fcaj-dn-ec2-role`** (profile `fcaj-dn-ec2-profile`): `AmazonSSMManagedInstanceCore`,
-  ECR pull from the one repository, `s3:GetObject bundles/*`, `s3:PutObject ssm-output/*`.
-  IMDSv2 is required on the instance.
-- **No secrets in CI.** App secrets stay in `deploy/.env.prod` on the host; the bundle never carries
-  `.env*`, backups or M5 artifacts. ECR login on the host is logged out right after the pull.
-- **ECR**: immutable tags, scan on push, AES-256; lifecycle keeps 20 images, drops untagged after 1 day.
-- **S3 `fcaj-dn-cicd-493499579600`**: public access blocked, SSE-S3, TLS-only bucket policy,
-  objects expire after 30 days; bundles are deleted after each run.
-- Port 22 on the security group is no longer needed by CI/CD (manual `remote-deploy.sh` still uses it).
-
-## 6. Configuration inventory
-
-GitHub repository variables (no secrets are required):
-
-| Variable | Value |
-|---|---|
-| `AWS_REGION` | `ap-southeast-1` |
-| `AWS_BUILD_ROLE_ARN` | `arn:aws:iam::493499579600:role/fcaj-dn-gha-build` |
-| `AWS_DEPLOY_ROLE_ARN` | `arn:aws:iam::493499579600:role/fcaj-dn-gha-deploy` |
-| `ECR_REPOSITORY` | `fcaj-dn/event-platform` |
-| `DEPLOYED_SHA_PARAM` | `/fcaj-dn/prod/deployed-sha` |
-| `ARTIFACT_BUCKET` | `fcaj-dn-cicd-493499579600` |
-| `EC2_INSTANCE_ID` | `i-0f0da11782d288ea6` |
-| `DEPLOY_USER` / `DEPLOY_REMOTE_DIR` / `DEPLOY_ENV_FILE` | `ec2-user` / `fcajdn-page` / `deploy/.env.prod` |
-| `DEPLOY_STORAGE_PROVIDER` *(optional)* | `minio` or `s3`; unset = `STORAGE_PROVIDER` from the host env file |
-| `DEPLOY_BASE_URL` *(optional)* | smoke-test base URL; unset = `release.sh` probes localhost |
-| `PUBLIC_URL` *(optional)* | shown as the environment URL in GitHub |
-
-AWS resources (all tagged `project=fcaj-dn`): ECR repo, S3 bucket, SSM parameter, IAM roles
-`fcaj-dn-ec2-role`, `fcaj-dn-gha-build`, `fcaj-dn-gha-deploy`, instance profile `fcaj-dn-ec2-profile`,
-existing OIDC provider `token.actions.githubusercontent.com`.
-
-## 7. Operations
-
-**Normal release**: merge to `main`. CI runs, and if source changed, the image is built and deployed.
-Track it in Actions → Deploy; the job summary shows the plan and the deployed SHA.
-
-**Migration needing stop-then-migrate**: the automatic run fails safely in `release.sh` (it refuses
-non-backward-compatible migrations without `--maintenance`). Re-run with
-Actions → Deploy → Run workflow, `maintenance = true`. See `docs/runbooks/release.md` §2.
-
-**Curated-registration release (Phase 1 wipe + Phase 2 contraction):** merging it to `main` auto-triggers this workflow, and `release.sh` fails closed for `m20261120_123145_curated_registration_phase1` and `m20261122_141653_curated_registration_phase2_contract` without `--maintenance` (expected red run, nothing is stopped or migrated). The production cutover is manual with `maintenance = true` after a verified backup, with `EVENT_DATA_WIPE_CONFIRM=yes` set in the host env file for that one release: `docs/runbooks/release.md` §4 and `docs/improvements/curated-registration/release-checklist.md`. Rollback is restore from backup; down migrations are forward-only.
-
-**Rollback (code only)**: Run workflow with `ref = <previous good SHA>`. The app image is reused
-from ECR when available, and EC2 builds the proxy from that ref's synced files. Schema rollbacks
-still follow `docs/runbooks/release.md` §3.2.
-
-**Infra image changes**: Use `deploy/remote-deploy.sh --with-infra` from a workstation for changes
-that require rebuilding the custom Postgres image. The flag builds and transfers both the
-Postgres and proxy images, so it also ships a rebuilt proxy when deploying nginx changes through
-the manual path.
-
-**Direct operator SSH access (`fcaj-dn` host, env updates & live inspection):**
-```bash
-ssh -i fcaj-dn.pem ec2-user@54.255.227.0
+```yaml
+x-app: &app
+  image: tqhung0105/fcajdn-page:${IMAGE_TAG:-latest}
 ```
-- `fcaj-dn.pem` stays local only (`*.pem` is excluded by `.gitignore`, never committed).
-- Production Compose directory on the host: `~/fcajdn-page`
-- Production environment file on the host: `~/fcajdn-page/deploy/.env.prod` (keep permissions `0600`, use strict `KEY=VALUE` lines with no spaces around `=`, and copy a timestamped `0600` backup to `~/fcajdn-page/deploy/backups/` before editing).
-- Live stack check over SSH: `cd ~/fcajdn-page && docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'`
-- This same host/key pair is used by manual [`deploy/remote-deploy.sh`](../deploy/remote-deploy.sh) (via flags or git-ignored `deploy/.env.remote.local`) and remote backups ([`deploy/backup-app.ps1`](../deploy/backup-app.ps1), [`deploy/backup-app.sh`](../deploy/backup-app.sh)).
 
-**Debugging a failed deploy**: the job log has the full host stdout/stderr. The raw output is also in
-`s3://fcaj-dn-cicd-493499579600/ssm-output/<command-id>/` and in Systems Manager → Run Command history.
+During deployment, `deploy.yml` exports `IMAGE_TAG=<sha12>@sha256:<digest>` (and `APP_IMAGE=tqhung0105/fcajdn-page:<sha12>@sha256:<digest>` for `deploy/docker-compose.prod.yml` compatibility) and validates via `docker compose --profile tools config --format json` that every application service resolves to the exact target digest before modifying any containers. If a Compose file still hardcodes `:latest`, deployment fails closed before touching the stack.
 
-**SSM agent offline** (the deploy preflight fails): check the instance still has `fcaj-dn-ec2-profile`,
-then `sudo systemctl restart amazon-ssm-agent` on the host.
+*Note for standalone package transition:* Before enabling automated CD against a host initialized with an older standalone package that hardcoded `image: tqhung0105/fcajdn-page:latest`, update `x-app.image` in the host's `docker-compose.local.yml` (and the standalone package template in the subsequent packaging phase) to `tqhung0105/fcajdn-page:${IMAGE_TAG:-latest}`.
 
-## 8. Known limits / follow-ups
+## 8. Subsequent Automated Deployment Flow
 
-- Rust release builds start cold on each GitHub runner, because the Dockerfile's cargo cache mounts are not
-  persisted. The frontend and dependency layers are cached via the `gha` cache. If build time matters,
-  add `reproducible-containers/buildkit-cache-dance` or a self-hosted/larger runner.
-- A deploy restarts containers on a single host. It is zero-downtime only for backward-compatible migrations,
-  same as manual `release.sh`.
-- CI deploys rely on a prebuilt custom Postgres image (§7).
+All deployment steps execute inline as named Bash steps in `.github/workflows/deploy.yml`:
 
-## 9. Release Image Hardening & Registry Publishing
+1. **Validate deployment environment:** Validate inputs/digests, Docker Engine, Docker Compose v2, `DEPLOY_DIR`, `COMPOSE_FILE`, optional `ENV_FILE`, storage mode, and retention count.
+2. **Resolve current deployment state:** Load current recorded state (or container fallback) and verify an older queued run cannot overwrite a newer deployed commit.
+3. **Authenticate to Docker Hub:** If `DOCKERHUB_PULL_USERNAME`/`DOCKERHUB_PULL_TOKEN` are set, authenticate into an isolated temporary `DOCKER_CONFIG` directory.
+4. **Pull and verify application image:** Pull `tqhung0105/fcajdn-page@<digest>`, verify `RepoDigests` and `org.opencontainers.image.revision`, tag `<sha12>`, and verify Compose service image resolution.
+5. **Check pending migrations:** Start `postgres` (and `minio` / `proxy-certs` if stopped or missing) without recreating healthy infrastructure containers; check `seaql_migrations` for pending non-backward-compatible migrations (`M1..M5`, `m20261401..m20261402`, curated Phase 1/2) and fail closed unless `maintenance=true`. On rollback, verify already-applied incompatible migrations are absent from the database before proceeding.
+6. **Prepare maintenance mode:** When `maintenance=true`, stop `api`, `worker`, and `scheduler`, verify zero running app containers, and poll `pg_stat_activity` until zero `app_runtime`/`app_queue` sessions remain.
+7. **Create and verify database backup:** When `maintenance=true` (or `BACKUP_BEFORE_DEPLOY=true`) and `public.events` exists, create a `pg_dump -Fc` backup in `${DEPLOY_DIR}/deploy/backups`, verify non-empty TOC containing `TABLE public events`, write `.sha256`, and run `deploy/m5_gate.sh verify` if required.
+8. **Run database migrations:** Run `migrate` (`--pull never`), and initialize `loco_queue.pg_loco_queue` via `worker` on cold databases.
+9. **Apply database grants:** Run `db-grants` and replay `deploy/postgres/harden.sql` as `app_owner`, and record the pre-release backup row in `public.backup_runs`.
+10. **Run production doctor:** Execute `doctor --environment production` (`--profile tools --pull never`).
+11. **Deploy worker and scheduler:** Force-recreate `worker` and `scheduler` (`--no-deps --no-build`) and verify both are running.
+12. **Deploy API:** Force-recreate `api` (`--no-deps --no-build --wait`) and run idempotent `task backfill_event_tickets` when `event_tickets` exists.
+13. **Reload reverse proxy:** Rebuild `proxy` only when `deploy/nginx/**` changed since the last deploy (or start if absent), and execute `nginx -s reload` on `proxy` (and `minio-proxy` if active).
+14. **Verify application readiness:** Verify `api` and `proxy` loopback `/_readiness` return `200`, and `worker`/`scheduler` remain running.
+15. **Run smoke tests:** Execute `deploy/smoke.sh` against `DEPLOY_BASE_URL` or the proxy's local HTTPS port.
+16. **Record deployment state:** Atomically write `${DEPLOY_DIR}/.deploy-state/production.json`.
+17. **Clean up old images:** Remove obsolete `tqhung0105/fcajdn-page` tags/digests while preserving running container images, `:latest`, and at least `DEPLOY_KEEP_IMAGES` (minimum 3: current + 2 previous) distinct image IDs. Never prune volumes or infrastructure images.
+18. **Clean up registry credentials (`if: always()`):** Run `docker logout` and delete the temporary `DOCKER_CONFIG` directory.
 
-The production image built by [`Dockerfile`](../Dockerfile) already isolates build sources from the final `debian:12-slim` runtime image (`src/`, `migration/`, `tests/`, `.git/`, and dev/test configs stay out of the shipped container) and compiles the React SPA with `sourcemap: false` in [`frontend/vite.config.ts`](../frontend/vite.config.ts).
+## 9. Database Migration and Maintenance Behavior
 
-To minimize binary inspection surface when publishing images to container registries:
+- **Online releases:** Strictly additive, backward-compatible migrations run automatically on merge to `main`.
+- **Maintenance releases (`maintenance=true`):** Required for non-backward-compatible migrations (`m20261301..m20261305`, `m20261401..m20261402`, `m20261120_123145_curated_registration_phase1`, `m20261122_141653_curated_registration_phase2_contract`) and recommended for v1.5+ enum/policy cutovers (`docs/runbooks/release.md` §2). Automatic pushes to `main` fail closed at step 5 (`Check pending migrations`) before stopping containers or altering schema; operators then dispatch the workflow manually with `maintenance=true`.
 
-- **Rust release profile** ([`Cargo.toml`](../Cargo.toml)): `[profile.release]` enables `strip = "symbols"`, `lto = "thin"`, and `codegen-units = 1`, shrinking `/usr/app/event_platform-cli` (`61.6 MB` -> `41.6 MB`). Default `panic = "unwind"` is intentionally retained because [`config/production.yaml`](../config/production.yaml) enables `catch_panic`.
-- **Path remapping** ([`Dockerfile`](../Dockerfile)): the `chef` stage sets `RUSTFLAGS="--remap-path-prefix=/usr/src=. --remap-path-prefix=/usr/local/cargo=cargo"` before `cargo chef cook --release` and `cargo build --release`, removing container build paths from the binary.
-- **No public build attestations**: CI (`.github/workflows/deploy.yml`, `.github/workflows/ci.yaml`) and manual release builds pass `--provenance=false` (and locally `--sbom=false`) so OCI indexes do not publish dependency/build provenance attestations.
-- **Registry access control vs. binary hardening**: Production deploys should pull from a **private registry** (such as AWS ECR or a private Docker Hub/GHCR repository) because browser JS bundles and compiled Rust string literals/assets can still be inspected by anyone permitted to `docker pull` a public image. When pushing hardened local builds to Docker Hub manually (for example `tqhung0105/fcajdn-page:0.1.0`), use `docker buildx build --provenance=false --sbom=false` and configure repository visibility as Private in Docker Hub unless public distribution is intended.
+## 10. Deployment State Management
+
+Persistent state is stored on the production server at `${DEPLOY_DIR}/.deploy-state/production.json` (mode `0600` in a `0700` directory, strictly outside `GITHUB_WORKSPACE`):
+
+```json
+{
+  "commit_sha": "<40-char commit SHA>",
+  "image_tag": "<12-char commit tag>",
+  "image_digest": "sha256:<64-hex>",
+  "image_ref": "tqhung0105/fcajdn-page:<sha12>@sha256:<64-hex>",
+  "previous_image_ref": "tqhung0105/fcajdn-page:<prev12>@sha256:<64-hex>",
+  "retained_images": ["..."],
+  "deployed_at": "YYYY-MM-DDTHH:MM:SSZ",
+  "run_id": "<github_run_id>"
+}
+```
+
+- **Atomic writes:** Written to a temporary file inside `.deploy-state/`, validated as valid JSON with required fields, and atomically promoted via `mv -f`.
+- **Failure isolation:** Only runs after readiness probes and smoke tests pass. Failed deployments leave the previous state file untouched, ensuring the next `plan` diffs accumulated changes from the last successful commit.
+- **First deployment:** Missing state file is handled as an initial deployment (`last=""`), triggering a full deploy and initializing `production.json`.
+- **Concurrency & ordering:** Workflow concurrency `deploy-production` (`cancel-in-progress: false`) prevents parallel deployments and never cancels an active rollout. Both `plan` and `deploy` block older queued commits from overwriting a newer deployed commit.
+- **Missing state recovery:** If `production.json` is missing or corrupted after prior CI deploys, `plan` inspects the running `api` container's `org.opencontainers.image.revision` label (when reachable on `origin/main`) to recover the active commit SHA; otherwise `plan` falls back to deploying `main` (or an operator can run `workflow_dispatch` with `force=true`) to re-create `production.json`.
+
+## 11. Rollback Procedures and Failure Handling
+
+### 11.1 Code-Only Rollback
+1. Open **Actions → Deploy → Run workflow** on branch `main`.
+2. Set `ref` to the target previous commit SHA (`force` is not required for ancestor rollbacks).
+3. `plan` marks `is_rollback=true` and `publish_latest=false`.
+4. `build` reuses the existing immutable `<sha12>` image from Docker Hub (or builds from `ref` if absent) **without modifying `:latest`**.
+5. `deploy` pulls the exact digest, verifies migration compatibility, rolls `worker`/`scheduler`/`api`, reloads `proxy`, runs readiness/smoke tests, and updates `production.json`.
+
+Local image retention preserves at least the current and two previous application images (`DEPLOY_KEEP_IMAGES >= 3`).
+
+### 11.2 Incompatible Schema Rollback
+Rolling back application containers **does not** revert PostgreSQL migrations (`SeaORM` migrations are forward-only). If an incompatible cutover migration (`m20261301..m20261305`, `m20261401..m20261402`, `m20261501..m20261502`, or curated Phase 1/2) has already been applied, `deploy` fails closed and refuses to start the older binary.
+
+Recovery procedure:
+1. Keep `api`, `worker`, and `scheduler` stopped.
+2. Restore the verified pre-migration `.dump` from `${DEPLOY_DIR}/deploy/backups/` (verify `.sha256` first) per [`docs/runbooks/db-restore.md`](./runbooks/db-restore.md).
+3. Re-run **Actions → Deploy → Run workflow** with `ref = <previous good SHA>`.
+
+### 11.3 Failed Deployments
+- Inspect the failed step in the GitHub Actions job log for `deploy`.
+- Pre-migration failures leave running containers and `production.json` untouched.
+- Post-migration or readiness failures stop before `Record deployment state`, so the next push includes all unshipped commits and `docker compose --project-directory "$DEPLOY_DIR" -f "$COMPOSE_FILE" logs` provides container diagnostics.
+
+## 12. Security Controls
+
+- **Trusted branch & PR isolation:** `deploy.yml` triggers only on `push` to `main` and `workflow_dispatch` restricted to `refs/heads/main`. Pull requests run exclusively on `ubuntu-latest` in `ci.yaml` and never reach the self-hosted runner.
+- **Environment protection (not runner labels):** Runner labels (`[self-hosted, linux, production]`) only route jobs and are not a security boundary. Configure GitHub Environment `production` to allow deployments only from `main` (plus optional required reviewers), and enforce branch protection + `CODEOWNERS` review on `.github/workflows/` and `deploy/ci/`.
+- **Minimal permissions & pinned actions:** Workflows declare `permissions: { contents: read }`; all third-party `uses:` actions are pinned to 40-character commit SHAs with `persist-credentials: false`.
+- **Credential separation & zero exposure:** `DOCKERHUB_TOKEN` (push) is restricted to `build` on `ubuntu-latest`; `deploy` uses optional read-only `DOCKERHUB_PULL_USERNAME`/`DOCKERHUB_PULL_TOKEN` inside an ephemeral `DOCKER_CONFIG` directory removed on exit (`if: always()`). Application and database secrets stay strictly on the server inside `$DEPLOY_DIR` and are never baked into images, build args, or logs.
+- **Input validation & fail-fast:** All workflow inputs and variables pass through `env:`, undergo strict format/path validation, and execute under `set -euo pipefail`.
+- **Digest pinning & binary hardening:** Production deployments resolve images by immutable `sha256` digest rather than mutable `:latest`. [`Dockerfile`](../Dockerfile) strips debug symbols, remaps build paths, omits dev/test configs and source files, disables source maps, and publishes with `provenance: false` / `sbom: false`; configure `tqhung0105/fcajdn-page` as a private Docker Hub repository to restrict image pulls.

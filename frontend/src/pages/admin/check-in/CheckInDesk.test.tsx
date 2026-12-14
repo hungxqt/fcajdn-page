@@ -268,6 +268,7 @@ describe('check-in at the gate', () => {
     expect(post).toHaveBeenCalledTimes(1);
     fireEvent.click(retry);
     await waitFor(() => expect(retry).not.toBeInTheDocument());
+    await screen.findByText('Scanning for QR code...');
     decode();
     expect(post).toHaveBeenCalledTimes(2);
     decode(nextPayload);

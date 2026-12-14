@@ -15,7 +15,7 @@ import './styles/feedback.css';
 import './styles/wave5.css';
 import './styles/lucky-draw.css';
 import { registerWave5WebComponents } from './web-components';
-import { appRoutes } from './App';
+import { appRoutes } from './routes';
 
 registerWave5WebComponents();
 
