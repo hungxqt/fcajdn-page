@@ -211,13 +211,20 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "application",
                 "applied_at",
                 "can_cancel_until",
+                "can_reconfirm",
                 "cancelled_at",
                 "checked_in_at",
                 "closed_reason",
                 "effective_status",
                 "event",
                 "id",
+                "reconfirmation_auto_release_deadline_at",
+                "reconfirmation_open_at",
+                "reconfirmation_requested_at",
+                "reconfirmation_responded_at",
+                "reconfirmation_status",
                 "registered_at",
+                "rsvp_reconfirmation_enabled",
                 "status"
             ]
         );

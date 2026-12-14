@@ -35,12 +35,14 @@ use tokio::sync::Semaphore;
 
 pub use containers::validate_declared_container;
 use decode::{decode_with_limits, map_image_decode_err};
-pub use multipart::{parse_declared_mime, read_single_avatar_part};
-use webp::resize_and_encode_webp;
+pub use multipart::{
+    parse_declared_mime, read_photo_upload_parts, read_single_avatar_part, PhotoMultipartPayload,
+};
+use webp::{resize_and_encode_webp, resize_and_encode_webp_variants};
 
 use crate::{
     errors::AppError,
-    settings::{AvatarsSettings, EventBannersSettings},
+    settings::{AvatarsSettings, EventBannersSettings, EventPhotosSettings},
 };
 
 /// Process-wide decode semaphore cache keyed by configured concurrency so tests that override
@@ -120,7 +122,29 @@ pub struct NormalizedAvatar {
     pub sha256: String,
 }
 
-pub type MultipartImagePayload = MultipartAvatarPayload;
+/// Target dimensions and byte budget for one WebP output variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VariantTarget {
+    pub max_width: u32,
+    pub max_height: u32,
+    pub max_output_bytes: usize,
+}
+
+#[must_use]
+pub fn normalize_event_photo_targets(settings: &EventPhotosSettings) -> [VariantTarget; 2] {
+    [
+        VariantTarget {
+            max_width: settings.thumb_max_dimension,
+            max_height: settings.thumb_max_dimension,
+            max_output_bytes: 6 * 1024 * 1024,
+        },
+        VariantTarget {
+            max_width: settings.full_max_dimension,
+            max_height: settings.full_max_dimension,
+            max_output_bytes: 20 * 1024 * 1024,
+        },
+    ]
+}
 pub type NormalizedImage = NormalizedAvatar;
 
 const DEFAULT_DECODE_CONCURRENCY: usize = 2;
@@ -173,6 +197,23 @@ impl ImageDecodeSpec {
                 "Event banners must be at least 320×180 and no larger than 4,096×4,096 pixels.",
         }
     }
+
+    #[must_use]
+    pub fn from_event_photos(settings: &EventPhotosSettings) -> Self {
+        Self {
+            min_width: settings.min_dimension,
+            min_height: settings.min_dimension,
+            max_dimension: settings.max_dimension,
+            max_pixels: settings.max_pixels,
+            output_max_width: settings.full_max_dimension,
+            output_max_height: settings.full_max_dimension,
+            decode_memory_bytes: usize::try_from(settings.decode_memory_bytes)
+                .unwrap_or(usize::MAX),
+            max_output_bytes: 20 * 1024 * 1024,
+            dimensions_error_message:
+                "Event photos must be at least 200×200 and no larger than 8,192×8,192 pixels.",
+        }
+    }
 }
 
 pub(super) fn file_validation_error(code: &'static str, message: &'static str) -> AppError {
@@ -194,10 +235,17 @@ pub(super) fn dimensions_error(spec: &ImageDecodeSpec) -> AppError {
     )
 }
 
-pub fn normalize_image_blocking(
+fn decode_image_blocking(
     payload: &MultipartAvatarPayload,
     spec: &ImageDecodeSpec,
-) -> Result<NormalizedAvatar, AppError> {
+) -> Result<
+    (
+        image::DynamicImage,
+        image::metadata::Orientation,
+        Option<Vec<u8>>,
+    ),
+    AppError,
+> {
     validate_declared_container(payload.declared_mime, &payload.bytes)?;
 
     let mut limits = Limits::no_limits();
@@ -205,11 +253,11 @@ pub fn normalize_image_blocking(
     limits.max_image_height = Some(spec.max_dimension);
     limits.max_alloc = Some(u64::try_from(spec.decode_memory_bytes).unwrap_or(u64::MAX));
 
-    let (img, orientation, icc_profile) = match payload.declared_mime {
+    match payload.declared_mime {
         DeclaredImageMime::Jpeg => {
             let decoder = JpegDecoder::new(Cursor::new(&payload.bytes))
                 .map_err(|e| map_image_decode_err(e, spec))?;
-            decode_with_limits(decoder, limits, spec)?
+            decode_with_limits(decoder, limits, spec)
         }
         DeclaredImageMime::Png => {
             let decoder = PngDecoder::with_limits(Cursor::new(&payload.bytes), limits.clone())
@@ -220,7 +268,7 @@ pub fn normalize_image_blocking(
                     "Animated images are not supported. Choose a static image.",
                 ));
             }
-            decode_with_limits(decoder, limits, spec)?
+            decode_with_limits(decoder, limits, spec)
         }
         DeclaredImageMime::Webp => {
             let decoder = WebPDecoder::new(Cursor::new(&payload.bytes))
@@ -231,11 +279,27 @@ pub fn normalize_image_blocking(
                     "Animated images are not supported. Choose a static image.",
                 ));
             }
-            decode_with_limits(decoder, limits, spec)?
+            decode_with_limits(decoder, limits, spec)
         }
-    };
+    }
+}
 
+pub fn normalize_image_blocking(
+    payload: &MultipartAvatarPayload,
+    spec: &ImageDecodeSpec,
+) -> Result<NormalizedAvatar, AppError> {
+    let (img, orientation, icc_profile) = decode_image_blocking(payload, spec)?;
     resize_and_encode_webp(img, orientation, icc_profile.as_deref(), spec)
+}
+
+/// Decode and normalize once, then resize and encode each requested WebP variant (`thumb`, `full`).
+pub fn normalize_image_variants_blocking(
+    payload: &MultipartAvatarPayload,
+    spec: &ImageDecodeSpec,
+    targets: &[VariantTarget],
+) -> Result<Vec<NormalizedAvatar>, AppError> {
+    let (img, orientation, icc_profile) = decode_image_blocking(payload, spec)?;
+    resize_and_encode_webp_variants(img, orientation, icc_profile.as_deref(), targets)
 }
 
 pub fn normalize_avatar_blocking(
@@ -252,13 +316,10 @@ pub fn normalize_banner_blocking(
     normalize_image_blocking(payload, &ImageDecodeSpec::from_event_banners(settings))
 }
 
-/// Bounded concurrent decode & normalization within `deadline` sharing `decode_semaphore`.
-pub async fn normalize_image(
-    payload: MultipartAvatarPayload,
-    spec: &ImageDecodeSpec,
+async fn acquire_decode_permit(
     decode_concurrency: usize,
     deadline: Instant,
-) -> Result<NormalizedAvatar, AppError> {
+) -> Result<tokio::sync::OwnedSemaphorePermit, AppError> {
     let now = Instant::now();
     if now >= deadline {
         AVATAR_DECODE_SATURATED_TOTAL.fetch_add(1, Ordering::Relaxed);
@@ -268,13 +329,23 @@ pub async fn normalize_image(
     }
     let wait_budget = deadline.duration_since(now);
     let sem = decode_semaphore(decode_concurrency);
-    let permit = tokio::time::timeout(wait_budget, sem.acquire_owned())
+    tokio::time::timeout(wait_budget, sem.acquire_owned())
         .await
         .map_err(|_| {
             AVATAR_DECODE_SATURATED_TOTAL.fetch_add(1, Ordering::Relaxed);
             AppError::ServiceUnavailable("image decode concurrency limit".to_string())
         })?
-        .map_err(|_| AppError::Internal("image decode semaphore closed".to_string()))?;
+        .map_err(|_| AppError::Internal("image decode semaphore closed".to_string()))
+}
+
+/// Bounded concurrent decode & normalization within `deadline` sharing `decode_semaphore`.
+pub async fn normalize_image(
+    payload: MultipartAvatarPayload,
+    spec: &ImageDecodeSpec,
+    decode_concurrency: usize,
+    deadline: Instant,
+) -> Result<NormalizedAvatar, AppError> {
+    let permit = acquire_decode_permit(decode_concurrency, deadline).await?;
 
     let spec_copy = *spec;
     tokio::task::spawn_blocking(move || {
@@ -283,6 +354,56 @@ pub async fn normalize_image(
     })
     .await
     .map_err(|e| AppError::Internal(format!("image decode task failed: {e}")))?
+}
+
+/// Bounded concurrent dual/multi-variant decode & normalization sharing `decode_semaphore`.
+pub async fn normalize_image_variants(
+    payload: MultipartAvatarPayload,
+    spec: &ImageDecodeSpec,
+    targets: Vec<VariantTarget>,
+    decode_concurrency: usize,
+    deadline: Instant,
+) -> Result<Vec<NormalizedAvatar>, AppError> {
+    let permit = acquire_decode_permit(decode_concurrency, deadline).await?;
+
+    let spec_copy = *spec;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        normalize_image_variants_blocking(&payload, &spec_copy, &targets)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("image decode task failed: {e}")))?
+}
+
+/// Bounded concurrent event photo decode returning `[thumb, full]` WebP variants.
+pub async fn normalize_event_photo_variants(
+    payload: MultipartAvatarPayload,
+    settings: &EventPhotosSettings,
+    deadline: Instant,
+) -> Result<[NormalizedAvatar; 2], AppError> {
+    let spec = ImageDecodeSpec::from_event_photos(settings);
+    let targets = normalize_event_photo_targets(settings).to_vec();
+    let mut variants = normalize_image_variants(
+        payload,
+        &spec,
+        targets,
+        settings.decode_concurrency,
+        deadline,
+    )
+    .await?;
+    if variants.len() != 2 {
+        return Err(AppError::Internal(format!(
+            "expected 2 photo variants, got {}",
+            variants.len()
+        )));
+    }
+    let full = variants
+        .pop()
+        .ok_or_else(|| AppError::Internal("missing full variant from photo codec".to_string()))?;
+    let thumb = variants
+        .pop()
+        .ok_or_else(|| AppError::Internal("missing thumb variant from photo codec".to_string()))?;
+    Ok([thumb, full])
 }
 
 /// Bounded concurrent avatar decode & normalization within `deadline`.
@@ -775,6 +896,99 @@ mod tests {
                 bytes: polyglot,
             },
             &b,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_poly, AppError::ValidationFailed(ref v) if v["file"][0]["code"] == "invalid_image")
+        );
+    }
+
+    #[test]
+    fn event_photo_variants_decode_once_orient_strip_exif_and_enforce_bounds() {
+        let settings = EventPhotosSettings::default();
+        let spec = ImageDecodeSpec::from_event_photos(&settings);
+        let targets = normalize_event_photo_targets(&settings);
+
+        // Landscape 2400x1600 with EXIF Orientation 6 -> 1600x2400 portrait after rotation.
+        let rotated_jpeg = inject_jpeg_app1_exif_orientation(&make_jpeg(2400, 1600), 6);
+        let variants = normalize_image_variants_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Jpeg,
+                bytes: rotated_jpeg,
+            },
+            &spec,
+            &targets,
+        )
+        .expect("rotated 2400x1600 JPEG must normalize into thumb and full variants");
+        assert_eq!(variants.len(), 2);
+        let thumb = &variants[0];
+        let full = &variants[1];
+        assert!(thumb.width <= 640 && thumb.height <= 640);
+        assert!(
+            thumb.height > thumb.width,
+            "thumb must keep rotated portrait orientation"
+        );
+        assert_eq!((thumb.width, thumb.height), (427, 640));
+        assert_eq!((full.width, full.height), (1280, 1920));
+        assert_eq!(thumb.content_type, "image/webp");
+        assert_eq!(full.content_type, "image/webp");
+        assert_webp_metadata_clean(&thumb.bytes);
+        assert_webp_metadata_clean(&full.bytes);
+        assert!(!thumb.bytes.windows(4).any(|w| w == b"Exif"));
+        assert!(!full.bytes.windows(4).any(|w| w == b"Exif"));
+
+        // Smaller valid 400x300 PNG must never be upscaled.
+        let small_valid = normalize_image_variants_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Png,
+                bytes: make_png(400, 300, true),
+            },
+            &spec,
+            &targets,
+        )
+        .expect("400x300 RGBA PNG must decode cleanly");
+        assert_eq!((small_valid[0].width, small_valid[0].height), (400, 300));
+        assert_eq!((small_valid[1].width, small_valid[1].height), (400, 300));
+
+        // Dimension below 200px rejected.
+        let too_small = normalize_image_variants_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Png,
+                bytes: make_png(199, 250, false),
+            },
+            &spec,
+            &targets,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(too_small, AppError::ValidationFailed(ref v) if v["file"][0]["code"] == "dimensions_out_of_range")
+        );
+
+        // Animated WebP and trailing polyglot rejected.
+        let mut animated_webp = make_webp(300, 300);
+        animated_webp.extend_from_slice(b"ANIM\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00");
+        let err_anim = normalize_image_variants_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Webp,
+                bytes: animated_webp,
+            },
+            &spec,
+            &targets,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_anim, AppError::ValidationFailed(ref v) if v["file"][0]["code"] == "invalid_image" || v["file"][0]["code"] == "animated_image")
+        );
+
+        let mut polyglot = make_jpeg(300, 300);
+        polyglot.extend_from_slice(b"PK\x03\x04evil");
+        let err_poly = normalize_image_variants_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Jpeg,
+                bytes: polyglot,
+            },
+            &spec,
+            &targets,
         )
         .unwrap_err();
         assert!(

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Award, Check, Copy, ExternalLink, Printer, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Award, Check, Copy, ExternalLink, Printer, RefreshCw, Share2 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { AccountFrame } from '../../components/me/AccountFrame';
+import { ShareCardDialog } from '../../components/share/ShareCardDialog';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
@@ -10,6 +11,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { ApiError, issueMyCertificate } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatDateRange, formatEventDateTime } from '../../lib/format';
+import type { ShareCardPayload } from '../../lib/shareCards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { CertificateOwnerView } from '../../types/api';
 
@@ -25,6 +27,7 @@ export function MyCertificatePage() {
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
 
   const [qrStyle] = useState(() => {
@@ -141,6 +144,29 @@ export function MyCertificatePage() {
   }
 
   const heading = roleTitle(certificate.role_kind);
+  const sharePayload: ShareCardPayload =
+    certificate.role_kind === 'speaker'
+      ? {
+          type: 'speaker_certificate',
+          certificateCode: certificate.certificate_code,
+          recipientName: certificate.recipient_name,
+          eventId: certificate.event_id,
+          eventTitle: certificate.event_title,
+          topicTitle: certificate.topic_title,
+          eventStartsAt: certificate.event_starts_at,
+          eventEndsAt: certificate.event_ends_at,
+          verifyUrl,
+        }
+      : {
+          type: 'attendance_certificate',
+          certificateCode: certificate.certificate_code,
+          recipientName: certificate.recipient_name,
+          eventId: certificate.event_id,
+          eventTitle: certificate.event_title,
+          eventStartsAt: certificate.event_starts_at,
+          eventEndsAt: certificate.event_ends_at,
+          verifyUrl,
+        };
 
   return (
     <AccountFrame>
@@ -155,6 +181,15 @@ export function MyCertificatePage() {
           </Link>
 
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setShareOpen(true)}
+            >
+              <Share2 size={14} aria-hidden="true" />
+              Create share card
+            </Button>
             <Button variant="outline" size="sm" onClick={() => void handleCopyVerifyLink()}>
               {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
               {copied ? 'Verification link copied' : 'Copy verification link'}
@@ -253,6 +288,11 @@ export function MyCertificatePage() {
           </div>
         </Card>
       </div>
+      <ShareCardDialog
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        payload={sharePayload}
+      />
     </AccountFrame>
   );
 }

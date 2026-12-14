@@ -200,13 +200,20 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "application",
                 "applied_at",
                 "can_cancel_until",
+                "can_reconfirm",
                 "cancelled_at",
                 "checked_in_at",
                 "closed_reason",
                 "effective_status",
                 "event",
                 "id",
+                "reconfirmation_auto_release_deadline_at",
+                "reconfirmation_open_at",
+                "reconfirmation_requested_at",
+                "reconfirmation_responded_at",
+                "reconfirmation_status",
                 "registered_at",
+                "rsvp_reconfirmation_enabled",
                 "status"
             ]
         );
@@ -635,6 +642,7 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "capacity",
                 "checked_in",
                 "pending",
+                "reconfirmation_counts",
                 "registered",
                 "rejected",
                 "revoked",
@@ -657,6 +665,9 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "effective_status",
                 "has_checked_in",
                 "id",
+                "reconfirmation_requested_at",
+                "reconfirmation_responded_at",
+                "reconfirmation_status",
                 "registered_at",
                 "review",
                 "status"
@@ -843,6 +854,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
         let path = format!("{EVENTS}/{event}");
 
         let (_, body) = get(&request, Some(&t_registered), &path, &[]).await;
+        let open_at = body["viewer"]["participation"]["reconfirmation_open_at"].clone();
+        assert!(open_at.is_string());
         assert_eq!(
             body["viewer"],
             serde_json::json!({
@@ -853,7 +866,13 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "participation_id": reg,
                     "checked_in": false,
                     "registration_id": reg,
-                    "submission_id": null
+                    "submission_id": null,
+                    "reconfirmation_status": "not_requested",
+                    "reconfirmation_requested_at": null,
+                    "reconfirmation_responded_at": null,
+                    "reconfirmation_open_at": open_at,
+                    "reconfirmation_auto_release_deadline_at": null,
+                    "can_reconfirm": true
                 },
                 "attendee_participation": {
                     "type": "attendee",
@@ -862,7 +881,13 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "registration_id": reg,
                     "participation_id": reg,
                     "submission_id": null,
-                    "checked_in": false
+                    "checked_in": false,
+                    "reconfirmation_status": "not_requested",
+                    "reconfirmation_requested_at": null,
+                    "reconfirmation_responded_at": null,
+                    "reconfirmation_open_at": open_at,
+                    "reconfirmation_auto_release_deadline_at": null,
+                    "can_reconfirm": true
                 },
                 "speaker_participation": null,
                 "co_speaker_participation": null,
@@ -1219,7 +1244,14 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
                 "revoked": 0,
                 "capacity": 10,
                 "seats_remaining": 9,
-                "stale_pending_count": 0
+                "stale_pending_count": 0,
+                "reconfirmation_counts": {
+                    "not_requested": 0,
+                    "pending": 0,
+                    "confirmed": 1,
+                    "released": 0,
+                    "auto_released": 0
+                }
             })
         );
         assert_eq!(

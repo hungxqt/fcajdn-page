@@ -89,6 +89,12 @@ static event_schedule_changed: EmbeddedTemplates = EmbeddedTemplates::new(includ
 static event_reminder_24h: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_reminder_24h"
 ));
+static rsvp_reconfirmation_request: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/rsvp_reconfirmation_request"
+));
+static rsvp_reconfirmation_auto_released: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/rsvp_reconfirmation_auto_released"
+));
 static event_announcement: EmbeddedTemplates = EmbeddedTemplates::new(include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_announcement"
 ));
@@ -404,7 +410,7 @@ pub struct EventScheduleChangedMail<'a> {
     pub venue_address: Option<&'a str>,
 }
 
-/// Transactional 24-hour pre-event reminder email (Wave 1 Feature 3).
+/// Transactional 24-hour pre-event reminder email (Wave 1 Feature 3, coordinated with `P1-F04`).
 /// Never includes `online_url` or unsubscribe links.
 #[derive(Debug)]
 pub struct EventReminderMail<'a> {
@@ -419,6 +425,42 @@ pub struct EventReminderMail<'a> {
     pub location_type: &'a str,
     pub venue_name: Option<&'a str>,
     pub venue_address: Option<&'a str>,
+    pub reconfirmation_pending: bool,
+    pub reconfirmation_confirmed: bool,
+    pub reconfirmation_confirm_url: Option<&'a str>,
+    pub reconfirmation_release_url: Option<&'a str>,
+    pub auto_release_deadline_at: Option<DateTimeWithTimeZone>,
+}
+
+/// Pre-event RSVP reconfirmation prompt email (`rsvp_reconfirmation_request`, `P1-F04`).
+/// Never includes `online_url` or stores raw HMAC tokens in the database.
+#[derive(Debug)]
+pub struct RsvpReconfirmationRequestMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: &'a str,
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
+    pub confirm_url: &'a str,
+    pub release_url: &'a str,
+    pub auto_release_deadline_at: Option<DateTimeWithTimeZone>,
+}
+
+/// Opt-in deadline auto-release notice email (`rsvp_reconfirmation_auto_released`, `P1-F04`).
+#[derive(Debug)]
+pub struct RsvpReconfirmationAutoReleasedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub deadline_hours: i32,
 }
 
 #[derive(Debug)]
@@ -1078,11 +1120,99 @@ impl EventNotificationMailer {
             "event_url",
             &format!("{frontend}/events/{}", input.event_pid),
         );
+        context.insert("reconfirmation_pending", &input.reconfirmation_pending);
+        context.insert("reconfirmation_confirmed", &input.reconfirmation_confirmed);
+        context.insert(
+            "reconfirmation_confirm_url",
+            input.reconfirmation_confirm_url.unwrap_or(""),
+        );
+        context.insert(
+            "reconfirmation_release_url",
+            input.reconfirmation_release_url.unwrap_or(""),
+        );
+        let auto_release_deadline_local = input
+            .auto_release_deadline_at
+            .map(|dt| format_starts_at_local(dt, input.timezone))
+            .transpose()?;
+        context.insert("auto_release_deadline_local", &auto_release_deadline_local);
         insert_my_event_urls(&mut context, frontend, input.event_pid);
 
         render_from_dir(
             settings,
             &event_reminder_24h,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
+    /// Render the pre-event RSVP reconfirmation prompt email (`rsvp_reconfirmation_request`).
+    ///
+    /// # Errors
+    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
+    pub fn build_rsvp_reconfirmation_request(
+        settings: &AppSettings,
+        input: &RsvpReconfirmationRequestMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert(
+            "event",
+            &event_context(&EventDetails {
+                title: input.event_title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                timezone: input.timezone,
+                location_type: input.location_type,
+                venue_name: input.venue_name,
+                venue_address: input.venue_address,
+            })?,
+        );
+        context.insert("confirm_url", input.confirm_url);
+        context.insert("release_url", input.release_url);
+        let auto_release_deadline_local = input
+            .auto_release_deadline_at
+            .map(|dt| format_starts_at_local(dt, input.timezone))
+            .transpose()?;
+        context.insert("auto_release_deadline_local", &auto_release_deadline_local);
+        context.insert(
+            "event_url",
+            &format!("{frontend}/events/{}", input.event_pid),
+        );
+
+        render_from_dir(
+            settings,
+            &rsvp_reconfirmation_request,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
+    /// Render the opt-in deadline auto-release notification email (`rsvp_reconfirmation_auto_released`).
+    ///
+    /// # Errors
+    /// `AppError::Internal` when a template fails to render.
+    pub fn build_rsvp_reconfirmation_auto_released(
+        settings: &AppSettings,
+        input: &RsvpReconfirmationAutoReleasedMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let mut context = Context::new();
+        context.insert("contact_url", settings.mail.contact_url.as_str());
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("event", &json!({ "title": input.event_title }));
+        context.insert("deadline_hours", &input.deadline_hours.to_string());
+        context.insert(
+            "event_url",
+            &format!("{frontend}/events/{}", input.event_pid),
+        );
+
+        render_from_dir(
+            settings,
+            &rsvp_reconfirmation_auto_released,
             &context,
             input.to,
             input.email_pid,
@@ -1767,6 +1897,7 @@ mod tests {
             account_verification: Default::default(),
             feedback: Default::default(),
             event_banners: Default::default(),
+            event_photos: Default::default(),
             admin_manual_email: Default::default(),
             auth_session: Default::default(),
             seo: Default::default(),
@@ -1919,6 +2050,11 @@ mod tests {
                         location_type: "hybrid",
                         venue_name: Some(venue),
                         venue_address: Some("100 Le Loi"),
+                        reconfirmation_pending: false,
+                        reconfirmation_confirmed: false,
+                        reconfirmation_confirm_url: None,
+                        reconfirmation_release_url: None,
+                        auto_release_deadline_at: None,
                     },
                 )
                 .unwrap(),

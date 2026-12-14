@@ -5,6 +5,7 @@ pub mod complete_past_events;
 pub mod create_admin;
 pub mod email_notification_sweep;
 pub mod event_banner_cleanup;
+pub mod event_photo_cleanup;
 pub mod ops_report;
 pub mod outbox_sweep;
 pub mod purge_history;
@@ -16,3 +17,7 @@ pub mod backfill_event_tickets;
 pub mod enqueue_event_reminders;
 
 pub mod enqueue_finalize_reminders;
+
+pub mod enqueue_rsvp_reconfirmations;
+
+pub mod release_expired_rsvp_reconfirmations;

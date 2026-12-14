@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Calendar, ClipboardCheck, MapPin, QrCode, Search, ShieldCheck, Users } from 'lucide-react';
+import { Calendar, ClipboardCheck, MapPin, QrCode, Search, ShieldCheck, Sparkles, Users } from 'lucide-react';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -213,6 +213,11 @@ export function MyStaffEventsPage() {
                           <Button asChild size="sm" variant="outline">
                             <Link to={`/admin/review?event_id=${encodeURIComponent(ev.id)}`}>
                               <ClipboardCheck className="size-4" aria-hidden="true" /> Speaker proposals
+                            </Link>
+                          </Button>
+                          <Button asChild size="sm" variant="outline">
+                            <Link to={`/admin/events/${encodeURIComponent(ev.id)}/lucky-draw/present`}>
+                              <Sparkles className="size-4" aria-hidden="true" /> Lucky Draw Stage
                             </Link>
                           </Button>
                         </div>

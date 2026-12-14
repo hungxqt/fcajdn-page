@@ -10,6 +10,7 @@ import type {
   AttendeeListResponse,
   ListResponse,
   NotificationSummaryView,
+  ReconfirmationStatus,
   RegistrationStatus,
 } from '../../../types/api';
 
@@ -21,8 +22,10 @@ type AdminEventTab =
   | 'feedback'
   | 'staff'
   | 'recap'
+  | 'photos'
   | 'intake'
-  | 'live';
+  | 'live'
+  | 'lucky-draw';
 
 function normalizeInitialTab(raw: string | null): AdminEventTab {
   if (
@@ -32,8 +35,10 @@ function normalizeInitialTab(raw: string | null): AdminEventTab {
     raw === 'feedback' ||
     raw === 'staff' ||
     raw === 'recap' ||
+    raw === 'photos' ||
     raw === 'intake' ||
-    raw === 'live'
+    raw === 'live' ||
+    raw === 'lucky-draw'
   ) {
     return raw;
   }
@@ -67,12 +72,46 @@ export function useAdminEventDetail() {
     normalizeInitialTab(searchParams.get('tab')),
   );
   // Attendees
-  const [attendeeStatus, setAttendeeStatus] = useState<RegistrationStatus>('registered');
+  const [attendeeStatus, setAttendeeStatusState] = useState<RegistrationStatus>('registered');
+  const [reconfirmationStatus, setReconfirmationStatusState] = useState<ReconfirmationStatus | ''>('');
   const [attendeeStaleOnly, setAttendeeStaleOnly] = useState(false);
+
+  const setAttendeeStatus = useCallback((next: RegistrationStatus) => {
+    setAttendeeStatusState(next);
+    setReconfirmationStatusState((prev) => {
+      if (!prev) return '';
+      if (next === 'cancelled' && (prev === 'released' || prev === 'auto_released' || prev === 'not_requested')) {
+        return prev;
+      }
+      if (next === 'registered' && (prev === 'pending' || prev === 'confirmed' || prev === 'not_requested')) {
+        return prev;
+      }
+      return '';
+    });
+  }, []);
+
+  const setReconfirmationStatus = useCallback((next: ReconfirmationStatus | '') => {
+    setReconfirmationStatusState(next);
+    if (next === 'released' || next === 'auto_released') {
+      setAttendeeStatusState('cancelled');
+    } else if (next === 'pending' || next === 'confirmed') {
+      setAttendeeStatusState('registered');
+    }
+  }, []);
+
   const [attendeeSearchInput, setAttendeeSearchInput] = useState('');
   const [attendeeQ, setAttendeeQ] = useState('');
   const [attendeeSort, setAttendeeSort] = useState<'-applied_at' | 'applied_at'>('-applied_at');
   const [attendeePage, setAttendeePage] = useState(1);
+
+  const openFreedSeatPendingQueue = useCallback(() => {
+    setActiveTab('attendees');
+    setAttendeeStatusState('pending');
+    setReconfirmationStatusState('');
+    setAttendeeStaleOnly(false);
+    setAttendeeSort('applied_at');
+    setAttendeePage(1);
+  }, []);
   const [attendees, setAttendees] = useState<AttendeeListResponse | null>(null);
   const [attendeesLoading, setAttendeesLoading] = useState(false);
   const [csvInclude, setCsvInclude] = useState<'confirmed' | 'all'>('confirmed');
@@ -151,6 +190,7 @@ export function useAdminEventDetail() {
         {
           query: {
             status: attendeeStatus,
+            reconfirmation_status: reconfirmationStatus || undefined,
             stale_hours: attendeeStatus === 'pending' && attendeeStaleOnly ? 48 : undefined,
             q: attendeeQ || undefined,
             sort: attendeeSort,
@@ -165,7 +205,7 @@ export function useAdminEventDetail() {
     } finally {
       setAttendeesLoading(false);
     }
-  }, [eventId, attendeeStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
+  }, [eventId, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
   const handleExportRosterCsv = async () => {
     if (!eventId) return;
     setExportingCsv(true);
@@ -310,7 +350,8 @@ export function useAdminEventDetail() {
   };
   return {
     eventId, user, nowMs, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
-    setAttendeeStatus, attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
+    setAttendeeStatus, reconfirmationStatus, setReconfirmationStatus, openFreedSeatPendingQueue,
+    attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
     setAttendeeSearchInput, attendeeSort, setAttendeeSort,
     setAttendeePage, attendees, attendeesLoading, loadAttendees, loadEvent, csvInclude, setCsvInclude,
     exportingCsv, submissions, setSubPage, subsLoading, notifSummary, loadNotificationSummary, publishOpen,

@@ -111,6 +111,7 @@ impl Hooks for App {
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
+            .add_route(controllers::event_photos::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
             .add_route(controllers::admin_feedback::routes())
             .add_route(controllers::feedback::event_routes())
@@ -121,11 +122,14 @@ impl Hooks for App {
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
+            .add_route(controllers::admin_lucky_draw::routes())
             .add_route(controllers::admin_registrations::routes())
             .add_route(controllers::admin_registrations::people_lookup_routes())
             .add_route(controllers::events::routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
+            .add_route(controllers::rsvp_reconfirmation::public_routes())
+            .add_route(controllers::rsvp_reconfirmation::me_routes())
             .add_route(controllers::speaker_submissions::event_routes())
             .add_route(controllers::speaker_submissions::me_routes())
             .add_route(controllers::speaker_submissions::co_speaker_routes())
@@ -142,6 +146,7 @@ impl Hooks for App {
             .add_route(controllers::venue_maps::public_routes())
             .add_route(controllers::venue_maps::admin_routes())
             .add_route(controllers::recaps::routes())
+            .add_route(controllers::recaps::me_routes())
             .add_route(controllers::ui_hints::routes())
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())
@@ -199,6 +204,10 @@ impl Hooks for App {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
         tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
+        tasks.register(tasks::enqueue_rsvp_reconfirmations::EnqueueRsvpReconfirmations);
+        tasks.register(
+            tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations,
+        );
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
@@ -211,6 +220,7 @@ impl Hooks for App {
         tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);
         tasks.register(tasks::avatar_cleanup::AvatarCleanup);
         tasks.register(tasks::event_banner_cleanup::EventBannerCleanup);
+        tasks.register(tasks::event_photo_cleanup::EventPhotoCleanup);
         tasks.register(tasks::ops_report::OpsReport);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
@@ -314,6 +324,18 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_certificates::Entity).await?;
         truncate_table(&ctx.db, speaker_session_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lucky_draw_winners",
+            crate::models::_entities::event_lucky_draw_winners::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_lucky_draw_prizes",
+            crate::models::_entities::event_lucky_draw_prizes::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
         truncate_table(&ctx.db, attendee_application_answers::Entity).await?;
@@ -336,6 +358,24 @@ impl Hooks for App {
         )
         .await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_photo_takedown_requests",
+            crate::models::_entities::event_photo_takedown_requests::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_photo_albums",
+            crate::models::_entities::event_photo_albums::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_photos",
+            crate::models::_entities::event_photos::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_if_exists(

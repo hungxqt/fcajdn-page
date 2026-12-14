@@ -47,6 +47,14 @@ export function EventParticipationCard({
             {attendeeStatus ? (
               <StatusPill tone={registrationTone(ATTENDEE_TONE_KEY[attendeeStatus])}>{attendeeLabel(attendeeStatus)}</StatusPill>
             ) : null}
+            {attendeeStatus === 'registered' &&
+            attendee?.registration.reconfirmation_status === 'pending' &&
+            attendee.registration.can_reconfirm ? (
+              <StatusPill tone="warning">Confirm attendance</StatusPill>
+            ) : attendeeStatus === 'registered' &&
+              attendee?.registration.reconfirmation_status === 'confirmed' ? (
+              <StatusPill tone="success">Seat confirmed</StatusPill>
+            ) : null}
             {speaker ? <StatusPill tone={submissionTone(speaker.status)}>{speaker.label}</StatusPill> : null}
             {!speaker && entry.convertedToSpeaker ? <StatusPill tone="info">Speaker</StatusPill> : null}
           </div>

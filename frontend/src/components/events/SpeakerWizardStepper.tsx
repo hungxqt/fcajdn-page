@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Copy, Save } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Alert } from '../ui/Alert';
@@ -154,6 +154,8 @@ export function SpeakerWizardStepper({
     return 3;
   });
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
+  const [pendingFocus, setPendingFocus] = useState<{ target: string; id: number } | null>(null);
+  const handledFocusIdRef = useRef(0);
   const [reloadingQuestions, setReloadingQuestions] = useState(false);
   const [saveStatus, setSaveStatus] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
@@ -227,6 +229,12 @@ export function SpeakerWizardStepper({
     return () => window.clearTimeout(timer);
   }, [saveDraft, submitting]);
 
+  useEffect(() => {
+    if (!pendingFocus || step !== 2 || handledFocusIdRef.current === pendingFocus.id) return;
+    handledFocusIdRef.current = pendingFocus.id;
+    if (!focusField(pendingFocus.target)) focusField('speaker-step-heading');
+  }, [pendingFocus, step]);
+
   const visitProfile = () => {
     if (saveDraft()) bypassNextNavigation();
     onUpdateProfile();
@@ -267,9 +275,7 @@ export function SpeakerWizardStepper({
     }
     setConsent(false);
     setStep(2);
-    window.setTimeout(() => {
-      if (!focusField(target)) focusField('speaker-step-heading');
-    });
+    setPendingFocus((current) => ({ target, id: (current?.id ?? 0) + 1 }));
   };
 
   const retryIntake = async () => {

@@ -11,6 +11,7 @@ import { TopNav } from './TopNav';
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const { isAdmin } = useAuth();
+  const isLuckyDrawPresentRoute = /^\/admin\/events\/[^/]+\/lucky-draw\/present$/.test(pathname);
   const inAdminArea = isAdmin && pathname.startsWith('/admin');
   const hasMobileBottomNav =
     new Set([
@@ -18,6 +19,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       '/events',
       '/me',
     ]).has(pathname) || isAccountPath(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
+
+  if (isLuckyDrawPresentRoute) {
+    return (
+      <div className="min-h-screen min-w-0 bg-surface-inverse text-text-inverse">
+        <SkipLink />
+        <main id="main-content" tabIndex={-1} className="min-h-screen w-full min-w-0">
+          {children}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen min-w-0 flex-col overflow-x-clip bg-surface-base text-text-default">

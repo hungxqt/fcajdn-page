@@ -753,3 +753,345 @@ async fn certificates_mint_no_show_gate_idempotency_snapshot_immutability_and_pu
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn dual_role_certificates_and_me_certificates_listing_filters_and_isolation() {
+    request::<App, _, _>(|request, ctx| async move {
+        assert_eq!(
+            request.get("/api/v1/me/certificates").await.status_code(),
+            401
+        );
+
+        let admin = create_admin(&ctx, "cert-dual-admin@example.test").await;
+        let member = create_user(&ctx, "cert-dual-member@example.test", TEST_PASSWORD, true).await;
+        let other = create_user(&ctx, "cert-dual-other@example.test", TEST_PASSWORD, true).await;
+
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let member_token = login(&request, &member.email, TEST_PASSWORD).await;
+        let other_token = login(&request, &other.email, TEST_PASSWORD).await;
+
+        let ev1 = insert_event(
+            &ctx,
+            admin.id,
+            EventStatus::Published.as_str(),
+            &[
+                ("title", "'Dual Role Event One'"),
+                ("starts_at", "now() + interval '1 hour'"),
+                ("ends_at", "now() + interval '3 hours'"),
+                ("location_type", "'in_person'"),
+                ("venue_name", "'FCAJ Hall A'"),
+                ("capacity", "10"),
+                ("max_speakers", "5"),
+            ],
+        )
+        .await;
+        let ev2 = insert_event(
+            &ctx,
+            admin.id,
+            EventStatus::Published.as_str(),
+            &[
+                ("title", "'Single Role Event Two'"),
+                ("starts_at", "now() + interval '5 hours'"),
+                ("ends_at", "now() + interval '7 hours'"),
+                ("location_type", "'in_person'"),
+                ("venue_name", "'FCAJ Hall B'"),
+                ("capacity", "10"),
+            ],
+        )
+        .await;
+
+        // Member registers as attendee + gets approved as speaker on ev1, and attendee on ev2.
+        let reg1 = request
+            .post(&format!("/api/v1/events/{ev1}/registrations"))
+            .with_session(&member_token)
+            .json(&json!({ "reason": "Attending dual-role event" }))
+            .await;
+        assert_eq!(reg1.status_code(), 201, "{}", reg1.text());
+        let reg1_pid = reg1.json::<Value>()["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/admin/registrations/{reg1_pid}/approve"))
+                .with_session(&admin_token)
+                .json(&json!({}))
+                .await
+                .status_code(),
+            200
+        );
+
+        let sub1 = request
+            .post(&format!("/api/v1/events/{ev1}/speaker-submissions"))
+            .with_session(&member_token)
+            .json(&json!({ "topic_title": "Dual Role Rust Talk" }))
+            .await;
+        assert_eq!(sub1.status_code(), 201, "{}", sub1.text());
+        let sub1_pid = sub1.json::<Value>()["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            request
+                .post(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub1_pid}/approve"
+                ))
+                .with_session(&admin_token)
+                .json(&json!({}))
+                .await
+                .status_code(),
+            200
+        );
+
+        let reg2 = request
+            .post(&format!("/api/v1/events/{ev2}/registrations"))
+            .with_session(&member_token)
+            .json(&json!({ "reason": "Attending event two" }))
+            .await;
+        assert_eq!(reg2.status_code(), 201, "{}", reg2.text());
+        let reg2_pid = reg2.json::<Value>()["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/admin/registrations/{reg2_pid}/approve"))
+                .with_session(&admin_token)
+                .json(&json!({}))
+                .await
+                .status_code(),
+            200
+        );
+
+        // Other user registers on ev2 so BL-06 isolation is tested on real sibling rows.
+        let other_reg2 = request
+            .post(&format!("/api/v1/events/{ev2}/registrations"))
+            .with_session(&other_token)
+            .json(&json!({ "reason": "Other attendee" }))
+            .await;
+        assert_eq!(other_reg2.status_code(), 201);
+        let other_reg2_pid = other_reg2.json::<Value>()["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            request
+                .post(&format!(
+                    "/api/v1/admin/registrations/{other_reg2_pid}/approve"
+                ))
+                .with_session(&admin_token)
+                .json(&json!({}))
+                .await
+                .status_code(),
+            200
+        );
+
+        // Complete both events in past and insert check-ins.
+        for ev in [&ev1, &ev2] {
+            execute(
+                &ctx,
+                "UPDATE events SET status = 'published', starts_at = now() - interval '30 minutes', ends_at = now() + interval '2 hours' WHERE pid = $1::uuid",
+                vec![ev.clone().into()],
+            )
+            .await;
+        }
+        // Ensure dual-role member holds an active attendee participation alongside approved speaker on ev1.
+        execute(
+            &ctx,
+            "UPDATE event_participations SET status = 'registered', cancelled_at = NULL, cancelled_from_status = NULL, cancel_reason = NULL, cancelled_by = NULL WHERE pid = $1::uuid",
+            vec![reg1_pid.clone().into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE event_tickets SET status = 'active', invalidated_at = NULL, invalidation_reason = NULL WHERE participation_id = (SELECT id FROM event_participations WHERE pid = $1::uuid)",
+            vec![reg1_pid.clone().into()],
+        )
+        .await;
+        let tkt1 = request
+            .get(&format!("/api/v1/me/participations/{reg1_pid}/ticket"))
+            .with_session(&member_token)
+            .await
+            .json::<Value>()["ticket_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let ci1 = request
+            .post(&format!("/api/v1/admin/events/{ev1}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "manual", "ticket_id": tkt1 }))
+            .await;
+        assert_eq!(ci1.status_code(), 201, "{}", ci1.text());
+        let tkt2 = request
+            .get(&format!("/api/v1/me/participations/{reg2_pid}/ticket"))
+            .with_session(&member_token)
+            .await
+            .json::<Value>()["ticket_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/admin/events/{ev2}/check-ins"))
+                .with_session(&admin_token)
+                .json(&json!({ "method": "manual", "ticket_id": tkt2 }))
+                .await
+                .status_code(),
+            201
+        );
+        let other_tkt2 = request
+            .get(&format!(
+                "/api/v1/me/participations/{other_reg2_pid}/ticket"
+            ))
+            .with_session(&other_token)
+            .await
+            .json::<Value>()["ticket_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            request
+                .post(&format!("/api/v1/admin/events/{ev2}/check-ins"))
+                .with_session(&admin_token)
+                .json(&json!({ "method": "manual", "ticket_id": other_tkt2 }))
+                .await
+                .status_code(),
+            201
+        );
+
+        for ev in [&ev1, &ev2] {
+            execute(
+                &ctx,
+                "UPDATE events SET status = 'completed', completed_at = now(), starts_at = now() - interval '4 hours', ends_at = now() - interval '1 hour' WHERE pid = $1::uuid",
+                vec![ev.clone().into()],
+            )
+            .await;
+        }
+
+        let ev1_row = event_row(&ctx, &ev1).await;
+        let spk_part_pid = event_participations::Entity::find()
+            .filter(event_participations::Column::EventId.eq(ev1_row.id))
+            .filter(event_participations::Column::UserId.eq(member.id))
+            .filter(event_participations::Column::ParticipationType.eq("speaker"))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap()
+            .pid
+            .to_string();
+
+        // Dual-role user mints BOTH attendee & speaker certificates on ev1 cleanly!
+        let att_ev1 = request
+            .post(&format!("/api/v1/me/participations/{reg1_pid}/certificate"))
+            .with_session(&member_token)
+            .await;
+        assert_eq!(att_ev1.status_code(), 201, "{}", att_ev1.text());
+        let att_ev1_json: Value = att_ev1.json();
+        assert_eq!(att_ev1_json["role_kind"], "attendee");
+
+        let spk_ev1 = request
+            .post(&format!(
+                "/api/v1/me/participations/{spk_part_pid}/certificate"
+            ))
+            .with_session(&member_token)
+            .await;
+        assert_eq!(spk_ev1.status_code(), 201, "{}", spk_ev1.text());
+        let spk_ev1_json: Value = spk_ev1.json();
+        assert_eq!(spk_ev1_json["role_kind"], "speaker");
+        assert_eq!(spk_ev1_json["topic_title"], "Dual Role Rust Talk");
+        assert_ne!(
+            att_ev1_json["certificate_code"],
+            spk_ev1_json["certificate_code"]
+        );
+
+        let att_ev2 = request
+            .post(&format!("/api/v1/me/participations/{reg2_pid}/certificate"))
+            .with_session(&member_token)
+            .await;
+        assert_eq!(att_ev2.status_code(), 201);
+
+        let other_ev2 = request
+            .post(&format!(
+                "/api/v1/me/participations/{other_reg2_pid}/certificate"
+            ))
+            .with_session(&other_token)
+            .await;
+        assert_eq!(other_ev2.status_code(), 201);
+
+        // List all my certificates (`Cache-Control: no-store`, descending order, total 3).
+        let list_all = request
+            .get("/api/v1/me/certificates")
+            .with_session(&member_token)
+            .await;
+        assert_eq!(list_all.status_code(), 200, "{}", list_all.text());
+        assert_eq!(
+            list_all
+                .headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let list_all_json: Value = list_all.json();
+        assert_eq!(list_all_json["meta"]["total_items"], 3);
+        assert_eq!(list_all_json["meta"]["page_size"], 20);
+        let codes: Vec<String> = list_all_json["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["certificate_code"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(codes.len(), 3);
+        assert!(codes.contains(&att_ev1_json["certificate_code"].as_str().unwrap().to_string()));
+        assert!(codes.contains(&spk_ev1_json["certificate_code"].as_str().unwrap().to_string()));
+
+        // Role & event filters.
+        let list_spk = request
+            .get("/api/v1/me/certificates?role_kind=speaker")
+            .with_session(&member_token)
+            .await;
+        assert_eq!(list_spk.status_code(), 200);
+        let list_spk_json: Value = list_spk.json();
+        assert_eq!(list_spk_json["meta"]["total_items"], 1);
+        assert_eq!(list_spk_json["data"][0]["role_kind"], "speaker");
+
+        let list_ev1 = request
+            .get(&format!("/api/v1/me/certificates?event_id={ev1}"))
+            .with_session(&member_token)
+            .await;
+        assert_eq!(list_ev1.status_code(), 200);
+        assert_eq!(list_ev1.json::<Value>()["meta"]["total_items"], 2);
+
+        // Pagination.
+        let list_p2 = request
+            .get("/api/v1/me/certificates?page=2&page_size=2")
+            .with_session(&member_token)
+            .await;
+        assert_eq!(list_p2.status_code(), 200);
+        assert_eq!(list_p2.json::<Value>()["data"].as_array().unwrap().len(), 1);
+        assert_eq!(list_p2.json::<Value>()["meta"]["total_pages"], 2);
+
+        // Bounds & filter validation.
+        for bad in [
+            "/api/v1/me/certificates?role_kind=organizer",
+            "/api/v1/me/certificates?event_id=not-a-uuid",
+            "/api/v1/me/certificates?page_size=51",
+            "/api/v1/me/certificates?page=0",
+        ] {
+            assert_eq!(
+                request
+                    .get(bad)
+                    .with_session(&member_token)
+                    .await
+                    .status_code(),
+                400,
+                "expected 400 for {bad}"
+            );
+        }
+
+        // BL-06 owner isolation: admin sees 0 certificates of others; random event UUID -> empty list.
+        let admin_list = request
+            .get("/api/v1/me/certificates")
+            .with_session(&admin_token)
+            .await;
+        assert_eq!(admin_list.status_code(), 200);
+        assert_eq!(admin_list.json::<Value>()["meta"]["total_items"], 0);
+
+        let nonexistent_ev = Uuid::new_v4();
+        let unknown_ev_list = request
+            .get(&format!("/api/v1/me/certificates?event_id={nonexistent_ev}"))
+            .with_session(&member_token)
+            .await;
+        assert_eq!(unknown_ev_list.status_code(), 200);
+        assert_eq!(unknown_ev_list.json::<Value>()["meta"]["total_items"], 0);
+    })
+    .await;
+}

@@ -50,6 +50,12 @@ const attendee = (status: ViewerParticipationView['status']): EventView['viewer'
     checked_in: false,
     registration_id: 'r1',
     submission_id: null,
+    reconfirmation_status: 'not_requested',
+    reconfirmation_requested_at: null,
+    reconfirmation_responded_at: null,
+    reconfirmation_open_at: null,
+    reconfirmation_auto_release_deadline_at: null,
+    can_reconfirm: false,
   },
 });
 

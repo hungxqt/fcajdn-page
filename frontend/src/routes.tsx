@@ -54,6 +54,10 @@ const UnsubscribePage = lazyNamed(
   () => import('./pages/public/UnsubscribePage'),
   'UnsubscribePage',
 );
+const RsvpReconfirmPage = lazyNamed(
+  () => import('./pages/public/RsvpReconfirmPage'),
+  'RsvpReconfirmPage',
+);
 const PrivacyPolicyPage = lazyNamed(
   () => import('./pages/public/PrivacyPolicyPage'),
   'PrivacyPolicyPage',
@@ -142,6 +146,10 @@ const AdminCheckInPage = lazyNamed(
   () => import('./pages/admin/AdminCheckInPage'),
   'AdminCheckInPage',
 );
+const AdminLuckyDrawPresentPage = lazyNamed(
+  () => import('./pages/admin/AdminLuckyDrawPresentPage'),
+  'AdminLuckyDrawPresentPage',
+);
 const AdminRegistrationDetailPage = lazyNamed(
   () => import('./pages/admin/AdminRegistrationDetailPage'),
   'AdminRegistrationDetailPage',
@@ -201,6 +209,7 @@ export const pageRoutes: RouteObject[] = [
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },
+      { path: '/rsvp/reconfirm', element: <RsvpReconfirmPage /> },
       { path: '/privacy', element: <PrivacyPolicyPage /> },
       { path: '/privacy-policy', element: <Navigate replace to="/privacy" /> },
       { path: '/terms', element: <TermsOfServicePage /> },
@@ -238,6 +247,14 @@ export const pageRoutes: RouteObject[] = [
       { path: '/admin/analytics', element: <RequireAdmin><AdminAnalyticsPage /></RequireAdmin> },
       { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
       { path: '/admin/events/:eventId', element: <RequireAdmin><AdminEventDetailPage /></RequireAdmin> },
+      {
+        path: '/admin/events/:eventId/lucky-draw/present',
+        element: (
+          <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
+            <AdminLuckyDrawPresentPage />
+          </RequireEventStaffOrAdmin>
+        ),
+      },
       { path: '/admin/events/:eventId/edit', element: <RequireAdmin><AdminEventFormPage mode="edit" /></RequireAdmin> },
       { path: '/admin/registrations', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminRegistrationsQueuePage /></RequireEventStaffOrAdmin> },
       { path: '/admin/participation-tracking', element: <RequireAdmin><AdminParticipationTrackingPage /></RequireAdmin> },

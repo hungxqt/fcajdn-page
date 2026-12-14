@@ -4,20 +4,23 @@ use crate::{
         AttendeeApplicationReviewedMail, AttendeeRegistrationRevokedMail, EventAnnouncementMail,
         EventCancelledMail, EventNotificationMailer, EventPublishedMail, EventReminderMail,
         EventScheduleChangedMail, OutboundEmail, PostEventFollowupMail, RenderedApprovalQr,
+        RsvpReconfirmationAutoReleasedMail, RsvpReconfirmationRequestMail,
         SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
         SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
     },
     models::{
         email_notifications::{
             parse_attendee_application_dedupe_key, parse_event_announcement_dedupe_key,
-            parse_event_schedule_changed_dedupe_key, parse_speaker_submission_dedupe_key,
+            parse_event_schedule_changed_dedupe_key,
+            parse_rsvp_reconfirmation_auto_released_dedupe_key,
+            parse_rsvp_reconfirmation_dedupe_key, parse_speaker_submission_dedupe_key,
             ApplicationDecision, EmailNotificationType, SpeakerReviewDecision,
         },
         event_announcements::AnnouncementAudience,
     },
     services::{
         email_notifications::{stmt, Claimed},
-        email_ownership_policies, ticket_qr,
+        email_ownership_policies, rsvp_reconfirmation_tokens, ticket_qr,
     },
     settings::AppSettings,
 };
@@ -91,6 +94,8 @@ fn resolve_application_target(
         | EmailNotificationType::EventCancelled
         | EmailNotificationType::EventScheduleChanged
         | EmailNotificationType::EventReminder24h
+        | EmailNotificationType::RsvpReconfirmationRequest
+        | EmailNotificationType::RsvpReconfirmationAutoReleased
         | EmailNotificationType::AdminFinalizeReminder
         | EmailNotificationType::EventAnnouncement
         | EmailNotificationType::CoSpeakerInvited => None,
@@ -445,6 +450,8 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        e.recording_url AS event_recording_url,
        e.speaker_materials_closes_at AS event_materials_closes_at,
        e.schedule_revision AS event_schedule_revision,
+       e.rsvp_reconfirmation_auto_release_enabled AS event_rsvp_auto_release_enabled,
+       e.rsvp_reconfirmation_deadline_hours AS event_rsvp_deadline_hours,
        (e.starts_at <= now()) AS event_already_started,
        e.status AS event_status,
        u.pid AS user_pid, u.name AS user_name, u.email AS user_email, u.role AS user_role,
@@ -512,6 +519,11 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         }
         EmailNotificationType::PostEventFollowup => {
             if event_status.as_deref() != Some("completed") {
+                return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
+            }
+        }
+        EmailNotificationType::RsvpReconfirmationAutoReleased => {
+            if !matches!(event_status.as_deref(), Some("published" | "completed")) {
                 return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
             }
         }
@@ -1073,6 +1085,64 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 };
                 let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
                 let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+                let event_schedule_revision: Option<i32> =
+                    r.try_get("", "event_schedule_revision")?;
+                let auto_release_enabled: bool = r
+                    .try_get::<Option<bool>>("", "event_rsvp_auto_release_enabled")?
+                    .unwrap_or(false);
+                let deadline_hours: Option<i32> =
+                    r.try_get("", "event_rsvp_deadline_hours")?;
+
+                let attendee_row = db
+                    .query_one_raw(stmt(
+                        r"SELECT ep.pid, ep.reconfirmation_status
+  FROM event_participations ep
+ WHERE ep.event_id = $1::bigint
+   AND ep.user_id = $2::bigint
+   AND ep.participation_type = 'attendee'
+   AND ep.status = 'registered'
+ LIMIT 1",
+                        vec![event_id.into(), row_user_id.into()],
+                    ))
+                    .await?;
+                let mut reconfirmation_pending = false;
+                let mut reconfirmation_confirmed = false;
+                let mut confirm_url: Option<String> = None;
+                let mut release_url: Option<String> = None;
+                let mut auto_release_deadline_at = None;
+                if let Some(att) = attendee_row {
+                    let part_pid: Uuid = att.try_get("", "pid")?;
+                    let reconf_status: String = att.try_get("", "reconfirmation_status")?;
+                    if reconf_status == "pending" {
+                        reconfirmation_pending = true;
+                        let rev = event_schedule_revision.unwrap_or(0);
+                        let now_unix = chrono::Utc::now().timestamp();
+                        let exp_unix = rsvp_reconfirmation_tokens::bounded_expiration_unix(
+                            starts_at.to_utc().timestamp(),
+                            now_unix,
+                        );
+                        let token = rsvp_reconfirmation_tokens::issue(
+                            settings.notifications.unsubscribe_token_secret.expose(),
+                            event_pid,
+                            part_pid,
+                            rev,
+                            exp_unix,
+                        );
+                        let frontend = settings.frontend_url.trim_end_matches('/');
+                        confirm_url =
+                            Some(format!("{frontend}/rsvp/reconfirm?token={token}&intent=confirm"));
+                        release_url =
+                            Some(format!("{frontend}/rsvp/reconfirm?token={token}&intent=release"));
+                        if auto_release_enabled {
+                            auto_release_deadline_at = deadline_hours.map(|h| {
+                                (starts_at.to_utc() - chrono::Duration::hours(i64::from(h)))
+                                    .fixed_offset()
+                            });
+                        }
+                    } else if reconf_status == "confirmed" {
+                        reconfirmation_confirmed = true;
+                    }
+                }
                 EventNotificationMailer::build_event_reminder_24h(
                     settings,
                     &EventReminderMail {
@@ -1087,6 +1157,184 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                         location_type: &location_type,
                         venue_name: venue_name.as_deref(),
                         venue_address: venue_address.as_deref(),
+                        reconfirmation_pending,
+                        reconfirmation_confirmed,
+                        reconfirmation_confirm_url: confirm_url.as_deref(),
+                        reconfirmation_release_url: release_url.as_deref(),
+                        auto_release_deadline_at,
+                    },
+                )
+            }
+            EmailNotificationType::RsvpReconfirmationRequest => {
+                if event_already_started {
+                    return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
+                }
+                let Some(event_id) = row_event_id else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let event_schedule_revision =
+                    r.try_get::<Option<i32>>("", "event_schedule_revision")?.unwrap_or(0);
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                if let Some((dk_ev, dk_rev, dk_user)) =
+                    parse_rsvp_reconfirmation_dedupe_key(&dedupe_key)
+                {
+                    if dk_ev != event_id || dk_user != row_user_id {
+                        return Ok(Prepared::Permanent("render_error"));
+                    }
+                    if dk_rev != event_schedule_revision {
+                        return Ok(Prepared::Skip(SKIP_SUPERSEDED_SCHEDULE_REVISION));
+                    }
+                }
+                let part_row = db
+                    .query_one_raw(stmt(
+                        r"SELECT ep.pid, ep.reconfirmation_status
+  FROM event_participations ep
+ WHERE ep.event_id = $1::bigint
+   AND ep.user_id = $2::bigint
+   AND ep.participation_type = 'attendee'
+   AND ep.status = 'registered'
+   AND NOT EXISTS (
+       SELECT 1
+         FROM event_check_ins ci
+        WHERE ci.event_id = $1::bigint
+          AND ci.user_id = $2::bigint
+   )
+ LIMIT 1",
+                        vec![event_id.into(), row_user_id.into()],
+                    ))
+                    .await?;
+                let Some(part_row) = part_row else {
+                    return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+                };
+                let part_pid: Uuid = part_row.try_get("", "pid")?;
+                let reconf_status: String = part_row.try_get("", "reconfirmation_status")?;
+                if !matches!(reconf_status.as_str(), "pending" | "not_requested") {
+                    return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+                }
+
+                let (
+                    Some(event_pid),
+                    Some(starts_at),
+                    Some(ends_at),
+                    Some(timezone),
+                    Some(location_type),
+                ) = (
+                    r.try_get::<Option<Uuid>>("", "event_pid")?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_starts_at",
+                    )?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_ends_at",
+                    )?,
+                    r.try_get::<Option<String>>("", "event_timezone")?,
+                    r.try_get::<Option<String>>("", "event_location_type")?,
+                )
+                else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+                let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+                let auto_release_enabled: bool = r
+                    .try_get::<Option<bool>>("", "event_rsvp_auto_release_enabled")?
+                    .unwrap_or(false);
+                let deadline_hours: Option<i32> =
+                    r.try_get("", "event_rsvp_deadline_hours")?;
+                let auto_release_deadline_at = if auto_release_enabled {
+                    deadline_hours.map(|h| {
+                        (starts_at.to_utc() - chrono::Duration::hours(i64::from(h)))
+                            .fixed_offset()
+                    })
+                } else {
+                    None
+                };
+
+                let now_unix = chrono::Utc::now().timestamp();
+                let exp_unix = rsvp_reconfirmation_tokens::bounded_expiration_unix(
+                    starts_at.to_utc().timestamp(),
+                    now_unix,
+                );
+                let token = rsvp_reconfirmation_tokens::issue(
+                    settings.notifications.unsubscribe_token_secret.expose(),
+                    event_pid,
+                    part_pid,
+                    event_schedule_revision,
+                    exp_unix,
+                );
+                let frontend = settings.frontend_url.trim_end_matches('/');
+                let confirm_url =
+                    format!("{frontend}/rsvp/reconfirm?token={token}&intent=confirm");
+                let release_url =
+                    format!("{frontend}/rsvp/reconfirm?token={token}&intent=release");
+                EventNotificationMailer::build_rsvp_reconfirmation_request(
+                    settings,
+                    &RsvpReconfirmationRequestMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_pid,
+                        event_title: &event_title,
+                        starts_at,
+                        ends_at,
+                        timezone: &timezone,
+                        location_type: &location_type,
+                        venue_name: venue_name.as_deref(),
+                        venue_address: venue_address.as_deref(),
+                        confirm_url: &confirm_url,
+                        release_url: &release_url,
+                        auto_release_deadline_at,
+                    },
+                )
+            }
+            EmailNotificationType::RsvpReconfirmationAutoReleased => {
+                let Some(event_id) = row_event_id else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let event_schedule_revision =
+                    r.try_get::<Option<i32>>("", "event_schedule_revision")?.unwrap_or(0);
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                if let Some((dk_ev, dk_rev, dk_user)) =
+                    parse_rsvp_reconfirmation_auto_released_dedupe_key(&dedupe_key)
+                {
+                    if dk_ev != event_id || dk_user != row_user_id {
+                        return Ok(Prepared::Permanent("render_error"));
+                    }
+                    if dk_rev != event_schedule_revision {
+                        return Ok(Prepared::Skip(SKIP_SUPERSEDED_SCHEDULE_REVISION));
+                    }
+                }
+                let released_row = db
+                    .query_one_raw(stmt(
+                        r"SELECT 1
+  FROM event_participations ep
+ WHERE ep.event_id = $1::bigint
+   AND ep.user_id = $2::bigint
+   AND ep.participation_type = 'attendee'
+   AND ep.status = 'cancelled'
+   AND ep.reconfirmation_status = 'auto_released'
+ LIMIT 1",
+                        vec![event_id.into(), row_user_id.into()],
+                    ))
+                    .await?;
+                if released_row.is_none() {
+                    return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+                }
+                let Some(event_pid) = r.try_get::<Option<Uuid>>("", "event_pid")? else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let deadline_hours = r
+                    .try_get::<Option<i32>>("", "event_rsvp_deadline_hours")?
+                    .unwrap_or(12);
+                EventNotificationMailer::build_rsvp_reconfirmation_auto_released(
+                    settings,
+                    &RsvpReconfirmationAutoReleasedMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_pid,
+                        event_title: &event_title,
+                        deadline_hours,
                     },
                 )
             }

@@ -18,6 +18,7 @@ pub mod email_deliverability;
 pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod event_banners;
+pub mod event_photos;
 pub mod event_qa;
 pub mod event_series;
 pub mod event_staff;
@@ -27,6 +28,7 @@ pub mod http_rate_limit;
 pub mod icalendar;
 pub mod identity;
 pub mod live_interaction;
+pub mod lucky_draw;
 pub mod metrics;
 pub mod moderation;
 pub mod notification_preferences;
@@ -38,6 +40,8 @@ pub mod participation_tracking;
 pub mod rate_limiter;
 pub mod recaps;
 pub mod registrations;
+pub mod rsvp_reconfirmation;
+pub mod rsvp_reconfirmation_tokens;
 pub mod seo;
 pub mod speaker_submissions;
 pub mod speakers;
@@ -67,6 +71,20 @@ use crate::errors::AppError;
 pub async fn begin_locking_tx(db: &DatabaseConnection) -> Result<DatabaseTransaction, AppError> {
     let tx = db.begin().await?;
     tx.execute_unprepared("SET LOCAL lock_timeout = '3s'")
+        .await?;
+    Ok(tx)
+}
+
+/// Open a transaction with a bounded `SET LOCAL lock_timeout` clamped to `1..=3000 ms`.
+pub async fn begin_locking_tx_bounded(
+    db: &DatabaseConnection,
+    max_lock_wait: std::time::Duration,
+) -> Result<DatabaseTransaction, AppError> {
+    let ms = u64::try_from(max_lock_wait.as_millis())
+        .unwrap_or(3_000)
+        .clamp(1, 3_000);
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!("SET LOCAL lock_timeout = '{ms}ms'"))
         .await?;
     Ok(tx)
 }

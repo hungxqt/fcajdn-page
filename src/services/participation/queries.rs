@@ -23,8 +23,8 @@ use crate::{
         event_check_ins::{self, UserAttendanceSummary},
         event_participation_restrictions as restriction_model,
         event_participations::{
-            self, attendee_application_relation, ParticipationType, RegistrationStatus,
-            Relation as ParticipationRelation,
+            self, attendee_application_relation, ParticipationType, ReconfirmationCounts,
+            ReconfirmationStatus, RegistrationStatus, Relation as ParticipationRelation,
         },
         events::{self, EventStatus},
         users::{CLOUD_EXPERIENCE_BANDS, OCCUPATION_STATUSES},
@@ -377,12 +377,28 @@ pub struct AttendeeFilter {
     pub status: RegistrationStatus,
     pub q: Option<String>,
     pub stale_hours: Option<u32>,
+    pub reconfirmation_status: Option<ReconfirmationStatus>,
     pub descending: bool,
+}
+
+fn parse_reconfirmation_status(
+    raw: Option<&str>,
+) -> Result<Option<ReconfirmationStatus>, AppError> {
+    raw.map(|v| {
+        ReconfirmationStatus::from_str(v).map_err(|_| {
+            AppError::validation(
+                "reconfirmation_status",
+                "invalid_reconfirmation_status",
+                "The reconfirmation_status value is invalid.",
+            )
+        })
+    })
+    .transpose()
 }
 
 impl AttendeeFilter {
     pub fn parse(status: Option<&str>, sort: Option<&str>) -> Result<Self, AppError> {
-        Self::parse_full(status, None, None, sort)
+        Self::parse_full_with_reconfirmation(status, None, None, None, sort)
     }
 
     pub fn parse_with_q(
@@ -390,7 +406,7 @@ impl AttendeeFilter {
         q: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
-        Self::parse_full(status, q, None, sort)
+        Self::parse_full_with_reconfirmation(status, q, None, None, sort)
     }
 
     pub fn parse_full(
@@ -399,8 +415,27 @@ impl AttendeeFilter {
         stale_hours: Option<u32>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
+        Self::parse_full_with_reconfirmation(status, q, stale_hours, None, sort)
+    }
+
+    pub fn parse_full_with_reconfirmation(
+        status: Option<&str>,
+        q: Option<&str>,
+        stale_hours: Option<u32>,
+        reconfirmation_status: Option<&str>,
+        sort: Option<&str>,
+    ) -> Result<Self, AppError> {
+        let reconf = parse_reconfirmation_status(reconfirmation_status)?;
+        let default_status = if matches!(
+            reconf,
+            Some(ReconfirmationStatus::Released | ReconfirmationStatus::AutoReleased)
+        ) {
+            RegistrationStatus::Cancelled
+        } else {
+            RegistrationStatus::Registered
+        };
         let (status, stale_hours) =
-            resolve_status_with_stale_hours(status, RegistrationStatus::Registered, stale_hours)?;
+            resolve_status_with_stale_hours(status, default_status, stale_hours)?;
         let q = q
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -417,6 +452,7 @@ impl AttendeeFilter {
             status,
             q,
             stale_hours,
+            reconfirmation_status: reconf,
             descending,
         })
     }
@@ -440,6 +476,7 @@ pub struct AttendeeSummary {
     pub capacity: i32,
     pub seats_remaining: i32,
     pub stale_pending_count: i64,
+    pub reconfirmation_counts: ReconfirmationCounts,
 }
 
 /// One attendee/application row for `list_attendees_v14` (API-36).
@@ -615,6 +652,10 @@ pub async fn list_attendees_v14_with_event(
         ));
     }
 
+    if let Some(rc) = filter.reconfirmation_status {
+        select = select.filter(event_participations::Column::ReconfirmationStatus.eq(rc.as_str()));
+    }
+
     let select = if filter.descending {
         select
             .order_by_desc(event_participations::Column::RegisteredAt)
@@ -735,6 +776,8 @@ pub async fn list_attendees_v14_with_event(
         settings.registration.default_stale_pending_hours,
     )
     .await?;
+    let reconfirmation_counts =
+        event_participations::Model::reconfirmation_counts_for_event(&ctx.db, event.id).await?;
 
     let summary = AttendeeSummary {
         pending: status_counts.pending,
@@ -746,6 +789,7 @@ pub async fn list_attendees_v14_with_event(
         capacity: event.capacity,
         seats_remaining: (event.capacity - event.registered_count).max(0),
         stale_pending_count,
+        reconfirmation_counts,
     };
 
     Ok((

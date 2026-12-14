@@ -121,6 +121,13 @@ pub struct ViewerParticipationView {
     pub checked_in: bool,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
+    #[ts(type = "'not_requested' | 'pending' | 'confirmed' | 'released' | 'auto_released' | null")]
+    pub reconfirmation_status: Option<String>,
+    pub reconfirmation_requested_at: Option<String>,
+    pub reconfirmation_responded_at: Option<String>,
+    pub reconfirmation_open_at: Option<String>,
+    pub reconfirmation_auto_release_deadline_at: Option<String>,
+    pub can_reconfirm: bool,
 }
 
 /// Active per-event self-service restriction surfaced on `ViewerView`.
@@ -458,6 +465,11 @@ pub struct AdminEventView {
     #[ts(type = "number")]
     pub pending_application_count: i64,
     pub finalized_at: Option<String>,
+    pub rsvp_reconfirmation_enabled: bool,
+    pub rsvp_reconfirmation_lead_hours: i32,
+    pub rsvp_reconfirmation_auto_release_enabled: bool,
+    pub rsvp_reconfirmation_deadline_hours: Option<i32>,
+    pub rsvp_reconfirmation_sent_at: Option<String>,
 }
 
 impl AdminEventView {
@@ -469,6 +481,14 @@ impl AdminEventView {
             stale_pending_count: counts.stale_pending_count,
             pending_application_count: counts.pending_application_count,
             finalized_at: event.finalized_at.map(rfc3339),
+            rsvp_reconfirmation_enabled: event.rsvp_reconfirmation_enabled,
+            rsvp_reconfirmation_lead_hours: event.rsvp_reconfirmation_lead_hours,
+            rsvp_reconfirmation_auto_release_enabled: event
+                .rsvp_reconfirmation_auto_release_enabled,
+            rsvp_reconfirmation_deadline_hours: event.rsvp_reconfirmation_deadline_hours,
+            rsvp_reconfirmation_sent_at: counts
+                .rsvp_reconfirmation_sent_at
+                .map(|dt| rfc3339(dt.fixed_offset())),
         }
     }
 
@@ -479,6 +499,7 @@ impl AdminEventView {
             AdminEventCounts {
                 pending_application_count,
                 stale_pending_count: 0,
+                rsvp_reconfirmation_sent_at: None,
             },
         )
     }

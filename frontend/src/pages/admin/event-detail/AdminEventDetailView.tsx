@@ -9,6 +9,8 @@ import { AdminEventIntakeTab } from "../../../components/admin/AdminEventIntakeT
 import { AdminEventLifecycleModals } from "../../../components/admin/AdminEventLifecycleModals";
 import { AdminEventNotificationsTab } from "../../../components/admin/AdminEventNotificationsTab";
 import { AdminEventLiveOpsTab } from "../../../components/admin/AdminEventLiveOpsTab";
+import { AdminEventLuckyDrawTab } from "../../../components/admin/AdminEventLuckyDrawTab";
+import { AdminEventPhotosTab } from "../../../components/admin/AdminEventPhotosTab";
 import { AdminEventRecapTab } from "../../../components/admin/AdminEventRecapTab";
 import { AdminEventStaffTab } from "../../../components/admin/AdminEventStaffTab";
 import { AdminEventSubmissionsTab } from "../../../components/admin/AdminEventSubmissionsTab";
@@ -35,6 +37,9 @@ export function AdminEventDetailView({
     setActiveTab,
     attendeeStatus,
     setAttendeeStatus,
+    reconfirmationStatus,
+    setReconfirmationStatus,
+    openFreedSeatPendingQueue,
     attendeeStaleOnly,
     setAttendeeStaleOnly,
     attendeeSearchInput,
@@ -80,6 +85,13 @@ export function AdminEventDetailView({
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sectionId = useId();
   if (!event) return null;
+  const seatsAvailable = Math.max(0, event.capacity - (event.registered_count ?? 0));
+  const pendingCount = attendees?.summary?.pending ?? event.pending_application_count ?? 0;
+  const releasedCount =
+    (attendees?.summary?.reconfirmation_counts?.released ?? 0) +
+    (attendees?.summary?.reconfirmation_counts?.auto_released ?? 0);
+  const showFreedSeatCallout =
+    event.status === "published" && seatsAvailable > 0 && pendingCount > 0 && releasedCount > 0;
   const tabs = [
     ["attendees", "Attendees"],
     ["agenda", "Agenda"],
@@ -87,7 +99,11 @@ export function AdminEventDetailView({
     ["notifications", "Email notifications"],
     ["feedback", "Feedback"],
     ["recap", "Recap & recording"],
+    ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
+      ? ([["photos", "Photos"] as const])
+      : []),
     ["live", "Live Q&A & map"],
+    ["lucky-draw", "Lucky Draw"],
     ["intake", "Intake questions"],
     ...(model.user?.role === "admin" ? [["staff", "Event staff"] as const] : []),
   ] as const;
@@ -208,6 +224,23 @@ export function AdminEventDetailView({
 
         {activeTab === "attendees" ? (
           <div className="grid gap-2">
+            {showFreedSeatCallout ? (
+              <Alert
+                tone="info"
+                title={`${seatsAvailable} ${seatsAvailable === 1 ? "seat" : "seats"} available — ${pendingCount} pending ${pendingCount === 1 ? "applicant" : "applicants"} waiting`}
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={openFreedSeatPendingQueue}
+                  >
+                    Review pending (oldest first)
+                  </Button>
+                }
+              >
+                {releasedCount} {releasedCount === 1 ? "attendee released their spot" : "attendees released their spots"}. Review the curated pending queue in FIFO order.
+              </Alert>
+            ) : null}
             {model.user?.role === "admin" && event.status !== "draft" ? (
               <details className="rounded-md border border-solid border-border-hairline bg-surface-base">
                 <summary className="min-h-control-sm cursor-pointer px-3 py-2 text-sm font-medium">
@@ -227,6 +260,7 @@ export function AdminEventDetailView({
               attendees={attendees}
               attendeesLoading={attendeesLoading}
               attendeeStatus={attendeeStatus}
+              reconfirmationStatus={reconfirmationStatus}
               attendeeStaleOnly={attendeeStaleOnly}
               stalePendingCount={stalePendingCount}
               attendeeSearchInput={attendeeSearchInput}
@@ -242,6 +276,10 @@ export function AdminEventDetailView({
                 if (status !== "pending") {
                   setAttendeeStaleOnly(false);
                 }
+                setAttendeePage(1);
+              }}
+              onReconfirmationStatusChange={(next) => {
+                setReconfirmationStatus(next);
                 setAttendeePage(1);
               }}
               onToggleStaleOnly={() => {
@@ -295,6 +333,10 @@ export function AdminEventDetailView({
         {activeTab === "recap" ? (
           <AdminEventRecapTab key={event.id} event={event} onUpdated={() => void loadEvent()} />
         ) : null}
+        {activeTab === "photos" &&
+        (model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer") ? (
+          <AdminEventPhotosTab key={event.id} event={event} />
+        ) : null}
         {activeTab === "live" ? (
           <AdminEventLiveOpsTab
             key={event.id}
@@ -313,6 +355,14 @@ export function AdminEventDetailView({
         ) : null}
         {activeTab === "staff" && model.user?.role === "admin" ? (
           <AdminEventStaffTab key={event.id} eventId={event.id} canAssign={event.status === "draft" || event.status === "published"} />
+        ) : null}
+        {activeTab === "lucky-draw" ? (
+          <AdminEventLuckyDrawTab
+            key={event.id}
+            eventId={event.id}
+            eventTitle={event.title}
+            eventStatus={event.status}
+          />
         ) : null}
       </section>
       <AdminEventLifecycleModals

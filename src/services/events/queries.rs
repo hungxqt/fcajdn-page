@@ -55,6 +55,7 @@ pub struct AdminEventRow {
 pub struct AdminEventCounts {
     pub pending_application_count: i64,
     pub stale_pending_count: i64,
+    pub rsvp_reconfirmation_sent_at: Option<chrono::DateTime<Utc>>,
 }
 
 /// Load [`AdminEventCounts`] for a single event (used by `API-31`, `API-32`, `API-34`, `API-35`).
@@ -74,9 +75,18 @@ pub async fn compute_admin_event_counts(
         settings.registration.default_stale_pending_hours,
     )
     .await?;
+    let rsvp_reconfirmation_sent_at =
+        crate::models::outbox_events::find_rsvp_reconfirmation_sent_at(
+            &ctx.db,
+            event.id,
+            event.schedule_revision,
+        )
+        .await?
+        .map(|dt| dt.to_utc());
     Ok(AdminEventCounts {
         pending_application_count,
         stale_pending_count,
+        rsvp_reconfirmation_sent_at,
     })
 }
 
@@ -196,22 +206,52 @@ async fn viewer_participations_of<C: ConnectionTrait>(
     } else {
         false
     };
-    let attendee = attendee_row.map(|(p, visible)| ViewerParticipationView {
-        kind: "attendee".to_string(),
-        status: visible.as_str().to_string(),
-        effective_status:
-            crate::models::event_participations::effective_status_for_participation_at(
-                "attendee",
-                visible.as_str(),
-                event_status,
-                event.starts_at,
-                now,
+    let attendee = attendee_row.map(|(p, visible)| {
+        let can_reconfirm = visible
+            == crate::models::event_participations::RegistrationStatus::Registered
+            && event_status == EventStatus::Published
+            && now < event.starts_at.to_utc()
+            && (p.reconfirmation_status == "pending"
+                || p.reconfirmation_status == "confirmed"
+                || crate::services::rsvp_reconfirmation::is_reconfirmation_window_open_at(
+                    event, now,
+                ));
+        let reconfirmation_open_at = event.rsvp_reconfirmation_enabled.then(|| {
+            crate::views::common::rfc3339(
+                crate::services::rsvp_reconfirmation::reconfirmation_open_at_utc(event)
+                    .fixed_offset(),
             )
-            .to_string(),
-        participation_id: p.pid,
-        checked_in,
-        registration_id: Some(p.pid),
-        submission_id: None,
+        });
+        let reconfirmation_auto_release_deadline_at =
+            crate::services::rsvp_reconfirmation::auto_release_deadline_at_utc(event)
+                .map(|dt| crate::views::common::rfc3339(dt.fixed_offset()));
+        ViewerParticipationView {
+            kind: "attendee".to_string(),
+            status: visible.as_str().to_string(),
+            effective_status:
+                crate::models::event_participations::effective_status_for_participation_at(
+                    "attendee",
+                    visible.as_str(),
+                    event_status,
+                    event.starts_at,
+                    now,
+                )
+                .to_string(),
+            participation_id: p.pid,
+            checked_in,
+            registration_id: Some(p.pid),
+            submission_id: None,
+            reconfirmation_status: Some(p.reconfirmation_status),
+            reconfirmation_requested_at: p
+                .reconfirmation_requested_at
+                .map(crate::views::common::rfc3339),
+            reconfirmation_responded_at: p
+                .reconfirmation_responded_at
+                .map(crate::views::common::rfc3339),
+            reconfirmation_open_at,
+            reconfirmation_auto_release_deadline_at,
+            can_reconfirm,
+        }
     });
     let speaker = match speaker_row {
         Some(p) => {
@@ -235,6 +275,12 @@ async fn viewer_participations_of<C: ConnectionTrait>(
                 checked_in,
                 registration_id: None,
                 submission_id: sub.map(|s| s.pid),
+                reconfirmation_status: None,
+                reconfirmation_requested_at: None,
+                reconfirmation_responded_at: None,
+                reconfirmation_open_at: None,
+                reconfirmation_auto_release_deadline_at: None,
+                can_reconfirm: false,
             })
         }
         None => None,
@@ -256,6 +302,12 @@ async fn viewer_participations_of<C: ConnectionTrait>(
             checked_in,
             registration_id: None,
             submission_id: None,
+            reconfirmation_status: None,
+            reconfirmation_requested_at: None,
+            reconfirmation_responded_at: None,
+            reconfirmation_open_at: None,
+            reconfirmation_auto_release_deadline_at: None,
+            can_reconfirm: false,
         }),
         None => None,
     };

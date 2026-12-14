@@ -3,6 +3,7 @@ import {
   Award,
   BookOpen,
   CalendarCheck,
+  Camera,
   CheckCircle2,
   Code2,
   Download,
@@ -12,6 +13,7 @@ import {
   MessageSquare,
   RefreshCw,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Video,
@@ -26,6 +28,8 @@ import { Label } from '../ui/Label';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
 import { StatusPill } from '../ui/StatusPill';
 import { EventFeedbackPanel } from '../feedback/EventFeedbackPanel';
+import { ShareCardDialog } from '../share/ShareCardDialog';
+import { EventPhotoGallerySection } from './EventPhotoGallerySection';
 import { useAuth } from '../../context/AuthContext';
 import {
   ApiError,
@@ -41,6 +45,7 @@ import {
   getProgramSharedSlideDownloadUrl,
 } from '../../lib/submissionFilesApi';
 import { RESOURCE_URL_MAX_LENGTH, toSafeHttpsHref } from '../../lib/validation';
+import type { ShareCardPayload } from '../../lib/shareCards';
 import type {
   CertificateOwnerView,
   EventView,
@@ -78,6 +83,7 @@ function CertificateRoleCard({
   issuing,
   issueError,
   onIssue,
+  onShare,
 }: {
   title: string;
   participation: ViewerParticipationView;
@@ -86,6 +92,7 @@ function CertificateRoleCard({
   issuing: boolean;
   issueError: string | null;
   onIssue: (participationId: string) => void;
+  onShare: () => void;
 }) {
   const certRoute = `/me/participations/${encodeURIComponent(participation.participation_id)}/certificate`;
 
@@ -140,6 +147,17 @@ function CertificateRoleCard({
             <ShieldCheck size={15} aria-hidden="true" />
             {issued ? 'Refresh verification code' : 'Get verification code'}
           </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={issuing}
+            disabled={issuing}
+            onClick={onShare}
+          >
+            <Share2 size={15} aria-hidden="true" />
+            Share card
+          </Button>
         </div>
       ) : null}
     </div>
@@ -159,13 +177,19 @@ export function AfterThisEventSection({
   const { user } = useAuth();
   const navigate = useNavigate();
   const { hash } = useLocation();
+  const [photosAvailable, setPhotosAvailable] = useState(false);
 
   useEffect(() => {
     const cleanHash = hash.replace(/^#/, '');
     if (
-      !['after-this-event', 'materials', 'feedback', 'certificate', 'personal-recap'].includes(
-        cleanHash,
-      )
+      ![
+        'after-this-event',
+        'materials',
+        'photos',
+        'feedback',
+        'certificate',
+        'personal-recap',
+      ].includes(cleanHash)
     ) {
       return;
     }
@@ -173,7 +197,7 @@ export function AfterThisEventSection({
     if (target && typeof target.scrollIntoView === 'function') {
       target.scrollIntoView({ behavior: 'auto', block: 'start' });
     }
-  }, [hash, programLoading]);
+  }, [hash, programLoading, photosAvailable]);
 
   const viewer = event.viewer ?? null;
   const attendeeParticipation = viewer?.attendee_participation ?? null;
@@ -252,8 +276,37 @@ export function AfterThisEventSection({
   const [certIssueErrors, setCertIssueErrors] = useState<Record<string, string>>({});
   const [verifyCodeInput, setVerifyCodeInput] = useState('');
   const [verifyCodeError, setVerifyCodeError] = useState<string | null>(null);
+  const [shareCardPayload, setShareCardPayload] = useState<ShareCardPayload | null>(null);
 
-  const handleIssueCertificate = async (participationId: string) => {
+  const buildCertificateSharePayload = (cert: CertificateOwnerView): ShareCardPayload => {
+    const verifyUrl = `/certificates/${encodeURIComponent(cert.certificate_code)}`;
+    return cert.role_kind === 'speaker'
+      ? {
+          type: 'speaker_certificate',
+          certificateCode: cert.certificate_code,
+          recipientName: cert.recipient_name,
+          eventId: cert.event_id,
+          eventTitle: cert.event_title,
+          topicTitle: cert.topic_title,
+          eventStartsAt: cert.event_starts_at,
+          eventEndsAt: cert.event_ends_at,
+          verifyUrl,
+        }
+      : {
+          type: 'attendance_certificate',
+          certificateCode: cert.certificate_code,
+          recipientName: cert.recipient_name,
+          eventId: cert.event_id,
+          eventTitle: cert.event_title,
+          eventStartsAt: cert.event_starts_at,
+          eventEndsAt: cert.event_ends_at,
+          verifyUrl,
+        };
+  };
+
+  const handleIssueCertificate = async (
+    participationId: string,
+  ): Promise<CertificateOwnerView | null> => {
     setIssuingCertId(participationId);
     setCertIssueErrors((prev) => {
       const next = { ...prev };
@@ -263,13 +316,27 @@ export function AfterThisEventSection({
     try {
       const cert = await issueMyCertificate(participationId);
       setIssuedCerts((prev) => ({ ...prev, [participationId]: cert }));
+      return cert;
     } catch (err) {
       setCertIssueErrors((prev) => ({
         ...prev,
         [participationId]: getFriendlyErrorMessage(err),
       }));
+      return null;
     } finally {
       setIssuingCertId(null);
+    }
+  };
+
+  const handleShareCertificate = async (participationId: string) => {
+    const existing = issuedCerts[participationId];
+    if (existing) {
+      setShareCardPayload(buildCertificateSharePayload(existing));
+      return;
+    }
+    const minted = await handleIssueCertificate(participationId);
+    if (minted) {
+      setShareCardPayload(buildCertificateSharePayload(minted));
     }
   };
 
@@ -396,6 +463,15 @@ export function AfterThisEventSection({
             <BookOpen size={14} aria-hidden="true" />
             Event Materials
           </a>
+          {photosAvailable ? (
+            <a
+              href="#photos"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
+            >
+              <Camera size={14} aria-hidden="true" />
+              Photos
+            </a>
+          ) : null}
           <a
             href="#feedback"
             className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
@@ -593,6 +669,12 @@ export function AfterThisEventSection({
         ) : null}
       </article>
 
+      <EventPhotoGallerySection
+        eventId={event.id}
+        eventTitle={event.title}
+        onAvailabilityChange={setPhotosAvailable}
+      />
+
       {/* 2. Feedback */}
       {canAccessFeedback ? (
         <div className="ui-flex ui-flex-col ui-gap-3" data-slot="after-event-feedback">
@@ -702,6 +784,9 @@ export function AfterThisEventSection({
                   issuing={issuingCertId === eligibleAttendanceCert.participation_id}
                   issueError={certIssueErrors[eligibleAttendanceCert.participation_id] ?? null}
                   onIssue={(partId) => void handleIssueCertificate(partId)}
+                  onShare={() =>
+                    void handleShareCertificate(eligibleAttendanceCert.participation_id)
+                  }
                 />
               ) : null}
               {eligibleSpeakerCert ? (
@@ -713,6 +798,7 @@ export function AfterThisEventSection({
                   issuing={issuingCertId === eligibleSpeakerCert.participation_id}
                   issueError={certIssueErrors[eligibleSpeakerCert.participation_id] ?? null}
                   onIssue={(partId) => void handleIssueCertificate(partId)}
+                  onShare={() => void handleShareCertificate(eligibleSpeakerCert.participation_id)}
                 />
               ) : null}
             </div>
@@ -929,6 +1015,37 @@ export function AfterThisEventSection({
                 <Button
                   type="button"
                   size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setShareCardPayload({
+                      type: 'event_recap',
+                      eventId: event.id,
+                      eventTitle: recap.event_title || event.title,
+                      eventStartsAt: event.starts_at,
+                      eventEndsAt: event.ends_at,
+                      recipientName: user?.name ?? null,
+                      roleSummary: recap.summary.role_summary,
+                      checkedIn: recap.summary.checked_in,
+                      questionsAskedCount: recap.summary.questions_asked_count,
+                      talks: recap.summary.talks.map((t) => ({
+                        topicTitle: t.topic_title,
+                        role: t.role,
+                      })),
+                      badgesEarnedCount: recap.summary.badges_earned.length,
+                      eventUrl: `/events/${encodeURIComponent(event.id)}`,
+                      certificateCode: recap.summary.certificate_code,
+                      certificateVerifyUrl: recap.summary.certificate_code
+                        ? `/certificates/${encodeURIComponent(recap.summary.certificate_code)}`
+                        : null,
+                    })
+                  }
+                >
+                  <Share2 size={14} aria-hidden="true" />
+                  Share recap card
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
                   variant="outline"
                   loading={recapGenerating}
                   disabled={recapGenerating}
@@ -948,6 +1065,12 @@ export function AfterThisEventSection({
           )}
         </article>
       </div>
+
+      <ShareCardDialog
+        open={shareCardPayload !== null}
+        onClose={() => setShareCardPayload(null)}
+        payload={shareCardPayload}
+      />
     </section>
   );
 }

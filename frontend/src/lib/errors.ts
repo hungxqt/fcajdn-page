@@ -100,6 +100,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   request_timeout: 'The request took too long to complete on the current network.',
 
   event_banner_payload_too_large: 'The cover image exceeds the 5 MiB size limit.',
+  event_photo_payload_too_large: 'This photo exceeds the 10 MiB upload size limit.',
+  photo_quota_exceeded: 'This event has reached the maximum limit of 120 photos.',
+  takedown_already_pending: 'You already have a pending removal request for this photo.',
+  takedown_already_resolved: 'This removal request has already been resolved.',
   payload_too_large: 'The image exceeds the 2 MiB size limit.',
   unsupported_media_type: 'Select a JPEG, PNG, or WebP image.',
   precondition_required: 'The current profile photo version is missing. Sync and try again.',
@@ -134,6 +138,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   staff_limit_reached: 'This event has reached the maximum number of active event staff assignments.',
   event_not_completed: 'Certificates are available only after the event has completed.',
   certificate_ineligible: 'Your participation is not eligible for a certificate.',
+  event_not_eligible_for_draw: 'Lucky draw is available only for published or completed events with at least one checked-in attendee.',
+  prize_quantity_filled: 'All winner slots for this prize category have already been drawn.',
+  no_eligible_participants: 'No eligible checked-in attendees remain under the current exclusion rules.',
+  insufficient_eligible_participants: 'Fewer eligible checked-in attendees remain than requested for this draw.',
+  quantity_below_won_count: 'Prize quantity cannot be lowered below the number of active winners.',
+  prize_has_winners: 'This prize already has winner records and cannot be archived.',
+  winner_already_forfeited: 'This winner has already been marked absent and forfeited.',
   invalid_field_type: 'Select a valid question type.',
   question_type_immutable: 'Question type cannot be changed after answers have been submitted.',
 
@@ -215,6 +226,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   session_not_found: 'That active session was not found.',
   session_cannot_renew: 'This session has reached its maximum lifetime. Sign in again to continue.',
   cannot_revoke_current_session: 'Use Sign out to end your current session.',
+  seat_already_released: 'Your RSVP seat was already released and cannot be confirmed again.',
+  reconfirmation_window_closed: 'The RSVP reconfirmation window for this event has closed.',
+  reconfirmation_not_open: 'RSVP reconfirmation has not opened yet for this event.',
+  reconfirmation_policy_locked:
+    'RSVP reconfirmation settings cannot be changed after the confirmation request has already been sent.',
+  invalid_reconfirmation_action: 'Choose Confirm my seat or Release my seat.',
+  invalid_reconfirmation_status: 'That RSVP reconfirmation filter is not recognized.',
+  deadline_too_close:
+    'The auto-release cutoff must leave time after the confirmation request is sent before the event starts.',
 
   http_408: 'The request timed out before confirmation was received.',
   http_413: 'The image exceeds the 2 MiB size limit.',
@@ -397,6 +417,19 @@ function getContextualErrorMessage(err: ApiError): string | null {
       case 'registration_not_confirmed': return 'Only confirmed registrations are eligible for an attendance certificate.';
       case 'submission_not_approved': return 'Only approved speaker proposals are eligible for a speaker certificate.';
       default: break;
+    }
+  }
+  if (err.code === 'insufficient_eligible_participants') {
+    const requested = typeof err.errors?.requested === 'number' ? err.errors.requested : null;
+    const available = typeof err.errors?.available === 'number' ? err.errors.available : null;
+    if (requested !== null && available !== null) {
+      return `Only ${available} eligible checked-in attendee${available === 1 ? '' : 's'} remain (requested ${requested}).`;
+    }
+  }
+  if (err.code === 'quantity_below_won_count') {
+    const count = typeof err.errors?.active_winner_count === 'number' ? err.errors.active_winner_count : null;
+    if (count !== null) {
+      return `Prize quantity cannot be set below the ${count} existing winner${count === 1 ? '' : 's'}.`;
     }
   }
 

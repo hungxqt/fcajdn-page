@@ -334,6 +334,23 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Event photo upload route-scoped limit (P1-F01): 10 MiB image + 64 KiB multipart overhead.
+    location ~ ^/api/v1/admin/events/[^/]+/photos$ {
+        client_max_body_size 10551296;
+        proxy_request_buffering on;
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
+    # Event photo variants carry the app's visibility-specific Cache-Control and strong ETag.
+    location ~ ^/api/v1/events/[^/]+/photos/[^/]+/(thumb|full)$ {
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        proxy_pass http://api_upstream;
+    }
+
     # Public speaker avatar binary (`API-111`): omit api-headers.conf so app's own
     # `Cache-Control: public, max-age=86400, immutable` on 200 OK (and `no-store` on errors) passes through.
     location ~ ^/api/v1/speakers/[^/]+/avatar/[^/]+$ {
@@ -344,6 +361,14 @@ server {
 
     # Public certificate verification (`API-131`): throttle code enumeration on zone=auth.
     location /api/v1/certificates/ {
+        limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
+    # Public RSVP reconfirmation token inspect/respond (`P1-F04`): throttle on zone=auth.
+    location /api/v1/rsvp-reconfirmation/ {
         limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
         error_page 429 = @rate_limited;
         include /etc/nginx/snippets/api-headers.conf;

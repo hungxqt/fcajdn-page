@@ -197,6 +197,20 @@ export interface AgendaItemView {
 }
 
 export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked';
+export type ReconfirmationStatus =
+  | 'not_requested'
+  | 'pending'
+  | 'confirmed'
+  | 'released'
+  | 'auto_released';
+
+export type {
+  RsvpReconfirmationInspectView,
+  RsvpReconfirmationResponseView,
+  ReconfirmationCountsView,
+} from './generated';
+
+export type RsvpReconfirmationAction = 'confirm' | 'release';
 export type RegistrationClosedReason =
   | 'converted_to_speaker'
   | 'withdrawn'
@@ -350,6 +364,12 @@ export type AdminAuditAction =
   | 'qa.moderated'
   | 'venue_map.updated'
   | 'check_in.recorded'
+  | 'lucky_draw.prize_created'
+  | 'lucky_draw.prize_updated'
+  | 'lucky_draw.prize_archived'
+  | 'lucky_draw.executed'
+  | 'lucky_draw.winner_claimed'
+  | 'lucky_draw.winner_forfeited'
   | string;
 
 export type AdminAuditTargetType =
@@ -360,6 +380,7 @@ export type AdminAuditTargetType =
   | 'policy'
   | 'event_series'
   | 'topic_request'
+  | 'lucky_draw'
   | string;
 
 export type AdminAnnouncementAuthorView = ReviewerView;
@@ -476,6 +497,10 @@ export interface EventMutationPayload {
   topic_tags?: string[];
   qa_enabled?: boolean;
   qa_require_check_in?: boolean;
+  rsvp_reconfirmation_enabled?: boolean;
+  rsvp_reconfirmation_lead_hours?: number | null;
+  rsvp_reconfirmation_auto_release_enabled?: boolean;
+  rsvp_reconfirmation_deadline_hours?: number | null;
 }
 
 export interface SubmissionPayload {
@@ -747,6 +772,7 @@ import type {
   UiHintsResponse,
   UserBadgeView,
   UserEventRecapView,
+  MyEventRecapSummaryView,
   VenueMapZone,
 } from './generated';
 
@@ -782,6 +808,7 @@ export type {
   UiHintsResponse,
   UserBadgeView,
   UserEventRecapView,
+  MyEventRecapSummaryView,
   VenueMapZone,
 };
 

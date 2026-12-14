@@ -44,10 +44,12 @@ pub enum AuditTargetType {
     Policy,
     EventSeries,
     TopicRequest,
+    LuckyDraw,
+    EventPhoto,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 7] = [
+    pub const ALL: [&'static str; 9] = [
         "user",
         "event",
         "registration",
@@ -55,6 +57,8 @@ impl AuditTargetType {
         "policy",
         "event_series",
         "topic_request",
+        "lucky_draw",
+        "event_photo",
     ];
 
     #[must_use]
@@ -67,6 +71,8 @@ impl AuditTargetType {
             Self::Policy => "policy",
             Self::EventSeries => "event_series",
             Self::TopicRequest => "topic_request",
+            Self::LuckyDraw => "lucky_draw",
+            Self::EventPhoto => "event_photo",
         }
     }
 }
@@ -83,6 +89,8 @@ impl FromStr for AuditTargetType {
             "policy" => Ok(Self::Policy),
             "event_series" => Ok(Self::EventSeries),
             "topic_request" => Ok(Self::TopicRequest),
+            "lucky_draw" => Ok(Self::LuckyDraw),
+            "event_photo" => Ok(Self::EventPhoto),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -100,12 +108,14 @@ pub enum AuditAction {
     EventDeleted,
     EventStaffAssigned,
     EventStaffRevoked,
+    EventRsvpReconfirmationPolicyUpdated,
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
     EventFinalized,
     AttendeeManuallyAdded,
     AttendeeRejected,
     AttendeeRevoked,
+    AttendeeRsvpAutoReleased,
     SpeakerRejected,
     SpeakerRevoked,
     ParticipationRestrictionLifted,
@@ -115,10 +125,22 @@ pub enum AuditAction {
     QaModerated,
     VenueMapUpdated,
     CheckInRecorded,
+    LuckyDrawPrizeCreated,
+    LuckyDrawPrizeUpdated,
+    LuckyDrawPrizeArchived,
+    LuckyDrawExecuted,
+    LuckyDrawWinnerClaimed,
+    LuckyDrawWinnerForfeited,
+    EventPhotoUploaded,
+    EventPhotoUpdated,
+    EventPhotoReordered,
+    EventPhotoRetired,
+    EventPhotoAlbumUpdated,
+    EventPhotoTakedownResolved,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 25] = [
+    pub const ALL: [&'static str; 39] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -129,12 +151,14 @@ impl AuditAction {
         "event.deleted",
         "event.staff_assigned",
         "event.staff_revoked",
+        "event.rsvp_reconfirmation_policy_updated",
         "waitlist.promoted",
         "policy.email_ownership_updated",
         "event.finalized",
         "attendee.manually_added",
         "attendee.rejected",
         "attendee.revoked",
+        "attendee.rsvp_auto_released",
         "speaker.rejected",
         "speaker.revoked",
         "participation_restriction.lifted",
@@ -144,6 +168,18 @@ impl AuditAction {
         "qa.moderated",
         "venue_map.updated",
         "check_in.recorded",
+        "lucky_draw.prize_created",
+        "lucky_draw.prize_updated",
+        "lucky_draw.prize_archived",
+        "lucky_draw.executed",
+        "lucky_draw.winner_claimed",
+        "lucky_draw.winner_forfeited",
+        "event_photo.uploaded",
+        "event_photo.updated",
+        "event_photo.reordered",
+        "event_photo.retired",
+        "event_photo.album_updated",
+        "event_photo.takedown_resolved",
     ];
 
     #[must_use]
@@ -159,12 +195,16 @@ impl AuditAction {
             Self::EventDeleted => "event.deleted",
             Self::EventStaffAssigned => "event.staff_assigned",
             Self::EventStaffRevoked => "event.staff_revoked",
+            Self::EventRsvpReconfirmationPolicyUpdated => {
+                "event.rsvp_reconfirmation_policy_updated"
+            }
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
             Self::EventFinalized => "event.finalized",
             Self::AttendeeManuallyAdded => "attendee.manually_added",
             Self::AttendeeRejected => "attendee.rejected",
             Self::AttendeeRevoked => "attendee.revoked",
+            Self::AttendeeRsvpAutoReleased => "attendee.rsvp_auto_released",
             Self::SpeakerRejected => "speaker.rejected",
             Self::SpeakerRevoked => "speaker.revoked",
             Self::ParticipationRestrictionLifted => "participation_restriction.lifted",
@@ -174,6 +214,18 @@ impl AuditAction {
             Self::QaModerated => "qa.moderated",
             Self::VenueMapUpdated => "venue_map.updated",
             Self::CheckInRecorded => "check_in.recorded",
+            Self::LuckyDrawPrizeCreated => "lucky_draw.prize_created",
+            Self::LuckyDrawPrizeUpdated => "lucky_draw.prize_updated",
+            Self::LuckyDrawPrizeArchived => "lucky_draw.prize_archived",
+            Self::LuckyDrawExecuted => "lucky_draw.executed",
+            Self::LuckyDrawWinnerClaimed => "lucky_draw.winner_claimed",
+            Self::LuckyDrawWinnerForfeited => "lucky_draw.winner_forfeited",
+            Self::EventPhotoUploaded => "event_photo.uploaded",
+            Self::EventPhotoUpdated => "event_photo.updated",
+            Self::EventPhotoReordered => "event_photo.reordered",
+            Self::EventPhotoRetired => "event_photo.retired",
+            Self::EventPhotoAlbumUpdated => "event_photo.album_updated",
+            Self::EventPhotoTakedownResolved => "event_photo.takedown_resolved",
         }
     }
 
@@ -190,6 +242,7 @@ impl AuditAction {
             | Self::EventDeleted
             | Self::EventStaffAssigned
             | Self::EventStaffRevoked
+            | Self::EventRsvpReconfirmationPolicyUpdated
             | Self::EventFinalized
             | Self::ParticipationRestrictionLifted
             | Self::QaModerated
@@ -198,11 +251,24 @@ impl AuditAction {
             Self::WaitlistPromoted
             | Self::AttendeeManuallyAdded
             | Self::AttendeeRejected
-            | Self::AttendeeRevoked => AuditTargetType::Registration,
+            | Self::AttendeeRevoked
+            | Self::AttendeeRsvpAutoReleased => AuditTargetType::Registration,
             Self::SpeakerRejected | Self::SpeakerRevoked => AuditTargetType::SpeakerSubmission,
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
             Self::TopicRequestModerated => AuditTargetType::TopicRequest,
+            Self::LuckyDrawPrizeCreated
+            | Self::LuckyDrawPrizeUpdated
+            | Self::LuckyDrawPrizeArchived
+            | Self::LuckyDrawExecuted
+            | Self::LuckyDrawWinnerClaimed
+            | Self::LuckyDrawWinnerForfeited => AuditTargetType::LuckyDraw,
+            Self::EventPhotoUploaded
+            | Self::EventPhotoUpdated
+            | Self::EventPhotoReordered
+            | Self::EventPhotoRetired
+            | Self::EventPhotoAlbumUpdated
+            | Self::EventPhotoTakedownResolved => AuditTargetType::EventPhoto,
         }
     }
 }
@@ -232,12 +298,16 @@ impl FromStr for AuditAction {
             "event.deleted" => Ok(Self::EventDeleted),
             "event.staff_assigned" => Ok(Self::EventStaffAssigned),
             "event.staff_revoked" => Ok(Self::EventStaffRevoked),
+            "event.rsvp_reconfirmation_policy_updated" => {
+                Ok(Self::EventRsvpReconfirmationPolicyUpdated)
+            }
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
             "event.finalized" => Ok(Self::EventFinalized),
             "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
             "attendee.rejected" => Ok(Self::AttendeeRejected),
             "attendee.revoked" => Ok(Self::AttendeeRevoked),
+            "attendee.rsvp_auto_released" => Ok(Self::AttendeeRsvpAutoReleased),
             "speaker.rejected" => Ok(Self::SpeakerRejected),
             "speaker.revoked" => Ok(Self::SpeakerRevoked),
             "participation_restriction.lifted" => Ok(Self::ParticipationRestrictionLifted),
@@ -247,6 +317,18 @@ impl FromStr for AuditAction {
             "qa.moderated" => Ok(Self::QaModerated),
             "venue_map.updated" => Ok(Self::VenueMapUpdated),
             "check_in.recorded" => Ok(Self::CheckInRecorded),
+            "lucky_draw.prize_created" => Ok(Self::LuckyDrawPrizeCreated),
+            "lucky_draw.prize_updated" => Ok(Self::LuckyDrawPrizeUpdated),
+            "lucky_draw.prize_archived" => Ok(Self::LuckyDrawPrizeArchived),
+            "lucky_draw.executed" => Ok(Self::LuckyDrawExecuted),
+            "lucky_draw.winner_claimed" => Ok(Self::LuckyDrawWinnerClaimed),
+            "lucky_draw.winner_forfeited" => Ok(Self::LuckyDrawWinnerForfeited),
+            "event_photo.uploaded" => Ok(Self::EventPhotoUploaded),
+            "event_photo.updated" => Ok(Self::EventPhotoUpdated),
+            "event_photo.reordered" => Ok(Self::EventPhotoReordered),
+            "event_photo.retired" => Ok(Self::EventPhotoRetired),
+            "event_photo.album_updated" => Ok(Self::EventPhotoAlbumUpdated),
+            "event_photo.takedown_resolved" => Ok(Self::EventPhotoTakedownResolved),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -385,6 +467,92 @@ pub enum AuditPayload {
         title: String,
         zone_count: usize,
     },
+    LuckyDrawPrizeCreated {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        quantity: i32,
+    },
+    LuckyDrawPrizeUpdated {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        quantity: i32,
+    },
+    LuckyDrawPrizeArchived {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+    },
+    LuckyDrawExecuted {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        round_number: i32,
+        eligible_pool_size: i32,
+        winner_count: usize,
+        draw_request_id: Uuid,
+    },
+    LuckyDrawWinnerClaimed {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        winner_pid: Uuid,
+        round_number: i32,
+    },
+    LuckyDrawWinnerForfeited {
+        event_pid: Uuid,
+        prize_pid: Uuid,
+        prize_title: String,
+        winner_pid: Uuid,
+        round_number: i32,
+        reason: Option<String>,
+        redraw_triggered: bool,
+    },
+    EventRsvpReconfirmationPolicyUpdated {
+        enabled: bool,
+        lead_hours: i32,
+        auto_release_enabled: bool,
+        deadline_hours: Option<i32>,
+    },
+    AttendeeRsvpAutoReleased {
+        event_pid: Uuid,
+        registration_id: Uuid,
+        applicant_user_id: Uuid,
+        ticket_invalidated: bool,
+        deadline_hours: i32,
+    },
+    EventPhotoUploaded {
+        photo_id: Uuid,
+        event_id: Uuid,
+    },
+    EventPhotoUpdated {
+        photo_id: Uuid,
+        event_id: Uuid,
+        is_featured: bool,
+        has_caption: bool,
+        has_alt_text: bool,
+    },
+    EventPhotoReordered {
+        event_id: Uuid,
+        photo_count: usize,
+    },
+    EventPhotoRetired {
+        photo_id: Uuid,
+        event_id: Uuid,
+        reason: &'static str,
+    },
+    EventPhotoAlbumUpdated {
+        event_id: Uuid,
+        visibility: &'static str,
+        has_cover_photo: bool,
+    },
+    EventPhotoTakedownResolved {
+        request_id: Uuid,
+        photo_id: Uuid,
+        event_id: Uuid,
+        decision: &'static str,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -466,6 +634,22 @@ impl AuditPayload {
             Self::QaModerated { .. } => AuditAction::QaModerated,
             Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
             Self::CheckInRecorded { .. } => AuditAction::CheckInRecorded,
+            Self::LuckyDrawPrizeCreated { .. } => AuditAction::LuckyDrawPrizeCreated,
+            Self::LuckyDrawPrizeUpdated { .. } => AuditAction::LuckyDrawPrizeUpdated,
+            Self::LuckyDrawPrizeArchived { .. } => AuditAction::LuckyDrawPrizeArchived,
+            Self::LuckyDrawExecuted { .. } => AuditAction::LuckyDrawExecuted,
+            Self::LuckyDrawWinnerClaimed { .. } => AuditAction::LuckyDrawWinnerClaimed,
+            Self::LuckyDrawWinnerForfeited { .. } => AuditAction::LuckyDrawWinnerForfeited,
+            Self::EventRsvpReconfirmationPolicyUpdated { .. } => {
+                AuditAction::EventRsvpReconfirmationPolicyUpdated
+            }
+            Self::AttendeeRsvpAutoReleased { .. } => AuditAction::AttendeeRsvpAutoReleased,
+            Self::EventPhotoUploaded { .. } => AuditAction::EventPhotoUploaded,
+            Self::EventPhotoUpdated { .. } => AuditAction::EventPhotoUpdated,
+            Self::EventPhotoReordered { .. } => AuditAction::EventPhotoReordered,
+            Self::EventPhotoRetired { .. } => AuditAction::EventPhotoRetired,
+            Self::EventPhotoAlbumUpdated { .. } => AuditAction::EventPhotoAlbumUpdated,
+            Self::EventPhotoTakedownResolved { .. } => AuditAction::EventPhotoTakedownResolved,
         }
     }
 
@@ -771,6 +955,178 @@ impl AuditPayload {
                 "title": title,
                 "zone_count": zone_count,
             }),
+            Self::LuckyDrawPrizeCreated {
+                event_pid,
+                prize_pid,
+                prize_title,
+                quantity,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "quantity": quantity,
+            }),
+            Self::LuckyDrawPrizeUpdated {
+                event_pid,
+                prize_pid,
+                prize_title,
+                quantity,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "quantity": quantity,
+            }),
+            Self::LuckyDrawPrizeArchived {
+                event_pid,
+                prize_pid,
+                prize_title,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+            }),
+            Self::LuckyDrawExecuted {
+                event_pid,
+                prize_pid,
+                prize_title,
+                round_number,
+                eligible_pool_size,
+                winner_count,
+                draw_request_id,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "round_number": round_number,
+                "eligible_pool_size": eligible_pool_size,
+                "winner_count": winner_count,
+                "draw_request_id": draw_request_id.to_string(),
+            }),
+            Self::LuckyDrawWinnerClaimed {
+                event_pid,
+                prize_pid,
+                prize_title,
+                winner_pid,
+                round_number,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "prize_pid": prize_pid.to_string(),
+                "prize_title": prize_title,
+                "winner_pid": winner_pid.to_string(),
+                "round_number": round_number,
+            }),
+            Self::LuckyDrawWinnerForfeited {
+                event_pid,
+                prize_pid,
+                prize_title,
+                winner_pid,
+                round_number,
+                reason,
+                redraw_triggered,
+            } => {
+                let mut map = Map::new();
+                map.insert(
+                    "event_pid".to_string(),
+                    Value::String(event_pid.to_string()),
+                );
+                map.insert(
+                    "prize_pid".to_string(),
+                    Value::String(prize_pid.to_string()),
+                );
+                map.insert("prize_title".to_string(), Value::String(prize_title));
+                map.insert(
+                    "winner_pid".to_string(),
+                    Value::String(winner_pid.to_string()),
+                );
+                map.insert("round_number".to_string(), json!(round_number));
+                map.insert(
+                    "redraw_triggered".to_string(),
+                    Value::Bool(redraw_triggered),
+                );
+                if let Some(reason) = reason {
+                    map.insert("reason".to_string(), Value::String(reason));
+                }
+                Value::Object(map)
+            }
+            Self::EventRsvpReconfirmationPolicyUpdated {
+                enabled,
+                lead_hours,
+                auto_release_enabled,
+                deadline_hours,
+            } => json!({
+                "rsvp_reconfirmation_enabled": enabled,
+                "rsvp_reconfirmation_lead_hours": lead_hours,
+                "rsvp_reconfirmation_auto_release_enabled": auto_release_enabled,
+                "rsvp_reconfirmation_deadline_hours": deadline_hours,
+            }),
+            Self::AttendeeRsvpAutoReleased {
+                event_pid,
+                registration_id,
+                applicant_user_id,
+                ticket_invalidated,
+                deadline_hours,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "registration_id": registration_id.to_string(),
+                "applicant_user_id": applicant_user_id.to_string(),
+                "ticket_invalidated": ticket_invalidated,
+                "deadline_hours": deadline_hours,
+                "released_by": "system",
+            }),
+            Self::EventPhotoUploaded { photo_id, event_id } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+            }),
+            Self::EventPhotoUpdated {
+                photo_id,
+                event_id,
+                is_featured,
+                has_caption,
+                has_alt_text,
+            } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "is_featured": is_featured,
+                "has_caption": has_caption,
+                "has_alt_text": has_alt_text,
+            }),
+            Self::EventPhotoReordered {
+                event_id,
+                photo_count,
+            } => json!({
+                "event_id": event_id,
+                "photo_count": photo_count,
+            }),
+            Self::EventPhotoRetired {
+                photo_id,
+                event_id,
+                reason,
+            } => json!({
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "reason": reason,
+            }),
+            Self::EventPhotoAlbumUpdated {
+                event_id,
+                visibility,
+                has_cover_photo,
+            } => json!({
+                "event_id": event_id,
+                "visibility": visibility,
+                "has_cover_photo": has_cover_photo,
+            }),
+            Self::EventPhotoTakedownResolved {
+                request_id,
+                photo_id,
+                event_id,
+                decision,
+            } => json!({
+                "request_id": request_id,
+                "photo_id": photo_id,
+                "event_id": event_id,
+                "decision": decision,
+            }),
         }
     }
 }
@@ -1032,6 +1388,92 @@ mod tests {
                 title: "Main Hall".to_string(),
                 zone_count: 4,
             },
+            AuditPayload::LuckyDrawPrizeCreated {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                quantity: 2,
+            },
+            AuditPayload::LuckyDrawPrizeUpdated {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                quantity: 3,
+            },
+            AuditPayload::LuckyDrawPrizeArchived {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+            },
+            AuditPayload::LuckyDrawExecuted {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                round_number: 1,
+                eligible_pool_size: 42,
+                winner_count: 1,
+                draw_request_id: user_pid,
+            },
+            AuditPayload::LuckyDrawWinnerClaimed {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                winner_pid: user_pid,
+                round_number: 1,
+            },
+            AuditPayload::LuckyDrawWinnerForfeited {
+                event_pid,
+                prize_pid: audit_pid,
+                prize_title: "AWS Credits Voucher".to_string(),
+                winner_pid: user_pid,
+                round_number: 1,
+                reason: Some("Not present in room".to_string()),
+                redraw_triggered: true,
+            },
+            AuditPayload::EventPhotoUploaded {
+                photo_id: audit_pid,
+                event_id: event_pid,
+            },
+            AuditPayload::EventPhotoUpdated {
+                photo_id: audit_pid,
+                event_id: event_pid,
+                is_featured: true,
+                has_caption: true,
+                has_alt_text: false,
+            },
+            AuditPayload::EventPhotoReordered {
+                event_id: event_pid,
+                photo_count: 5,
+            },
+            AuditPayload::EventPhotoRetired {
+                photo_id: audit_pid,
+                event_id: event_pid,
+                reason: "deleted_by_organizer",
+            },
+            AuditPayload::EventPhotoAlbumUpdated {
+                event_id: event_pid,
+                visibility: "public",
+                has_cover_photo: true,
+            },
+            AuditPayload::EventPhotoTakedownResolved {
+                request_id: user_pid,
+                photo_id: audit_pid,
+                event_id: event_pid,
+                decision: "approve_remove",
+            },
+            AuditPayload::EventRsvpReconfirmationPolicyUpdated {
+                enabled: true,
+                lead_hours: 48,
+                auto_release_enabled: false,
+                deadline_hours: None,
+            },
+            AuditPayload::AttendeeRsvpAutoReleased {
+                event_pid,
+                registration_id: audit_pid,
+                applicant_user_id: user_pid,
+                ticket_invalidated: true,
+                deadline_hours: 12,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1085,6 +1527,24 @@ mod tests {
             ("topic_request.moderated", AuditTargetType::TopicRequest),
             ("qa.moderated", AuditTargetType::Event),
             ("venue_map.updated", AuditTargetType::Event),
+            ("check_in.recorded", AuditTargetType::Event),
+            ("lucky_draw.prize_created", AuditTargetType::LuckyDraw),
+            ("lucky_draw.prize_updated", AuditTargetType::LuckyDraw),
+            ("lucky_draw.prize_archived", AuditTargetType::LuckyDraw),
+            ("lucky_draw.executed", AuditTargetType::LuckyDraw),
+            ("lucky_draw.winner_claimed", AuditTargetType::LuckyDraw),
+            ("lucky_draw.winner_forfeited", AuditTargetType::LuckyDraw),
+            (
+                "event.rsvp_reconfirmation_policy_updated",
+                AuditTargetType::Event,
+            ),
+            ("attendee.rsvp_auto_released", AuditTargetType::Registration),
+            ("event_photo.uploaded", AuditTargetType::EventPhoto),
+            ("event_photo.updated", AuditTargetType::EventPhoto),
+            ("event_photo.reordered", AuditTargetType::EventPhoto),
+            ("event_photo.retired", AuditTargetType::EventPhoto),
+            ("event_photo.album_updated", AuditTargetType::EventPhoto),
+            ("event_photo.takedown_resolved", AuditTargetType::EventPhoto),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1105,7 +1565,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 25);
+        assert_eq!(AuditAction::ALL.len(), 39);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

@@ -27,7 +27,7 @@ use crate::{
 
 /// Enforces Axum/Loco's inherited global `DefaultBodyLimit` on non-upload banner routes
 /// without triggering the 5 MiB exception scoped exclusively to `PUT /api/v1/admin/events/{event_id}/banner`.
-struct EnforceGlobalBodyLimit;
+pub(crate) struct EnforceGlobalBodyLimit;
 
 impl<S> FromRequest<S> for EnforceGlobalBodyLimit
 where
@@ -70,7 +70,7 @@ fn error_detail_response(
     response
 }
 
-async fn payload_too_large_json_on_413(response: Response) -> Response {
+pub(crate) async fn payload_too_large_json_on_413(response: Response) -> Response {
     if response.status() != StatusCode::PAYLOAD_TOO_LARGE {
         return response;
     }

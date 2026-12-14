@@ -281,8 +281,15 @@ pub async fn approve_confirmed_in_tx_with_outbox(
     }
 
     let now = now_utc.fixed_offset();
-    let updated_part =
-        event_participations::Model::guarded_approve_attendee(tx, part.id, now).await?;
+    let confirm_reconfirmation =
+        crate::services::rsvp_reconfirmation::is_reconfirmation_window_open_at(&event, now_utc);
+    let updated_part = event_participations::Model::guarded_approve_attendee_with_reconfirmation(
+        tx,
+        part.id,
+        confirm_reconfirmation,
+        now,
+    )
+    .await?;
     let updated_app = app
         .into_active_model()
         .record_approval(tx, admin_row.id, cleaned_note, "pending", now)
@@ -1013,8 +1020,18 @@ pub async fn batch_review_in_tx_with_outbox_and_request_id(
                     continue;
                 }
 
+                let confirm_reconfirmation =
+                    crate::services::rsvp_reconfirmation::is_reconfirmation_window_open_at(
+                        &event, now_utc,
+                    );
                 let updated_part =
-                    event_participations::Model::guarded_approve_attendee(tx, part.id, now).await?;
+                    event_participations::Model::guarded_approve_attendee_with_reconfirmation(
+                        tx,
+                        part.id,
+                        confirm_reconfirmation,
+                        now,
+                    )
+                    .await?;
 
                 let app = apps_by_part_id.remove(&part.id).ok_or_else(|| {
                     AppError::Internal(format!(

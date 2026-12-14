@@ -5,6 +5,7 @@ import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import { EventBannerImage } from '../../components/events/EventBannerImage';
 import { EventLiveInteractionSection } from '../../components/events/EventLiveInteractionSection';
@@ -17,7 +18,7 @@ import { StickyRegisterBar } from '../../components/events/StickyRegisterBar';
 import { EventAnnouncementsTab } from '../../components/announcements/EventAnnouncementsTab';
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { useAuth } from '../../context/AuthContext';
-import { ApiError, apiFetch, listEventAnnouncements } from '../../lib/api';
+import { ApiError, apiFetch, listEventAnnouncements, respondMyRsvpReconfirmation } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { isProfileIncompleteError, missingProfileItems, missingProfileLabels, profileRedirectPath } from '../../lib/profile';
@@ -27,7 +28,7 @@ import { clearRegistrationDraft } from '../../lib/registrationDraft';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { RESOURCE_URL_MAX_LENGTH, toSafeHttpsHref } from '../../lib/validation';
 import { AfterThisEventSection } from '../../components/events/AfterThisEventSection';
-import type { AgendaItemView, EventView, IntakeAnswerInput, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, RegistrationView } from '../../types/api';
+import type { AgendaItemView, EventView, IntakeAnswerInput, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, RegistrationView, RsvpReconfirmationAction } from '../../types/api';
 
 /** Upper bound of one `setTimeout` (2^31 - 1 ms). */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -69,6 +70,7 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const [applyFieldErrors, setApplyFieldErrors] = useState<Record<string, string>>({});
   const [applyMissingProfile, setApplyMissingProfile] = useState<string[] | null>(null);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [releaseConfirmOpen, setReleaseConfirmOpen] = useState(false);
   const [lastClosedReg, setLastClosedReg] = useState<RegistrationView | null>(null);
   const [announcements, setAnnouncements] = useState<ListResponse<ParticipantAnnouncementView> | null>(null);
   const [announcementsPage, setAnnouncementsPage] = useState(1);
@@ -319,6 +321,28 @@ function EventDetail({ eventId }: { eventId?: string }) {
     finally { setActionBusy(false); }
   };
 
+  const handleReconfirmAttendee = async (action: RsvpReconfirmationAction) => {
+    if (!attendeeParticipation?.registration_id || actionBusy) return;
+    const registrationId = attendeeParticipation.registration_id;
+    setActionError(null); setActionSuccess(null); setActionBusy(true);
+    try {
+      const res = await respondMyRsvpReconfirmation(registrationId, action);
+      setReleaseConfirmOpen(false);
+      setActionSuccess(
+        res.reconfirmation_status === 'confirmed'
+          ? 'Attendance confirmed. Your QR ticket remains active.'
+          : 'Seat released and QR ticket invalidated.',
+      );
+      await loadEvent();
+    } catch (error) {
+      setReleaseConfirmOpen(false);
+      setActionError(getFriendlyErrorMessage(error));
+      await loadEvent();
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   if (loading && !event) return (
     <div className="mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-6 py-7 md:grid-cols-8 lg:grid-cols-12" aria-label="Loading event details" data-slot="event-detail-loading">
       <div className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
@@ -482,8 +506,13 @@ function EventDetail({ eventId }: { eventId?: string }) {
           canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
           attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
           isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
+          reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
+          canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
+          reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
           onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
           onCancelAttendee={() => setCancelConfirmOpen(true)}
+          onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
+          onReleaseSeat={() => setReleaseConfirmOpen(true)}
         />
       </div>
 
@@ -635,6 +664,19 @@ function EventDetail({ eventId }: { eventId?: string }) {
         busy={actionBusy}
         onClose={() => setCancelConfirmOpen(false)}
         onConfirm={handleCancelRegistration}
+      />
+      <ConfirmDialog
+        open={releaseConfirmOpen}
+        title="Release your RSVP seat?"
+        description={`Releasing your seat for ${event.title} cancels your registration and invalidates your QR ticket so another applicant can attend.`}
+        confirmLabel="Release my seat"
+        cancelLabel="Keep my seat"
+        destructive
+        busy={actionBusy}
+        onConfirm={() => void handleReconfirmAttendee('release')}
+        onCancel={() => {
+          if (!actionBusy) setReleaseConfirmOpen(false);
+        }}
       />
     </div>
   );

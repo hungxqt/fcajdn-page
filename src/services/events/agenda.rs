@@ -227,6 +227,10 @@ mod tests {
             topic_tags: Vec::new(),
             qa_enabled: true,
             qa_require_check_in: false,
+            rsvp_reconfirmation_enabled: true,
+            rsvp_reconfirmation_lead_hours: 48,
+            rsvp_reconfirmation_auto_release_enabled: false,
+            rsvp_reconfirmation_deadline_hours: None,
         }
     }
 
