@@ -192,6 +192,31 @@ GRANT SELECT, INSERT ON event_attributions TO app_runtime;
 REVOKE UPDATE, DELETE ON event_attributions FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE referral_codes_id_seq TO app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_attributions_id_seq TO app_runtime;
+GRANT SELECT, INSERT, UPDATE ON event_kiosk_configs TO app_runtime;
+REVOKE DELETE ON event_kiosk_configs FROM app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_kiosk_configs_id_seq TO app_runtime;
+
+-- Event Prep Checklist (P3-F04): templates are soft-archived only (`REVOKE DELETE`),
+-- while template items and per-event prep tasks support organizer editing and cleanup.
+GRANT SELECT, INSERT, UPDATE ON event_prep_templates TO app_runtime;
+REVOKE DELETE ON event_prep_templates FROM app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON event_prep_template_items TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON event_prep_tasks TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_prep_templates_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_prep_template_items_id_seq TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_prep_tasks_id_seq TO app_runtime;
+
+-- Phase 3 (P3-F01): Sponsors & partners catalog (soft-archived in place; runtime DELETE revoked),
+-- two-phase sponsor_logos (retired + S3 purged, runtime DELETE revoked), and mutable event_sponsors attachments.
+GRANT SELECT, INSERT, UPDATE ON sponsors, sponsor_logos TO app_runtime;
+REVOKE DELETE ON sponsors, sponsor_logos FROM app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON event_sponsors TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE sponsors_id_seq, sponsor_logos_id_seq, event_sponsors_id_seq TO app_runtime;
+
+-- P3-F03: Organizer ChatOps webhooks (chatops_endpoints, chatops_deliveries)
+GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_endpoints TO app_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON chatops_deliveries TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE chatops_endpoints_id_seq, chatops_deliveries_id_seq TO app_runtime;
 
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;

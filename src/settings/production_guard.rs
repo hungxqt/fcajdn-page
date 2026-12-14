@@ -8,14 +8,16 @@ use reqwest::Url;
 
 use super::{
     auth_session::{CookieSameSite, MIN_PRODUCTION_CSRF_SECRET_LEN},
+    decode_chatops_key_raw,
     http_rate_limit::MIN_PRODUCTION_RATE_LIMIT_KEY_SECRET_LEN,
     metrics::MIN_PRODUCTION_METRICS_SCRAPE_TOKEN_LEN,
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
-    wipe_bytes, AppSettings, AuthSessionSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    wipe_bytes, AppSettings, AuthSessionSettings, ChatopsKeyParseError,
+    DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
     GOOGLE_DISCOVERY_URL, GOOGLE_ISSUER_URL, MFA_KEY_BYTES, MIN_PRODUCTION_WEBHOOK_SECRET_LEN,
-    TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER, TEST_OAUTH_CLIENT_SECRET_PLACEHOLDER,
-    TEST_OAUTH_STATE_KEY_PLACEHOLDER,
+    TEST_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER, TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+    TEST_OAUTH_CLIENT_SECRET_PLACEHOLDER, TEST_OAUTH_STATE_KEY_PLACEHOLDER,
 };
 
 /// What is wrong with production secrets, cookie security, and URLs (empty means all fine).
@@ -258,6 +260,7 @@ pub fn enforce_production(
         findings.push("RATE_LIMIT_KEY_SECRET is shorter than 32 bytes");
     }
     findings.extend(production_google_oauth_findings(settings));
+    findings.extend(production_chatops_findings(settings));
     if settings.feedback.min_responses_for_speaker_comments < 3 {
         findings
             .push("feedback.min_responses_for_speaker_comments must be at least 3 in production");
@@ -269,6 +272,84 @@ pub fn enforce_production(
         "refusing to boot in production with weak settings: {}",
         findings.join("; ")
     )))
+}
+
+/// Validate ChatOps encryption configuration when `settings.chatops.enabled` is true.
+/// Error messages never reveal secret bytes.
+#[must_use]
+pub fn production_chatops_findings(settings: &AppSettings) -> Vec<&'static str> {
+    if !settings.chatops.enabled {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    let trimmed = settings.chatops.encryption_key.expose().trim();
+    match decode_chatops_key_raw(trimmed) {
+        Err(ChatopsKeyParseError::Empty) => {
+            findings.push("CHATOPS_ENCRYPTION_KEY is not configured");
+        }
+        Err(ChatopsKeyParseError::InvalidFormat) => {
+            findings.push("CHATOPS_ENCRYPTION_KEY must be a 64-hex or 32-byte base64 key");
+        }
+        Err(ChatopsKeyParseError::WrongLength) => {
+            findings.push("CHATOPS_ENCRYPTION_KEY does not decode to 32 bytes");
+        }
+        Ok(mut key) => {
+            if [
+                DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER,
+                TEST_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER,
+                DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+                TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+                TEST_OAUTH_STATE_KEY_PLACEHOLDER,
+            ]
+            .into_iter()
+            .filter_map(|p| decode_chatops_key_raw(p).ok())
+            .any(|mut placeholder| {
+                let matched = placeholder == key;
+                wipe_bytes(&mut placeholder);
+                matched
+            }) {
+                findings.push("CHATOPS_ENCRYPTION_KEY uses a known dev or test placeholder key");
+            }
+            if key.iter().all(|&b| b == key[0]) {
+                findings.push("CHATOPS_ENCRYPTION_KEY uses a trivial repeated-byte key");
+            }
+            if let Ok(mut mfa_key) = settings.auth.mfa_encryption_key_bytes() {
+                if mfa_key == key {
+                    findings
+                        .push("CHATOPS_ENCRYPTION_KEY shares key material with MFA_ENCRYPTION_KEY");
+                }
+                wipe_bytes(&mut mfa_key);
+            }
+            let csrf_raw = settings.auth_session.csrf_secret.expose().trim();
+            let csrf_decoded = STANDARD.decode(csrf_raw).ok();
+            if csrf_raw.as_bytes() == key.as_slice()
+                || csrf_decoded.as_deref() == Some(key.as_slice())
+            {
+                findings.push("CHATOPS_ENCRYPTION_KEY shares key material with CSRF_SECRET");
+            }
+            if let Some(mut v) = csrf_decoded {
+                wipe_bytes(&mut v);
+            }
+            let unsub_raw = settings
+                .notifications
+                .unsubscribe_token_secret
+                .expose()
+                .trim();
+            let unsub_decoded = STANDARD.decode(unsub_raw).ok();
+            if unsub_raw.as_bytes() == key.as_slice()
+                || unsub_decoded.as_deref() == Some(key.as_slice())
+            {
+                findings.push(
+                    "CHATOPS_ENCRYPTION_KEY shares key material with UNSUBSCRIBE_TOKEN_SECRET",
+                );
+            }
+            if let Some(mut v) = unsub_decoded {
+                wipe_bytes(&mut v);
+            }
+            wipe_bytes(&mut key);
+        }
+    }
+    findings
 }
 
 /// Validate Google OAuth / OIDC settings for production safety (never echoes secrets).
@@ -603,6 +684,7 @@ mod tests {
         strong.auth_session = good_auth_session();
         strong.submission_files.storage_public_origin = "https://storage.example.com".to_string();
         strong.google_oauth.allow_insecure_http_endpoints = false;
+        strong.chatops.enabled = false;
         strong.feedback.min_responses_for_speaker_comments = 3;
         cfg.server.middlewares.cors = None;
         assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());
@@ -723,5 +805,67 @@ mod tests {
         assert!(production_google_oauth_findings(&shared_key).contains(
             &"GOOGLE_OAUTH_STATE_ENCRYPTION_KEY must be distinct from other application secrets"
         ));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn production_chatops_requires_strong_distinct_key_when_enabled() {
+        let cfg = Environment::Test.load().expect("load test config");
+        let mut settings = AppSettings::from_config(&cfg).expect("test settings");
+        settings.frontend_url = GOOD_URL.to_string();
+        settings.auth.mfa_encryption_key = Secret::new(GOOD_MFA_KEY);
+        settings.auth_session = good_auth_session();
+        settings.notifications.unsubscribe_token_secret = Secret::new(GOOD_UNSUB);
+
+        settings.chatops.enabled = false;
+        settings.chatops.encryption_key = Secret::default();
+        assert!(production_chatops_findings(&settings).is_empty());
+
+        settings.chatops.enabled = true;
+        assert_eq!(
+            production_chatops_findings(&settings),
+            vec!["CHATOPS_ENCRYPTION_KEY is not configured"]
+        );
+
+        settings.chatops.encryption_key = Secret::new("not-valid-key!!!");
+        assert_eq!(
+            production_chatops_findings(&settings),
+            vec!["CHATOPS_ENCRYPTION_KEY must be a 64-hex or 32-byte base64 key"]
+        );
+
+        settings.chatops.encryption_key = Secret::new("c2hvcnQ=");
+        assert_eq!(
+            production_chatops_findings(&settings),
+            vec!["CHATOPS_ENCRYPTION_KEY does not decode to 32 bytes"]
+        );
+
+        settings.chatops.encryption_key = Secret::new(DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER);
+        assert_eq!(
+            production_chatops_findings(&settings),
+            vec!["CHATOPS_ENCRYPTION_KEY uses a known dev or test placeholder key"]
+        );
+
+        settings.chatops.encryption_key = Secret::new(TEST_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER);
+        assert_eq!(
+            production_chatops_findings(&settings),
+            vec!["CHATOPS_ENCRYPTION_KEY uses a known dev or test placeholder key"]
+        );
+
+        settings.chatops.encryption_key = Secret::new("aa".repeat(32));
+        assert_eq!(
+            production_chatops_findings(&settings),
+            vec!["CHATOPS_ENCRYPTION_KEY uses a trivial repeated-byte key"]
+        );
+
+        settings.chatops.encryption_key = Secret::new(GOOD_MFA_KEY);
+        assert_eq!(
+            production_chatops_findings(&settings),
+            vec!["CHATOPS_ENCRYPTION_KEY shares key material with MFA_ENCRYPTION_KEY"]
+        );
+
+        // Distinct 32-byte key in 64-hex format must pass cleanly.
+        settings.chatops.encryption_key =
+            Secret::new("9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08");
+        assert!(production_chatops_findings(&settings).is_empty());
     }
 }

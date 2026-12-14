@@ -2,6 +2,7 @@
 
 mod announcements;
 mod auth_session;
+mod chatops;
 mod http_rate_limit;
 mod metrics;
 mod notifications;
@@ -20,6 +21,10 @@ pub use auth_session::{
     canonical_origin_from_url, normalize_origin, AuthSessionSettings, CookieSameSite,
     DEFAULT_CSRF_COOKIE_NAME, DEFAULT_SESSION_COOKIE_NAME, MAX_SESSION_TTL_SECONDS,
     MIN_CSRF_SECRET_LEN, MIN_PRODUCTION_CSRF_SECRET_LEN,
+};
+pub use chatops::{
+    decode_chatops_key_raw, ChatopsKeyParseError, ChatopsSettings, CHATOPS_KEY_BYTES,
+    DEV_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER, TEST_CHATOPS_ENCRYPTION_KEY_PLACEHOLDER,
 };
 pub use http_rate_limit::{
     BucketRule, HttpRateLimitSettings, MAX_BUCKET_BURST, MAX_BUCKET_PER_MINUTE,
@@ -46,13 +51,17 @@ pub use participation::{
 };
 pub use production_guard::{enforce_production, production_findings, production_storage_findings};
 pub use storage_assets::{
-    AvatarsSettings, EventBannersSettings, EventPhotosSettings, SubmissionFilesSettings,
-    AVATAR_DECODE_MEMORY_CAP, AVATAR_MAX_BODY_BYTES_CAP, AVATAR_MAX_DIMENSION_CAP,
-    AVATAR_MAX_PIXELS_CAP, AVATAR_MAX_SIZE_BYTES_CAP, AVATAR_MIN_DIMENSION_FLOOR,
-    AVATAR_OBJECT_PREFIX, AVATAR_OUTPUT_MAX_DIMENSION_CAP, AVATAR_REQUEST_TIMEOUT_MS,
-    EVENT_BANNER_MAX_BODY_BYTES_CAP, EVENT_BANNER_MAX_SIZE_BYTES_CAP,
+    AvatarsSettings, EventBannersSettings, EventPhotosSettings, SponsorLogosSettings,
+    SubmissionFilesSettings, AVATAR_DECODE_MEMORY_CAP, AVATAR_MAX_BODY_BYTES_CAP,
+    AVATAR_MAX_DIMENSION_CAP, AVATAR_MAX_PIXELS_CAP, AVATAR_MAX_SIZE_BYTES_CAP,
+    AVATAR_MIN_DIMENSION_FLOOR, AVATAR_OBJECT_PREFIX, AVATAR_OUTPUT_MAX_DIMENSION_CAP,
+    AVATAR_REQUEST_TIMEOUT_MS, EVENT_BANNER_MAX_BODY_BYTES_CAP, EVENT_BANNER_MAX_SIZE_BYTES_CAP,
     EVENT_PHOTO_DECODE_MEMORY_CAP, EVENT_PHOTO_MAX_BODY_BYTES_CAP, EVENT_PHOTO_MAX_DIMENSION_CAP,
     EVENT_PHOTO_MAX_PIXELS_CAP, EVENT_PHOTO_MAX_SIZE_BYTES_CAP, EVENT_PHOTO_OBJECT_PREFIX,
+    SPONSOR_LOGO_DECODE_MEMORY_CAP, SPONSOR_LOGO_MAX_BODY_BYTES_CAP,
+    SPONSOR_LOGO_MAX_DIMENSION_CAP, SPONSOR_LOGO_MAX_PIXELS_CAP, SPONSOR_LOGO_MAX_SIZE_BYTES_CAP,
+    SPONSOR_LOGO_MIN_DIMENSION_FLOOR, SPONSOR_LOGO_OBJECT_PREFIX,
+    SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -78,6 +87,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub event_photos: EventPhotosSettings,
     #[serde(default)]
+    pub sponsor_logos: SponsorLogosSettings,
+    #[serde(default)]
     pub account_verification: AccountVerificationSettings,
     #[serde(default)]
     pub feedback: FeedbackSettings,
@@ -101,6 +112,8 @@ pub struct AppSettings {
     pub google_oauth: GoogleOAuthSettings,
     #[serde(default)]
     pub step_up: StepUpSettings,
+    #[serde(default)]
+    pub chatops: ChatopsSettings,
 }
 
 const fn default_calendar_cache_ttl_seconds() -> u64 {
@@ -468,7 +481,7 @@ impl AuthSettings {
     }
 }
 
-fn wipe_bytes(buf: &mut [u8]) {
+pub(crate) fn wipe_bytes(buf: &mut [u8]) {
     for b in buf {
         // SAFETY: `b` is a valid, aligned, mutable reference within `buf`.
         unsafe { std::ptr::write_volatile(b, 0) };
@@ -576,6 +589,10 @@ impl AppSettings {
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
+            .sponsor_logos
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
             .feedback
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
@@ -617,6 +634,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .step_up
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .chatops
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)

@@ -400,6 +400,12 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
         recent_audits: [],
       });
     }
+    if (url.startsWith('/api/v1/admin/chatops/endpoints')) {
+      return jsonResp({ endpoints: [], max_endpoints: 20, chatops_enabled: true });
+    }
+    if (url.startsWith('/api/v1/admin/chatops/deliveries')) {
+      return jsonResp(paginatedEmpty());
+    }
     if (url === '/api/v1/admin/ops/health') {
       return jsonResp({
         healthy: true,
@@ -454,6 +460,12 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
           banners_retired_unpurged_1h: 0,
           banners_retired_unpurged_24h: 0,
           oldest_unpurged_age_secs: 0,
+        },
+        chatops: {
+          pending: 0,
+          failed_1h: 0,
+          expired_leases_5m: 0,
+          auto_disabled_endpoints: 0,
         },
       });
     }
@@ -568,6 +580,8 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/admin/users', 'Manage users — FCAJ Da Nang'],
     ['/admin/users/user-target-1', 'User: Nguyễn Minh Quân — FCAJ Da Nang'],
     ['/admin/notifications', 'Email notifications — FCAJ Da Nang'],
+    ['/admin/sponsors', 'Sponsors & partners — FCAJ Da Nang'],
+    ['/admin/chatops', 'ChatOps webhooks — FCAJ Da Nang'],
     ['/admin/settings', 'Settings — FCAJ Da Nang'],
     ['/admin/health', 'System health — FCAJ Da Nang'],
     ['/admin/audit-logs', 'Admin audit logs — FCAJ Da Nang'],

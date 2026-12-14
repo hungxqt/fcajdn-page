@@ -35,6 +35,8 @@ pub enum AppError {
     InvalidWebhookSignature,
     /// 401 `webauthn_challenge_invalid` (`Finding 35`).
     WebAuthnChallengeInvalid,
+    /// 401 `invalid_kiosk_pin` (`P3-F02`).
+    InvalidKioskPin,
     /// 403 `email_not_verified`.
     EmailNotVerified,
     /// 403 `account_suspended`.
@@ -53,6 +55,12 @@ pub enum AppError {
     CsrfOriginRejected,
     /// 403 `cannot_review_own_submission`.
     CannotReviewOwnSubmission,
+    /// 403 `kiosk_session_locked` (`P3-F02`). Session is locked to a single event's check-in kiosk.
+    KioskSessionLocked,
+    /// 403 `kiosk_manual_lookup_disabled` (`P3-F02`). Manual attendee lookup is disabled for kiosk mode.
+    KioskManualLookupDisabled,
+    /// 403 `kiosk_badge_print_disabled` (`P3-F02`). Kiosk badge printing is disabled for this event.
+    KioskBadgePrintDisabled,
     /// 403 `cannot_check_in_own_ticket` (`Finding 23`, `API-71`, `API-135`).
     CannotCheckInOwnTicket,
     /// 403 `attendance_not_verified` (`Finding 27`, `API-130`).
@@ -101,6 +109,16 @@ pub enum AppError {
     ReferralCodeNotFound,
     /// 409 `referral_code_already_exists` (`P2-F05`).
     ReferralCodeAlreadyExists,
+    /// 400 `chatops_egress_blocked` (`P3-F03`). Carries a safe, static egress validation reason.
+    ChatopsEgressBlocked(&'static str),
+    /// 404 `chatops_endpoint_not_found` (`P3-F03`).
+    ChatopsEndpointNotFound,
+    /// 409 `chatops_endpoint_limit_reached` (`P3-F03`). Carries `errors.limit`.
+    ChatopsEndpointLimitReached { limit: usize },
+    /// 409 `chatops_endpoint_disabled` (`P3-F03`).
+    ChatopsEndpointDisabled,
+    /// 503 `chatops_encryption_not_configured` (`P3-F03`).
+    ChatopsEncryptionNotConfigured,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -221,6 +239,8 @@ pub enum AppError {
     CheckInUnavailable { reason: &'static str },
     /// 409 `check_in_window_closed` (`Finding 30`, `API-134`, `API-135`).
     CheckInWindowClosed,
+    /// 409 `event_not_open_for_kiosk` (`P3-F02`). Draft or cancelled events cannot enter kiosk mode.
+    EventNotOpenForKiosk,
     /// 409 `submission_not_approved`.
     SubmissionNotApproved,
     /// 409 `submission_not_eligible_for_sharing`.
@@ -379,6 +399,34 @@ pub enum AppError {
     PollNotQuiz,
     /// 409 `poll_limit_reached`: Event reached `MAX_POLLS_PER_EVENT` (`50`).
     PollLimitReached { limit: u64 },
+    /// 404 `prep_template_not_found`: Prep checklist template does not exist (`P3-F04`).
+    PrepTemplateNotFound,
+    /// 409 `prep_template_archived`: Archived prep templates cannot be applied to an event (`P3-F04`).
+    PrepTemplateArchived,
+    /// 409 `prep_template_already_applied`: Prep template was already applied to this event (`P3-F04`).
+    PrepTemplateAlreadyApplied,
+    /// 404 `prep_task_not_found`: Prep checklist task does not exist for this event (`P3-F04`).
+    PrepTaskNotFound,
+    /// 409 `prep_task_limit_reached`: Event reached `MAX_EVENT_PREP_TASKS` (`150`, `P3-F04`).
+    PrepTaskLimitReached { limit: u64 },
+    /// 422 `invalid_prep_assignee`: Prep task assignee is neither an active Admin nor active event staff (`P3-F04`).
+    InvalidPrepAssignee,
+    /// 404 `sponsor_not_found`: Sponsor does not exist.
+    SponsorNotFound,
+    /// 404 `sponsor_logo_unavailable`: Sponsor has no matching active logo.
+    SponsorLogoUnavailable,
+    /// 404 `event_sponsor_not_found`: Event sponsor attachment does not exist on this event.
+    EventSponsorNotFound,
+    /// 409 `sponsor_name_taken`: An active catalog sponsor already uses this name.
+    SponsorNameTaken,
+    /// 409 `sponsor_archived`: Archived sponsors cannot be attached or mutated until restored.
+    SponsorArchived,
+    /// 409 `sponsor_already_attached`: Sponsor is already attached to this event.
+    SponsorAlreadyAttached,
+    /// 409 `concurrent_upload_in_progress`: Another sponsor logo upload is currently in flight.
+    ConcurrentUploadInProgress,
+    /// 412 `precondition_failed`: Optimistic concurrency `If-Match` version did not match.
+    PreconditionFailed,
     /// 403 `step_up_required`: Caller must complete a step-up verification challenge first.
     StepUpRequired {
         action: &'static str,
@@ -398,6 +446,8 @@ pub enum AppError {
         window_seconds: u64,
         retry_after_seconds: u64,
     },
+    /// 429 `kiosk_unlock_cooldown` (`P3-F02`). Too many failed exit PIN attempts on a kiosk session.
+    KioskUnlockCooldown { retry_after_seconds: u64 },
     /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
     StoragePermissionDenied(String),
     /// 503 `service_unavailable` after definite post-insert avatar upload retirement.
@@ -417,12 +467,14 @@ impl AppError {
             | Self::ValidationFailed(_)
             | Self::InvalidToken
             | Self::InvalidWebAuthnResponse
-            | Self::OAuthStateInvalid => StatusCode::BAD_REQUEST,
+            | Self::OAuthStateInvalid
+            | Self::ChatopsEgressBlocked(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized
             | Self::InvalidCredentials
             | Self::InvalidMfaCode
             | Self::InvalidWebhookSignature
             | Self::WebAuthnChallengeInvalid
+            | Self::InvalidKioskPin
             | Self::OAuthTokenInvalid
             | Self::StepUpInvalid => StatusCode::UNAUTHORIZED,
             Self::EmailNotVerified
@@ -438,6 +490,9 @@ impl AppError {
             | Self::StepUpRequired { .. }
             | Self::CannotReviewOwnSubmission
             | Self::CannotCheckInOwnTicket
+            | Self::KioskSessionLocked
+            | Self::KioskManualLookupDisabled
+            | Self::KioskBadgePrintDisabled
             | Self::AttendanceNotVerified
             | Self::SpeakerResourcesLocked
             | Self::FeedbackIneligible
@@ -467,12 +522,22 @@ impl AppError {
             | Self::OAuthProviderDisabled
             | Self::OAuthIdentityNotLinked
             | Self::LabChecklistItemNotFound
-            | Self::LabChecklistTemplateNotFound => StatusCode::NOT_FOUND,
-            Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
+            | Self::LabChecklistTemplateNotFound
+            | Self::PrepTemplateNotFound
+            | Self::PrepTaskNotFound
+            | Self::SponsorNotFound
+            | Self::SponsorLogoUnavailable
+            | Self::EventSponsorNotFound
+            | Self::ChatopsEndpointNotFound => StatusCode::NOT_FOUND,
+            Self::AvatarVersionConflict | Self::PreconditionFailed => {
+                StatusCode::PRECONDITION_FAILED
+            }
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
-            Self::InvalidIntakeQuestions { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::InvalidIntakeQuestions { .. } | Self::InvalidPrepAssignee => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             Self::AlreadySpeaker
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
@@ -517,6 +582,7 @@ impl AppError {
             | Self::ParticipantSuspended
             | Self::CheckInUnavailable { .. }
             | Self::CheckInWindowClosed
+            | Self::EventNotOpenForKiosk
             | Self::SubmissionNotApproved
             | Self::SubmissionNotEligibleForSharing
             | Self::SessionScheduleOutOfBounds { .. }
@@ -582,13 +648,24 @@ impl AppError {
             | Self::PollAlreadyOpenedImmutable
             | Self::PollNotQuiz
             | Self::PollLimitReached { .. }
-            | Self::ReferralCodeAlreadyExists => StatusCode::CONFLICT,
+            | Self::PrepTemplateArchived
+            | Self::PrepTemplateAlreadyApplied
+            | Self::PrepTaskLimitReached { .. }
+            | Self::ReferralCodeAlreadyExists
+            | Self::SponsorNameTaken
+            | Self::SponsorArchived
+            | Self::SponsorAlreadyAttached
+            | Self::ConcurrentUploadInProgress
+            | Self::ChatopsEndpointLimitReached { .. }
+            | Self::ChatopsEndpointDisabled => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
-            | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
+            | Self::AnnouncementRateLimited { .. }
+            | Self::KioskUnlockCooldown { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
-            | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::ServiceUnavailable(_)
+            | Self::ChatopsEncryptionNotConfigured => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -603,6 +680,7 @@ impl AppError {
             Self::Unauthorized => "unauthorized",
             Self::InvalidCredentials => "invalid_credentials",
             Self::InvalidMfaCode => "invalid_mfa_code",
+            Self::InvalidKioskPin => "invalid_kiosk_pin",
             Self::InvalidWebhookSignature => "invalid_webhook_signature",
             Self::WebAuthnChallengeInvalid => "webauthn_challenge_invalid",
             Self::EmailNotVerified => "email_not_verified",
@@ -615,6 +693,9 @@ impl AppError {
             Self::CsrfOriginRejected => "csrf_origin_rejected",
             Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
             Self::CannotCheckInOwnTicket => "cannot_check_in_own_ticket",
+            Self::KioskSessionLocked => "kiosk_session_locked",
+            Self::KioskManualLookupDisabled => "kiosk_manual_lookup_disabled",
+            Self::KioskBadgePrintDisabled => "kiosk_badge_print_disabled",
             Self::AttendanceNotVerified => "attendance_not_verified",
             Self::SpeakerResourcesLocked => "speaker_resources_locked",
             Self::FeedbackIneligible => "feedback_ineligible",
@@ -638,6 +719,11 @@ impl AppError {
             Self::RecapNotFound => "recap_not_found",
             Self::ReferralCodeNotFound => "referral_code_not_found",
             Self::ReferralCodeAlreadyExists => "referral_code_already_exists",
+            Self::ChatopsEgressBlocked(_) => "chatops_egress_blocked",
+            Self::ChatopsEndpointNotFound => "chatops_endpoint_not_found",
+            Self::ChatopsEndpointLimitReached { .. } => "chatops_endpoint_limit_reached",
+            Self::ChatopsEndpointDisabled => "chatops_endpoint_disabled",
+            Self::ChatopsEncryptionNotConfigured => "chatops_encryption_not_configured",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -691,6 +777,7 @@ impl AppError {
             Self::ParticipantSuspended => "participant_suspended",
             Self::CheckInUnavailable { .. } => "check_in_unavailable",
             Self::CheckInWindowClosed => "check_in_window_closed",
+            Self::EventNotOpenForKiosk => "event_not_open_for_kiosk",
             Self::SubmissionNotApproved => "submission_not_approved",
             Self::SubmissionNotEligibleForSharing => "submission_not_eligible_for_sharing",
             Self::SessionScheduleOutOfBounds { .. } => "session_schedule_out_of_bounds",
@@ -768,11 +855,26 @@ impl AppError {
             Self::PollAlreadyOpenedImmutable => "poll_already_opened_immutable",
             Self::PollNotQuiz => "poll_not_quiz",
             Self::PollLimitReached { .. } => "poll_limit_reached",
+            Self::PrepTemplateNotFound => "prep_template_not_found",
+            Self::PrepTemplateArchived => "prep_template_archived",
+            Self::PrepTemplateAlreadyApplied => "prep_template_already_applied",
+            Self::PrepTaskNotFound => "prep_task_not_found",
+            Self::PrepTaskLimitReached { .. } => "prep_task_limit_reached",
+            Self::InvalidPrepAssignee => "invalid_prep_assignee",
+            Self::SponsorNotFound => "sponsor_not_found",
+            Self::SponsorLogoUnavailable => "sponsor_logo_unavailable",
+            Self::EventSponsorNotFound => "event_sponsor_not_found",
+            Self::SponsorNameTaken => "sponsor_name_taken",
+            Self::SponsorArchived => "sponsor_archived",
+            Self::SponsorAlreadyAttached => "sponsor_already_attached",
+            Self::ConcurrentUploadInProgress => "concurrent_upload_in_progress",
+            Self::PreconditionFailed => "precondition_failed",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
             Self::AnnouncementRateLimited { .. } => "announcement_rate_limited",
+            Self::KioskUnlockCooldown { .. } => "kiosk_unlock_cooldown",
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => "service_unavailable",
@@ -1043,6 +1145,9 @@ impl From<AppError> for loco_rs::Error {
                     }
                     | AppError::TooManyRequests {
                         retry_after_seconds,
+                    }
+                    | AppError::KioskUnlockCooldown {
+                        retry_after_seconds,
                     } => Some(json!({
                         "retry_after_seconds": retry_after_seconds,
                     })),
@@ -1099,7 +1204,12 @@ impl From<AppError> for loco_rs::Error {
                         "active_winner_count": active_winner_count,
                     })),
                     AppError::PollIneligible { reason } => Some(json!({ "reason": reason })),
-                    AppError::PollLimitReached { limit } => Some(json!({ "limit": limit })),
+                    AppError::PollLimitReached { limit }
+                    | AppError::PrepTaskLimitReached { limit } => Some(json!({ "limit": limit })),
+                    AppError::ChatopsEgressBlocked(reason) => Some(json!({ "reason": reason })),
+                    AppError::ChatopsEndpointLimitReached { limit } => {
+                        Some(json!({ "limit": limit }))
+                    }
                     _ => None,
                 };
                 Self::CustomError(
@@ -2165,6 +2275,226 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23514", "ck_event_attributions_ref_consistency", || {
         AppError::Internal("event_attributions referral_code consistency invariant violated".into())
     }),
+    ("23505", "uq_event_prep_templates_slug", || {
+        AppError::Internal("duplicate event_prep_templates slug".into())
+    }),
+    ("23514", "ck_event_prep_templates_name", || {
+        AppError::validation(
+            "name",
+            "length",
+            "Template name must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_templates_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Template description must be between 1 and 500 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_category", || {
+        AppError::validation(
+            "category",
+            "invalid_value",
+            "Invalid prep checklist category.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Checklist item title must be between 3 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_notes", || {
+        AppError::validation(
+            "notes",
+            "length",
+            "Checklist item notes must be between 1 and 600 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_template_items_due_offset", || {
+        AppError::validation(
+            "due_offset_days",
+            "range",
+            "Due offset days must be between -180 and 60.",
+        )
+    }),
+    (
+        "23514",
+        "ck_event_prep_template_items_display_order",
+        || {
+            AppError::validation(
+                "display_order",
+                "range",
+                "Display order must be between 0 and 10000.",
+            )
+        },
+    ),
+    ("23514", "ck_event_prep_tasks_category", || {
+        AppError::validation(
+            "category",
+            "invalid_value",
+            "Invalid prep checklist category.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_title", || {
+        AppError::validation(
+            "title",
+            "length",
+            "Prep task title must be between 3 and 160 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_notes", || {
+        AppError::validation(
+            "notes",
+            "length",
+            "Prep task notes must be between 1 and 600 characters.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_status", || {
+        AppError::validation("status", "invalid_value", "Invalid prep task status.")
+    }),
+    ("23514", "ck_event_prep_tasks_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23514", "ck_event_prep_tasks_completed", || {
+        AppError::Internal("event_prep_tasks completion invariant violated".into())
+    }),
+    ("23505", "uq_sponsors_pid", || {
+        AppError::Internal("duplicate sponsors pid".into())
+    }),
+    ("23505", "uq_sponsors_name_active", || {
+        AppError::SponsorNameTaken
+    }),
+    ("23514", "ck_sponsors_name", || {
+        AppError::validation(
+            "name",
+            "length",
+            "Sponsor name must be between 2 and 120 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_name_folded", || {
+        AppError::Internal("sponsors name_folded invariant violated".into())
+    }),
+    ("23514", "ck_sponsors_description", || {
+        AppError::validation(
+            "description",
+            "length",
+            "Description must not exceed 600 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_website_url", || {
+        AppError::validation(
+            "website_url",
+            "https_required",
+            "Website URL must use https:// and be at most 500 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_promo_url", || {
+        AppError::validation(
+            "promo_url",
+            "https_required",
+            "Promo URL must use https:// and be at most 500 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_promo_label", || {
+        AppError::validation(
+            "promo_label",
+            "length",
+            "Promo label must be between 2 and 60 characters.",
+        )
+    }),
+    ("23514", "ck_sponsors_promo_pair", || {
+        AppError::validation(
+            "promo_label",
+            "promo_url_required",
+            "Promo label requires a promo URL.",
+        )
+    }),
+    ("23514", "ck_sponsors_community_tier", || {
+        AppError::validation(
+            "community_partner_tier",
+            "invalid_value",
+            "Community partner tier is required when marked as a community partner.",
+        )
+    }),
+    ("23514", "ck_sponsors_community_display_order", || {
+        AppError::validation(
+            "community_display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23514", "ck_sponsors_status", || {
+        AppError::Internal("sponsors status invariant violated".into())
+    }),
+    ("23514", "ck_sponsors_logo_version", || {
+        AppError::Internal("sponsors logo_version invariant violated".into())
+    }),
+    ("23514", "ck_sponsors_archived_consistency", || {
+        AppError::Internal("sponsors archived_at invariant violated".into())
+    }),
+    ("23505", "uq_sponsor_logos_pid", || {
+        AppError::Internal("duplicate sponsor_logos pid".into())
+    }),
+    ("23505", "uq_sponsor_logos_object_key", || {
+        AppError::Internal("duplicate sponsor_logos object_key".into())
+    }),
+    ("23505", "uq_sponsor_logos_active", || {
+        AppError::ConcurrentUploadInProgress
+    }),
+    ("23505", "uq_sponsor_logos_pending", || {
+        AppError::ConcurrentUploadInProgress
+    }),
+    ("23505", "uq_event_sponsors_pid", || {
+        AppError::Internal("duplicate event_sponsors pid".into())
+    }),
+    ("23505", "uq_event_sponsors_event_sponsor", || {
+        AppError::SponsorAlreadyAttached
+    }),
+    ("23514", "ck_event_sponsors_tier", || {
+        AppError::validation("tier", "invalid_value", "Invalid sponsor tier.")
+    }),
+    ("23514", "ck_event_sponsors_display_order", || {
+        AppError::validation(
+            "display_order",
+            "range",
+            "Display order must be between 0 and 10000.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_custom_note", || {
+        AppError::validation(
+            "custom_note",
+            "length",
+            "Custom note must be between 1 and 240 characters.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_override_promo_url", || {
+        AppError::validation(
+            "override_promo_url",
+            "https_required",
+            "Promo URL override must use https:// and be at most 500 characters.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_override_promo_label", || {
+        AppError::validation(
+            "override_promo_label",
+            "length",
+            "Promo label override must be between 2 and 60 characters.",
+        )
+    }),
+    ("23514", "ck_event_sponsors_override_promo_pair", || {
+        AppError::validation(
+            "override_promo_label",
+            "promo_url_required",
+            "Promo label override requires an override promo URL.",
+        )
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2679,6 +3009,38 @@ mod tests {
                 "announcement_rate_limited",
             ),
             (
+                AppError::KioskSessionLocked,
+                StatusCode::FORBIDDEN,
+                "kiosk_session_locked",
+            ),
+            (
+                AppError::KioskManualLookupDisabled,
+                StatusCode::FORBIDDEN,
+                "kiosk_manual_lookup_disabled",
+            ),
+            (
+                AppError::KioskBadgePrintDisabled,
+                StatusCode::FORBIDDEN,
+                "kiosk_badge_print_disabled",
+            ),
+            (
+                AppError::InvalidKioskPin,
+                StatusCode::UNAUTHORIZED,
+                "invalid_kiosk_pin",
+            ),
+            (
+                AppError::KioskUnlockCooldown {
+                    retry_after_seconds: 180,
+                },
+                StatusCode::TOO_MANY_REQUESTS,
+                "kiosk_unlock_cooldown",
+            ),
+            (
+                AppError::EventNotOpenForKiosk,
+                StatusCode::CONFLICT,
+                "event_not_open_for_kiosk",
+            ),
+            (
                 AppError::ServiceUnavailableUploadRetired {
                     attempt_id: Uuid::nil(),
                     detail: "put timeout".into(),
@@ -2938,7 +3300,17 @@ mod tests {
                 | "uq_event_attributions_event_user"
                 | "ck_event_attributions_source_channel"
                 | "ck_event_attributions_source_key"
-                | "ck_event_attributions_ref_consistency" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_event_attributions_ref_consistency"
+                | "uq_event_prep_templates_slug"
+                | "ck_event_prep_tasks_completed"
+                | "uq_sponsors_pid"
+                | "ck_sponsors_name_folded"
+                | "ck_sponsors_status"
+                | "ck_sponsors_logo_version"
+                | "ck_sponsors_archived_consistency"
+                | "uq_sponsor_logos_pid"
+                | "uq_sponsor_logos_object_key"
+                | "uq_event_sponsors_pid" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_account_verification_audits_reason"
@@ -3037,7 +3409,33 @@ mod tests {
                 | "ck_referral_codes_code"
                 | "ck_referral_codes_label"
                 | "ck_referral_codes_partner_category"
-                | "ck_event_attributions_self_reported" => StatusCode::BAD_REQUEST,
+                | "ck_event_attributions_self_reported"
+                | "ck_event_prep_templates_name"
+                | "ck_event_prep_templates_description"
+                | "ck_event_prep_template_items_category"
+                | "ck_event_prep_template_items_title"
+                | "ck_event_prep_template_items_notes"
+                | "ck_event_prep_template_items_due_offset"
+                | "ck_event_prep_template_items_display_order"
+                | "ck_event_prep_tasks_category"
+                | "ck_event_prep_tasks_title"
+                | "ck_event_prep_tasks_notes"
+                | "ck_event_prep_tasks_status"
+                | "ck_event_prep_tasks_display_order"
+                | "ck_sponsors_name"
+                | "ck_sponsors_description"
+                | "ck_sponsors_website_url"
+                | "ck_sponsors_promo_url"
+                | "ck_sponsors_promo_label"
+                | "ck_sponsors_promo_pair"
+                | "ck_sponsors_community_tier"
+                | "ck_sponsors_community_display_order"
+                | "ck_event_sponsors_tier"
+                | "ck_event_sponsors_display_order"
+                | "ck_event_sponsors_custom_note"
+                | "ck_event_sponsors_override_promo_url"
+                | "ck_event_sponsors_override_promo_label"
+                | "ck_event_sponsors_override_promo_pair" => StatusCode::BAD_REQUEST,
                 "uq_user_step_up_proofs_token_hash" => StatusCode::UNAUTHORIZED,
                 _ => StatusCode::CONFLICT,
             };
@@ -3910,5 +4308,49 @@ mod tests {
             AppError::ReferralCodeAlreadyExists.code(),
             "referral_code_already_exists"
         );
+    }
+
+    #[test]
+    fn event_prep_errors_map_to_expected_statuses_and_codes() {
+        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
+            match loco_rs::Error::from(err) {
+                loco_rs::Error::CustomError(_, detail) => detail,
+                other => panic!("expected CustomError, got {other:?}"),
+            }
+        }
+        for (err, expected_status, expected_code) in [
+            (
+                AppError::PrepTemplateNotFound,
+                StatusCode::NOT_FOUND,
+                "prep_template_not_found",
+            ),
+            (
+                AppError::PrepTemplateArchived,
+                StatusCode::CONFLICT,
+                "prep_template_archived",
+            ),
+            (
+                AppError::PrepTemplateAlreadyApplied,
+                StatusCode::CONFLICT,
+                "prep_template_already_applied",
+            ),
+            (
+                AppError::PrepTaskNotFound,
+                StatusCode::NOT_FOUND,
+                "prep_task_not_found",
+            ),
+            (
+                AppError::InvalidPrepAssignee,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_prep_assignee",
+            ),
+        ] {
+            assert_eq!(err.status(), expected_status);
+            assert_eq!(err.code(), expected_code);
+        }
+
+        let limit = detail(AppError::PrepTaskLimitReached { limit: 150 });
+        assert_eq!(limit.error.as_deref(), Some("prep_task_limit_reached"));
+        assert_eq!(limit.errors, Some(json!({ "limit": 150 })));
     }
 }

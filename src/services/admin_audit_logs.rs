@@ -24,7 +24,9 @@ use crate::{
         reject_cursor_with_explicit_page, CursorScope, PageParams, TimeIdCursor,
     },
     models::{
-        _entities::{admin_audit_logs, event_participations, events, speaker_submissions, users},
+        _entities::{
+            admin_audit_logs, event_participations, events, speaker_submissions, sponsors, users,
+        },
         admin_audit_logs::{AuditAction, AuditTargetType, EMAIL_OWNERSHIP_POLICY_TARGET_PID},
     },
     services::{fetch_cursor_page, fetch_page},
@@ -324,12 +326,14 @@ pub async fn list_with_cursor(
     let mut event_target_pids = Vec::new();
     let mut reg_target_pids = Vec::new();
     let mut sub_target_pids = Vec::new();
+    let mut sponsor_target_pids = Vec::new();
     for row in &fetched_rows {
         match AuditTargetType::from_str(&row.target_type) {
             Ok(AuditTargetType::User) => user_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Event) => event_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Registration) => reg_target_pids.push(row.target_pid),
             Ok(AuditTargetType::SpeakerSubmission) => sub_target_pids.push(row.target_pid),
+            Ok(AuditTargetType::Sponsor) => sponsor_target_pids.push(row.target_pid),
             Ok(
                 AuditTargetType::Policy
                 | AuditTargetType::EventSeries
@@ -338,11 +342,27 @@ pub async fn list_with_cursor(
                 | AuditTargetType::EventPhoto
                 | AuditTargetType::LabChecklistTemplate
                 | AuditTargetType::EventPoll
-                | AuditTargetType::ReferralCode,
+                | AuditTargetType::ReferralCode
+                | AuditTargetType::PrepTemplate
+                | AuditTargetType::ChatopsEndpoint,
             )
             | Err(_) => {}
         }
     }
+
+    let sponsors_by_pid: HashMap<Uuid, sponsors::Model> = if sponsor_target_pids.is_empty() {
+        HashMap::new()
+    } else {
+        sponsor_target_pids.sort_unstable();
+        sponsor_target_pids.dedup();
+        sponsors::Entity::find()
+            .filter(sponsors::Column::Pid.is_in(sponsor_target_pids))
+            .all(&tx)
+            .await?
+            .into_iter()
+            .map(|s| (s.pid, s))
+            .collect()
+    };
 
     let users_by_pid: HashMap<Uuid, users::Model> = if user_target_pids.is_empty() {
         HashMap::new()
@@ -570,6 +590,33 @@ pub async fn list_with_cursor(
                         .map_or_else(
                             || "Referral code".to_string(),
                             |code| format!("Referral code ({code})"),
+                        ),
+                    true,
+                ),
+                Ok(AuditTargetType::PrepTemplate) => (
+                    format!("Prep checklist template ({})", audit.target_pid),
+                    true,
+                ),
+                Ok(AuditTargetType::Sponsor) => match sponsors_by_pid.get(&audit.target_pid) {
+                    Some(s) => (s.name.clone(), true),
+                    None => (
+                        audit
+                            .metadata
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Sponsor")
+                            .to_string(),
+                        false,
+                    ),
+                },
+                Ok(AuditTargetType::ChatopsEndpoint) => (
+                    audit
+                        .metadata
+                        .get("provider")
+                        .and_then(Value::as_str)
+                        .map_or_else(
+                            || "ChatOps endpoint".to_string(),
+                            |provider| format!("ChatOps endpoint ({provider})"),
                         ),
                     true,
                 ),

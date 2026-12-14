@@ -23,9 +23,11 @@ type AdminEventTab =
   | 'staff'
   | 'recap'
   | 'photos'
+  | 'sponsors'
   | 'attribution'
   | 'intake'
   | 'live'
+  | 'prep-checklist'
   | 'lab-checklist'
   | 'lucky-draw';
 
@@ -38,9 +40,11 @@ function normalizeInitialTab(raw: string | null): AdminEventTab {
     raw === 'staff' ||
     raw === 'recap' ||
     raw === 'photos' ||
+    raw === 'sponsors' ||
     raw === 'attribution' ||
     raw === 'intake' ||
     raw === 'live' ||
+    raw === 'prep-checklist' ||
     raw === 'lab-checklist' ||
     raw === 'lucky-draw'
   ) {
@@ -127,6 +131,7 @@ export function useAdminEventDetail() {
   const [subsLoading, setSubsLoading] = useState(false);
   // Notification summary
   const [notifSummary, setNotifSummary] = useState<NotificationSummaryView | null>(null);
+  const [prepOverdueCount, setPrepOverdueCount] = useState<number | null>(null);
 
   // Lifecycle & utility modals
   const [publishOpen, setPublishOpen] = useState(false);
@@ -363,6 +368,7 @@ export function useAdminEventDetail() {
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
     setManualEmailOpen, busyAction, actionError, actionSuccess, handleExportRosterCsv,
     handlePublish, handleCancelEvent, handleDeleteDraft, refreshAfterBatchReview,
+    prepOverdueCount, setPrepOverdueCount,
   };
 }
 

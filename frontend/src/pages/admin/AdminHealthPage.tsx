@@ -173,6 +173,33 @@ const BREACH_METADATA: Record<string, BreachMeta> = {
     linkTo: "/admin/events",
     linkLabel: "Manage events",
   },
+  sponsor_logos_stale_pending_gt_0: {
+    title: "Overdue pending sponsor logo upload not cleaned up",
+    description: "A pending sponsor logo upload session has not been cleaned up.",
+    linkTo: "/admin/sponsors",
+    linkLabel: "Manage sponsors",
+  },
+  sponsor_logos_retired_unpurged_24h_gt_0: {
+    title: "Old sponsor logo not removed from storage (>24h)",
+    description:
+      "A sponsor logo that was replaced or removed over 24 hours ago has not been removed from S3.",
+    linkTo: "/admin/sponsors",
+    linkLabel: "Manage sponsors",
+  },
+  chatops_expired_leases_gt_0: {
+    title: "Stale ChatOps delivery lease detected",
+    description:
+      "One or more outbound ChatOps webhook deliveries stayed in delivering state past their lease expiry (>5 min).",
+    linkTo: "/admin/chatops?tab=deliveries",
+    linkLabel: "Inspect ChatOps deliveries",
+  },
+  chatops_auto_disabled_endpoints_gt_0: {
+    title: "ChatOps webhook endpoint auto-disabled",
+    description:
+      "At least one ChatOps endpoint exceeded consecutive failure limits and was paused by the circuit breaker.",
+    linkTo: "/admin/chatops",
+    linkLabel: "Manage ChatOps webhooks",
+  },
 };
 
 function describeBreach(code: string): BreachMeta {
@@ -593,6 +620,19 @@ export function AdminHealthPage() {
                 </strong>
               </div>
             ) : null}
+            {data.storage_cleanup.sponsor_logos_stale_pending !== undefined ||
+            data.storage_cleanup.sponsor_logos_retired_unpurged_24h !==
+              undefined ? (
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
+                <span className="text-text-muted">
+                  Sponsor logos pending / not removed (24h)
+                </span>
+                <strong>
+                  {data.storage_cleanup.sponsor_logos_stale_pending ?? 0} /{" "}
+                  {data.storage_cleanup.sponsor_logos_retired_unpurged_24h ?? 0}
+                </strong>
+              </div>
+            ) : null}
           </div>
         </Card>
       </div>
@@ -623,6 +663,57 @@ export function AdminHealthPage() {
               )}
             </div>
           ))}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 ui-mb-4">
+          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+            ChatOps webhooks
+          </h2>
+          <Button asChild size="sm" variant="outline">
+            <Link to="/admin/chatops">Manage ChatOps</Link>
+          </Button>
+        </div>
+        <div className="ui-flex-col ui-gap-3 tabular-nums">
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
+            <span className="text-text-muted">Pending deliveries</span>
+            <strong>{data.chatops.pending}</strong>
+          </div>
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
+            <span className="text-text-muted">Failed (past hour)</span>
+            <strong
+              className={
+                data.chatops.failed_1h > 0 ? "text-status-error-text" : undefined
+              }
+            >
+              {data.chatops.failed_1h}
+            </strong>
+          </div>
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
+            <span className="text-text-muted">Expired leases (5 min)</span>
+            <strong
+              className={
+                data.chatops.expired_leases_5m > 0
+                  ? "text-status-error-text"
+                  : undefined
+              }
+            >
+              {data.chatops.expired_leases_5m}
+            </strong>
+          </div>
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-x-0 border-t-0 border-b border-solid border-border-hairline pb-2 last:border-b-0 last:pb-0">
+            <span className="text-text-muted">Auto-disabled endpoints</span>
+            <strong
+              className={
+                data.chatops.auto_disabled_endpoints > 0
+                  ? "text-status-error-text"
+                  : undefined
+              }
+            >
+              {data.chatops.auto_disabled_endpoints}
+            </strong>
+          </div>
         </div>
       </Card>
     </div>

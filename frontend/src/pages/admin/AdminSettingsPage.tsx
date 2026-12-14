@@ -296,6 +296,23 @@ export function AdminSettingsPage() {
       {renderSetting("require_email_ownership_for_password_reset")}
       {renderSetting("require_email_ownership_for_event_emails")}
       {renderSetting("require_mfa_for_admins")}
+      <Card className="ui-flex-col ui-gap-3">
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
+          <div className="ui-flex-col gap-1">
+            <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+              ChatOps webhooks
+            </h2>
+            <p className="ui-m-0 text-sm text-text-muted">
+              Configure zero-PII operational alerts to Discord, Slack, and Telegram channels,
+              rotate encrypted credentials, and inspect outbound delivery status.
+            </p>
+          </div>
+          <Button asChild size="sm" variant="outline">
+            <Link to="/admin/chatops">Manage ChatOps webhooks</Link>
+          </Button>
+        </div>
+      </Card>
+
       {settings.recent_audits.length > 0 ? (
         <section className="ui-flex-col ui-gap-4">
           <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">

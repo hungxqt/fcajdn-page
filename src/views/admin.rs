@@ -433,6 +433,12 @@ pub struct AdminOpsStorageCleanupHealthView {
     pub event_banners_retired_unpurged_1h: i64,
     #[ts(type = "number")]
     pub event_banners_retired_unpurged_24h: i64,
+    #[ts(type = "number")]
+    pub sponsor_logos_stale_pending: i64,
+    #[ts(type = "number")]
+    pub sponsor_logos_retired_unpurged_1h: i64,
+    #[ts(type = "number")]
+    pub sponsor_logos_retired_unpurged_24h: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -442,6 +448,18 @@ pub struct AdminOpsBackupHealthView {
     #[ts(type = "number | null")]
     pub last_backup_size_bytes: Option<i64>,
     pub healthy: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminOpsChatopsHealthView {
+    #[ts(type = "number")]
+    pub pending: i64,
+    #[ts(type = "number")]
+    pub failed_1h: i64,
+    #[ts(type = "number")]
+    pub expired_leases_5m: i64,
+    #[ts(type = "number")]
+    pub auto_disabled_endpoints: i64,
 }
 
 /// `GET /api/v1/admin/ops/health` response (`API-101`, Finding 11).
@@ -456,6 +474,7 @@ pub struct AdminOpsHealthView {
     pub invariants: AdminOpsInvariantsHealthView,
     pub storage_cleanup: AdminOpsStorageCleanupHealthView,
     pub backup: AdminOpsBackupHealthView,
+    pub chatops: AdminOpsChatopsHealthView,
 }
 
 impl AdminOpsHealthView {
@@ -511,11 +530,20 @@ impl AdminOpsHealthView {
                 event_banners_stale_pending: s.event_banners_stale_pending,
                 event_banners_retired_unpurged_1h: s.event_banners_retired_unpurged_1h,
                 event_banners_retired_unpurged_24h: s.event_banners_retired_unpurged_24h,
+                sponsor_logos_stale_pending: s.sponsor_logos_stale_pending,
+                sponsor_logos_retired_unpurged_1h: s.sponsor_logos_retired_unpurged_1h,
+                sponsor_logos_retired_unpurged_24h: s.sponsor_logos_retired_unpurged_24h,
             },
             backup: AdminOpsBackupHealthView {
                 last_backup_age_secs: s.last_backup_age_secs,
                 last_backup_size_bytes: s.last_backup_size_bytes,
                 healthy: !s.backup_stale && !s.backup_missing,
+            },
+            chatops: AdminOpsChatopsHealthView {
+                pending: s.chatops_pending,
+                failed_1h: s.chatops_failed_1h,
+                expired_leases_5m: s.chatops_expired_leases_5m,
+                auto_disabled_endpoints: s.chatops_auto_disabled_endpoints,
             },
         }
     }

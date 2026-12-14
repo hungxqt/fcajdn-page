@@ -935,6 +935,144 @@ pub fn can_participate_in_event_directory(actor: &Actor, is_confirmed_participan
     actor.status == AccountStatus::Active && is_confirmed_participant
 }
 
+/// Creating, updating, duplicating, archiving, or restoring global reusable event prep checklist
+/// templates (`P3-F04`): active global `Admin` only.
+#[must_use]
+pub fn can_manage_prep_templates(actor: &Actor) -> bool {
+    actor.status == AccountStatus::Active && actor.role == Role::Admin
+}
+
+/// Viewing reusable event prep checklist templates (`GET /api/v1/admin/prep-templates*`):
+/// active global `Admin` (all templates) or active email-verified user with an active
+/// `co_organizer` assignment (active templates only). Rejects `check_in_staff` and regular users.
+#[must_use]
+pub fn can_view_prep_templates(
+    actor: &Actor,
+    actor_email_verified: bool,
+    has_co_organizer_assignment: bool,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    actor_email_verified && has_co_organizer_assignment
+}
+
+/// Global sponsor & community partner catalog management (`P3-F01`): active admin only.
+#[must_use]
+pub fn can_manage_sponsor_catalog(actor: &Actor) -> bool {
+    actor.role == Role::Admin && actor.status == AccountStatus::Active
+}
+
+/// Reading the admin sponsor catalog picker (`GET /api/v1/admin/sponsors`): active admin or
+/// active email-verified staff user holding `co_organizer` on at least one event.
+#[must_use]
+pub fn can_read_sponsor_catalog(
+    actor: &Actor,
+    actor_email_verified: bool,
+    has_co_organizer_assignment: bool,
+) -> bool {
+    if actor.status != AccountStatus::Active {
+        return false;
+    }
+    if actor.role == Role::Admin {
+        return true;
+    }
+    actor_email_verified && has_co_organizer_assignment
+}
+
+/// Viewing and mutating an event's internal prep checklist (`P3-F04`):
+/// strictly internal to active global `Admin` or active email-verified `co_organizer` assigned to
+/// the event. Explicitly rejects `check_in_staff` and regular users.
+#[must_use]
+pub fn can_manage_event_prep_tasks(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Attaching, editing, reordering, or detaching `event_sponsors` (`P3-F01`): active admin or
+/// active email-verified `co_organizer` assigned to the event (`check_in_staff` denied).
+#[must_use]
+pub fn can_manage_event_sponsors(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Configuring Kiosk settings or exit PIN for an event (`P3-F02-T02`): active global `Admin`
+/// or active email-verified `co_organizer`.
+#[must_use]
+pub fn can_configure_kiosk(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CoOrganizer,
+    )
+}
+
+/// Operating the check-in kiosk for an event (`P3-F02-T02`): active global `Admin` or active
+/// email-verified `check_in_staff` / `co_organizer`.
+#[must_use]
+pub fn can_use_kiosk(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+) -> bool {
+    can_access_event_as_staff(
+        actor,
+        actor_email_verified,
+        staff_role,
+        EventStaffRole::CheckInStaff,
+    )
+}
+
+/// Exporting or printing name badges for an event (`P3-F02-T02`):
+/// - Batch roster (`is_single_badge_query == false`) requires an unlocked session and
+///   `Admin` or email-verified `co_organizer`.
+/// - Single badge (`is_single_badge_query == true`) is allowed for `check_in_staff`+ when
+///   unlocked, or when kiosk-locked only if `allow_kiosk_single_badge` is enabled.
+#[must_use]
+pub fn can_export_badges(
+    actor: &Actor,
+    actor_email_verified: bool,
+    staff_role: Option<EventStaffRole>,
+    is_kiosk_locked: bool,
+    allow_kiosk_single_badge: bool,
+    is_single_badge_query: bool,
+) -> bool {
+    if !can_use_kiosk(actor, actor_email_verified, staff_role) {
+        return false;
+    }
+    if is_kiosk_locked {
+        return is_single_badge_query && allow_kiosk_single_badge;
+    }
+    if is_single_badge_query {
+        return true;
+    }
+    can_configure_kiosk(actor, actor_email_verified, staff_role)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2326,5 +2464,156 @@ mod tests {
         assert!(can_participate_in_event_directory(&user, true));
         assert!(!can_participate_in_event_directory(&user, false));
         assert!(!can_participate_in_event_directory(&suspended, true));
+    }
+
+    #[test]
+    fn event_prep_checklist_policies_isolate_admin_and_co_organizer() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let co_org = actor(2, Role::User, AccountStatus::Active);
+        let checkin = actor(3, Role::User, AccountStatus::Active);
+        let suspended_admin = actor(4, Role::Admin, AccountStatus::Suspended);
+
+        assert!(can_manage_prep_templates(&admin));
+        assert!(!can_manage_prep_templates(&co_org));
+        assert!(!can_manage_prep_templates(&suspended_admin));
+
+        assert!(can_view_prep_templates(&admin, false, false));
+        assert!(can_view_prep_templates(&co_org, true, true));
+        assert!(!can_view_prep_templates(&co_org, false, true));
+        assert!(!can_view_prep_templates(&checkin, true, false));
+        assert!(!can_view_prep_templates(&suspended_admin, true, true));
+
+        assert!(can_manage_event_prep_tasks(&admin, false, None));
+        assert!(can_manage_event_prep_tasks(
+            &co_org,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_prep_tasks(
+            &co_org,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_prep_tasks(
+            &checkin,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_event_prep_tasks(&checkin, true, None));
+        assert!(!can_manage_event_prep_tasks(
+            &suspended_admin,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+    }
+
+    #[test]
+    fn sponsor_catalog_and_event_sponsor_policies() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let susp_admin = actor(2, Role::Admin, AccountStatus::Suspended);
+        let member = actor(3, Role::User, AccountStatus::Active);
+
+        assert!(can_manage_sponsor_catalog(&admin));
+        assert!(!can_manage_sponsor_catalog(&susp_admin));
+        assert!(!can_manage_sponsor_catalog(&member));
+
+        assert!(can_read_sponsor_catalog(&admin, false, false));
+        assert!(can_read_sponsor_catalog(&member, true, true));
+        assert!(!can_read_sponsor_catalog(&member, false, true));
+        assert!(!can_read_sponsor_catalog(&member, true, false));
+
+        assert!(can_manage_event_sponsors(&admin, false, None));
+        assert!(can_manage_event_sponsors(
+            &member,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_sponsors(
+            &member,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_manage_event_sponsors(
+            &member,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_manage_event_sponsors(&member, true, None));
+    }
+
+    #[test]
+    fn kiosk_and_badge_policies_enforce_roles_and_lock_state() {
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let staff_user = actor(2, Role::User, AccountStatus::Active);
+        let suspended = actor(3, Role::User, AccountStatus::Suspended);
+
+        assert!(can_configure_kiosk(&admin, false, None));
+        assert!(can_configure_kiosk(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+        assert!(!can_configure_kiosk(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_configure_kiosk(
+            &staff_user,
+            false,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        assert!(can_use_kiosk(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff)
+        ));
+        assert!(!can_use_kiosk(&staff_user, true, None));
+        assert!(!can_use_kiosk(
+            &suspended,
+            true,
+            Some(EventStaffRole::CoOrganizer)
+        ));
+
+        // Unlocked batch export requires CoOrganizer or Admin; single badge works for CheckInStaff+.
+        assert!(can_export_badges(&admin, false, None, false, false, false));
+        assert!(can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CoOrganizer),
+            false,
+            false,
+            false
+        ));
+        assert!(!can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            false,
+            false,
+            false
+        ));
+        assert!(can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            false,
+            false,
+            true
+        ));
+
+        // Kiosk-locked blocks ALL batch exports (even for Admin) and respects allow_badge_print for single badges.
+        assert!(!can_export_badges(&admin, false, None, true, true, false));
+        assert!(!can_export_badges(&admin, false, None, true, false, true));
+        assert!(can_export_badges(&admin, false, None, true, true, true));
+        assert!(can_export_badges(
+            &staff_user,
+            true,
+            Some(EventStaffRole::CheckInStaff),
+            true,
+            true,
+            true
+        ));
     }
 }

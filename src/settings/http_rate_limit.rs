@@ -173,6 +173,38 @@ const fn default_live_poll_vote() -> BucketRule {
 const fn default_live_poll_read() -> BucketRule {
     BucketRule::new(1_200, 240)
 }
+
+const fn default_admin_prep_mutation() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_admin_sponsor_mutation() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_sponsor_logo_upload() -> BucketRule {
+    BucketRule::new(1, 5)
+}
+
+const fn default_kiosk_pin_verify() -> BucketRule {
+    BucketRule::new(30, 15)
+}
+
+const fn default_kiosk_lookup() -> BucketRule {
+    BucketRule::new(60, 20)
+}
+
+const fn default_badge_export() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_chatops_mutation() -> BucketRule {
+    BucketRule::new(20, 10)
+}
+
+const fn default_chatops_test_ping() -> BucketRule {
+    BucketRule::new(5, 2)
+}
 /// Configuration for PostgreSQL-coordinated UNLOGGED HTTP token buckets (`http_rate_limits`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -241,6 +273,22 @@ pub struct HttpRateLimitSettings {
     pub live_poll_vote: BucketRule,
     #[serde(default = "default_live_poll_read")]
     pub live_poll_read: BucketRule,
+    #[serde(default = "default_admin_prep_mutation")]
+    pub admin_prep_mutation: BucketRule,
+    #[serde(default = "default_admin_sponsor_mutation")]
+    pub admin_sponsor_mutation: BucketRule,
+    #[serde(default = "default_sponsor_logo_upload")]
+    pub sponsor_logo_upload: BucketRule,
+    #[serde(default = "default_kiosk_pin_verify")]
+    pub kiosk_pin_verify: BucketRule,
+    #[serde(default = "default_kiosk_lookup")]
+    pub kiosk_lookup: BucketRule,
+    #[serde(default = "default_badge_export")]
+    pub badge_export: BucketRule,
+    #[serde(default = "default_chatops_mutation")]
+    pub chatops_mutation: BucketRule,
+    #[serde(default = "default_chatops_test_ping")]
+    pub chatops_test_ping: BucketRule,
 }
 
 impl Default for HttpRateLimitSettings {
@@ -278,6 +326,14 @@ impl Default for HttpRateLimitSettings {
             directory_consent: default_directory_consent(),
             live_poll_vote: default_live_poll_vote(),
             live_poll_read: default_live_poll_read(),
+            admin_prep_mutation: default_admin_prep_mutation(),
+            admin_sponsor_mutation: default_admin_sponsor_mutation(),
+            sponsor_logo_upload: default_sponsor_logo_upload(),
+            kiosk_pin_verify: default_kiosk_pin_verify(),
+            kiosk_lookup: default_kiosk_lookup(),
+            badge_export: default_badge_export(),
+            chatops_mutation: default_chatops_mutation(),
+            chatops_test_ping: default_chatops_test_ping(),
         }
     }
 }
@@ -329,6 +385,15 @@ impl HttpRateLimitSettings {
         self.directory_consent.validate("directory_consent")?;
         self.live_poll_vote.validate("live_poll_vote")?;
         self.live_poll_read.validate("live_poll_read")?;
+        self.admin_prep_mutation.validate("admin_prep_mutation")?;
+        self.admin_sponsor_mutation
+            .validate("admin_sponsor_mutation")?;
+        self.sponsor_logo_upload.validate("sponsor_logo_upload")?;
+        self.kiosk_pin_verify.validate("kiosk_pin_verify")?;
+        self.kiosk_lookup.validate("kiosk_lookup")?;
+        self.badge_export.validate("badge_export")?;
+        self.chatops_mutation.validate("chatops_mutation")?;
+        self.chatops_test_ping.validate("chatops_test_ping")?;
         Ok(())
     }
 }
@@ -352,6 +417,7 @@ mod tests {
         assert_eq!(s.lucky_draw_mutate, BucketRule::new(30, 10));
         assert_eq!(s.live_poll_vote, BucketRule::new(20, 10));
         assert_eq!(s.live_poll_read, BucketRule::new(1_200, 240));
+        assert_eq!(s.admin_prep_mutation, BucketRule::new(60, 20));
         assert!(s.validate().is_ok());
 
         s.purge_batch_size = 0;

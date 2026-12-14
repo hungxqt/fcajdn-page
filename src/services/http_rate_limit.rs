@@ -66,6 +66,14 @@ pub enum RateLimitScope {
     DirectoryConsent,
     LivePollVote,
     LivePollRead,
+    AdminPrepMutation,
+    AdminSponsorMutation,
+    SponsorLogoUpload,
+    KioskPinVerify,
+    KioskLookup,
+    BadgeExport,
+    ChatopsMutation,
+    ChatopsTestPing,
 }
 
 impl RateLimitScope {
@@ -105,6 +113,14 @@ impl RateLimitScope {
             Self::DirectoryConsent => "directory_consent",
             Self::LivePollVote => "live_poll_vote",
             Self::LivePollRead => "live_poll_read",
+            Self::AdminPrepMutation => "admin_prep_mutation",
+            Self::AdminSponsorMutation => "admin_sponsor_mutation",
+            Self::SponsorLogoUpload => "sponsor_logo_upload",
+            Self::KioskPinVerify => "kiosk_pin_verify",
+            Self::KioskLookup => "kiosk_lookup",
+            Self::BadgeExport => "badge_export",
+            Self::ChatopsMutation => "chatops_mutation",
+            Self::ChatopsTestPing => "chatops_test_ping",
         }
     }
 
@@ -143,6 +159,14 @@ impl RateLimitScope {
             Self::DirectoryConsent => settings.directory_consent,
             Self::LivePollVote => settings.live_poll_vote,
             Self::LivePollRead => settings.live_poll_read,
+            Self::AdminPrepMutation => settings.admin_prep_mutation,
+            Self::AdminSponsorMutation => settings.admin_sponsor_mutation,
+            Self::SponsorLogoUpload => settings.sponsor_logo_upload,
+            Self::KioskPinVerify => settings.kiosk_pin_verify,
+            Self::KioskLookup => settings.kiosk_lookup,
+            Self::BadgeExport => settings.badge_export,
+            Self::ChatopsMutation => settings.chatops_mutation,
+            Self::ChatopsTestPing => settings.chatops_test_ping,
         }
     }
 }

@@ -54,6 +54,10 @@ const AdminAnalyticsPage = lazyNamed(
   () => import('./pages/admin/AdminAnalyticsPage'),
   'AdminAnalyticsPage',
 );
+const AdminChatopsPage = lazyNamed(
+  () => import('./pages/admin/AdminChatopsPage'),
+  'AdminChatopsPage',
+);
 const UnsubscribePage = lazyNamed(
   () => import('./pages/public/UnsubscribePage'),
   'UnsubscribePage',
@@ -150,6 +154,10 @@ const AdminEventDetailPage = lazyNamed(
   () => import('./pages/admin/AdminEventDetailPage'),
   'AdminEventDetailPage',
 );
+const AdminPrepTemplatesPage = lazyNamed(
+  () => import('./pages/admin/AdminPrepTemplatesPage'),
+  'AdminPrepTemplatesPage',
+);
 const AdminCheckInPage = lazyNamed(
   () => import('./pages/admin/AdminCheckInPage'),
   'AdminCheckInPage',
@@ -185,6 +193,14 @@ const AdminUserDetailPage = lazyNamed(
 const AdminUsersPage = lazyNamed(
   () => import('./pages/admin/AdminUsersPage'),
   'AdminUsersPage',
+);
+const AdminSponsorsPage = lazyNamed(
+  () => import('./pages/admin/AdminSponsorsPage'),
+  'AdminSponsorsPage',
+);
+const AdminCheckInKioskPage = lazyNamed(
+  () => import('./pages/admin/AdminCheckInKioskPage'),
+  'AdminCheckInKioskPage',
 );
 const AdminNotificationsPage = lazyNamed(
   () => import('./pages/admin/AdminNotificationsPage'),
@@ -255,11 +271,13 @@ export const pageRoutes: RouteObject[] = [
       { path: '/me/notifications', element: <RequireAuth><NotificationsPage /></RequireAuth> },
 
       { path: '/admin/check-in', element: <RequireEventStaffOrAdmin><AdminCheckInPage /></RequireEventStaffOrAdmin> },
+      { path: '/admin/check-in/kiosk', element: <RequireEventStaffOrAdmin><AdminCheckInKioskPage /></RequireEventStaffOrAdmin> },
       { path: '/admin/events', element: <RequireAdmin><AdminEventsPage /></RequireAdmin> },
       { path: '/admin/series', element: <RequireAdmin><AdminSeriesPage /></RequireAdmin> },
       { path: '/admin/topic-bank', element: <RequireAdmin><AdminTopicBankPage /></RequireAdmin> },
       { path: '/admin/analytics', element: <RequireAdmin><AdminAnalyticsPage /></RequireAdmin> },
       { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
+      { path: '/admin/events/prep-templates', element: <RequireAdmin><AdminPrepTemplatesPage /></RequireAdmin> },
       { path: '/admin/events/:eventId', element: <RequireAdmin><AdminEventDetailPage /></RequireAdmin> },
       {
         path: '/admin/events/:eventId/lucky-draw/present',
@@ -284,8 +302,10 @@ export const pageRoutes: RouteObject[] = [
       { path: '/admin/review', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminReviewQueuePage /></RequireEventStaffOrAdmin> },
       { path: '/admin/submissions/:submissionId', element: <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}><AdminSubmissionDetailPage /></RequireEventStaffOrAdmin> },
       { path: '/admin/users', element: <RequireAdmin><AdminUsersPage /></RequireAdmin> },
+      { path: '/admin/sponsors', element: <RequireAdmin><AdminSponsorsPage /></RequireAdmin> },
       { path: '/admin/users/:userId', element: <RequireAdmin><AdminUserDetailPage /></RequireAdmin> },
       { path: '/admin/notifications', element: <RequireAdmin><AdminNotificationsPage /></RequireAdmin> },
+      { path: '/admin/chatops', element: <RequireAdmin><AdminChatopsPage /></RequireAdmin> },
       { path: '/admin/settings', element: <RequireAdmin><AdminSettingsPage /></RequireAdmin> },
       { path: '/admin/health', element: <RequireAdmin><AdminHealthPage /></RequireAdmin> },
       { path: '/admin/audit-logs', element: <RequireAdmin><AdminAuditLogsPage /></RequireAdmin> },

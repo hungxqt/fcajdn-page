@@ -49,10 +49,13 @@ pub enum AuditTargetType {
     LabChecklistTemplate,
     EventPoll,
     ReferralCode,
+    PrepTemplate,
+    Sponsor,
+    ChatopsEndpoint,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 12] = [
+    pub const ALL: [&'static str; 15] = [
         "user",
         "event",
         "registration",
@@ -65,6 +68,9 @@ impl AuditTargetType {
         "lab_checklist_template",
         "event_poll",
         "referral_code",
+        "prep_template",
+        "sponsor",
+        "chatops_endpoint",
     ];
 
     #[must_use]
@@ -82,6 +88,9 @@ impl AuditTargetType {
             Self::LabChecklistTemplate => "lab_checklist_template",
             Self::EventPoll => "event_poll",
             Self::ReferralCode => "referral_code",
+            Self::PrepTemplate => "prep_template",
+            Self::Sponsor => "sponsor",
+            Self::ChatopsEndpoint => "chatops_endpoint",
         }
     }
 }
@@ -103,6 +112,9 @@ impl FromStr for AuditTargetType {
             "lab_checklist_template" => Ok(Self::LabChecklistTemplate),
             "event_poll" => Ok(Self::EventPoll),
             "referral_code" => Ok(Self::ReferralCode),
+            "prep_template" => Ok(Self::PrepTemplate),
+            "sponsor" => Ok(Self::Sponsor),
+            "chatops_endpoint" => Ok(Self::ChatopsEndpoint),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -162,10 +174,33 @@ pub enum AuditAction {
     ReferralCodeCreated,
     ReferralCodeUpdated,
     ReferralCodeDeactivated,
+    EventPrepTemplateApplied,
+    EventPrepTaskCreated,
+    EventPrepTaskUpdated,
+    EventPrepTaskDeleted,
+    EventPrepTasksReordered,
+    PrepTemplateCreated,
+    PrepTemplateUpdated,
+    PrepTemplateArchived,
+    PrepTemplateRestored,
+    EventSponsorsUpdated,
+    SponsorCreated,
+    SponsorUpdated,
+    SponsorArchived,
+    SponsorLogoUpdated,
+    SponsorLogoDeleted,
+    KioskConfigUpdated,
+    KioskSessionLocked,
+    KioskSessionUnlocked,
+    BadgeRosterExported,
+    ChatopsEndpointCreated,
+    ChatopsEndpointUpdated,
+    ChatopsEndpointDeleted,
+    ChatopsTestSent,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 52] = [
+    pub const ALL: [&'static str; 75] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -218,6 +253,29 @@ impl AuditAction {
         "referral_code.created",
         "referral_code.updated",
         "referral_code.deactivated",
+        "event.prep_template_applied",
+        "event.prep_task_created",
+        "event.prep_task_updated",
+        "event.prep_task_deleted",
+        "event.prep_tasks_reordered",
+        "prep_template.created",
+        "prep_template.updated",
+        "prep_template.archived",
+        "prep_template.restored",
+        "event.sponsors_updated",
+        "sponsor.created",
+        "sponsor.updated",
+        "sponsor.archived",
+        "sponsor.logo_updated",
+        "sponsor.logo_deleted",
+        "kiosk.config_updated",
+        "kiosk.session_locked",
+        "kiosk.session_unlocked",
+        "badge.roster_exported",
+        "chatops.endpoint_created",
+        "chatops.endpoint_updated",
+        "chatops.endpoint_deleted",
+        "chatops.test_sent",
     ];
 
     #[must_use]
@@ -277,6 +335,29 @@ impl AuditAction {
             Self::ReferralCodeCreated => "referral_code.created",
             Self::ReferralCodeUpdated => "referral_code.updated",
             Self::ReferralCodeDeactivated => "referral_code.deactivated",
+            Self::EventPrepTemplateApplied => "event.prep_template_applied",
+            Self::EventPrepTaskCreated => "event.prep_task_created",
+            Self::EventPrepTaskUpdated => "event.prep_task_updated",
+            Self::EventPrepTaskDeleted => "event.prep_task_deleted",
+            Self::EventPrepTasksReordered => "event.prep_tasks_reordered",
+            Self::PrepTemplateCreated => "prep_template.created",
+            Self::PrepTemplateUpdated => "prep_template.updated",
+            Self::PrepTemplateArchived => "prep_template.archived",
+            Self::PrepTemplateRestored => "prep_template.restored",
+            Self::EventSponsorsUpdated => "event.sponsors_updated",
+            Self::SponsorCreated => "sponsor.created",
+            Self::SponsorUpdated => "sponsor.updated",
+            Self::SponsorArchived => "sponsor.archived",
+            Self::SponsorLogoUpdated => "sponsor.logo_updated",
+            Self::SponsorLogoDeleted => "sponsor.logo_deleted",
+            Self::KioskConfigUpdated => "kiosk.config_updated",
+            Self::KioskSessionLocked => "kiosk.session_locked",
+            Self::KioskSessionUnlocked => "kiosk.session_unlocked",
+            Self::BadgeRosterExported => "badge.roster_exported",
+            Self::ChatopsEndpointCreated => "chatops.endpoint_created",
+            Self::ChatopsEndpointUpdated => "chatops.endpoint_updated",
+            Self::ChatopsEndpointDeleted => "chatops.endpoint_deleted",
+            Self::ChatopsTestSent => "chatops.test_sent",
         }
     }
 
@@ -294,12 +375,22 @@ impl AuditAction {
             | Self::EventStaffAssigned
             | Self::EventStaffRevoked
             | Self::EventRsvpReconfirmationPolicyUpdated
+            | Self::EventPrepTemplateApplied
+            | Self::EventPrepTaskCreated
+            | Self::EventPrepTaskUpdated
+            | Self::EventPrepTaskDeleted
+            | Self::EventPrepTasksReordered
             | Self::EventFinalized
             | Self::ParticipationRestrictionLifted
             | Self::QaModerated
             | Self::VenueMapUpdated
             | Self::CheckInRecorded
-            | Self::LabChecklistUpdated => AuditTargetType::Event,
+            | Self::LabChecklistUpdated
+            | Self::EventSponsorsUpdated
+            | Self::KioskConfigUpdated
+            | Self::KioskSessionLocked
+            | Self::KioskSessionUnlocked
+            | Self::BadgeRosterExported => AuditTargetType::Event,
             Self::WaitlistPromoted
             | Self::AttendeeManuallyAdded
             | Self::AttendeeRejected
@@ -333,6 +424,19 @@ impl AuditAction {
             Self::ReferralCodeCreated
             | Self::ReferralCodeUpdated
             | Self::ReferralCodeDeactivated => AuditTargetType::ReferralCode,
+            Self::PrepTemplateCreated
+            | Self::PrepTemplateUpdated
+            | Self::PrepTemplateArchived
+            | Self::PrepTemplateRestored => AuditTargetType::PrepTemplate,
+            Self::SponsorCreated
+            | Self::SponsorUpdated
+            | Self::SponsorArchived
+            | Self::SponsorLogoUpdated
+            | Self::SponsorLogoDeleted => AuditTargetType::Sponsor,
+            Self::ChatopsEndpointCreated
+            | Self::ChatopsEndpointUpdated
+            | Self::ChatopsEndpointDeleted
+            | Self::ChatopsTestSent => AuditTargetType::ChatopsEndpoint,
         }
     }
 }
@@ -406,6 +510,29 @@ impl FromStr for AuditAction {
             "referral_code.created" => Ok(Self::ReferralCodeCreated),
             "referral_code.updated" => Ok(Self::ReferralCodeUpdated),
             "referral_code.deactivated" => Ok(Self::ReferralCodeDeactivated),
+            "event.prep_template_applied" => Ok(Self::EventPrepTemplateApplied),
+            "event.prep_task_created" => Ok(Self::EventPrepTaskCreated),
+            "event.prep_task_updated" => Ok(Self::EventPrepTaskUpdated),
+            "event.prep_task_deleted" => Ok(Self::EventPrepTaskDeleted),
+            "event.prep_tasks_reordered" => Ok(Self::EventPrepTasksReordered),
+            "prep_template.created" => Ok(Self::PrepTemplateCreated),
+            "prep_template.updated" => Ok(Self::PrepTemplateUpdated),
+            "prep_template.archived" => Ok(Self::PrepTemplateArchived),
+            "prep_template.restored" => Ok(Self::PrepTemplateRestored),
+            "event.sponsors_updated" => Ok(Self::EventSponsorsUpdated),
+            "sponsor.created" => Ok(Self::SponsorCreated),
+            "sponsor.updated" => Ok(Self::SponsorUpdated),
+            "sponsor.archived" => Ok(Self::SponsorArchived),
+            "sponsor.logo_updated" => Ok(Self::SponsorLogoUpdated),
+            "sponsor.logo_deleted" => Ok(Self::SponsorLogoDeleted),
+            "kiosk.config_updated" => Ok(Self::KioskConfigUpdated),
+            "kiosk.session_locked" => Ok(Self::KioskSessionLocked),
+            "kiosk.session_unlocked" => Ok(Self::KioskSessionUnlocked),
+            "badge.roster_exported" => Ok(Self::BadgeRosterExported),
+            "chatops.endpoint_created" => Ok(Self::ChatopsEndpointCreated),
+            "chatops.endpoint_updated" => Ok(Self::ChatopsEndpointUpdated),
+            "chatops.endpoint_deleted" => Ok(Self::ChatopsEndpointDeleted),
+            "chatops.test_sent" => Ok(Self::ChatopsTestSent),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -692,6 +819,129 @@ pub enum AuditPayload {
         code: String,
         event_id: Option<Uuid>,
     },
+    EventPrepTemplateApplied {
+        event_id: Uuid,
+        template_id: Uuid,
+        created_count: usize,
+        allow_duplicate: bool,
+    },
+    EventPrepTaskCreated {
+        event_id: Uuid,
+        task_id: Uuid,
+        category: String,
+        assigned: bool,
+    },
+    EventPrepTaskUpdated {
+        event_id: Uuid,
+        task_id: Uuid,
+        status: String,
+        assignee_changed: bool,
+    },
+    EventPrepTaskDeleted {
+        event_id: Uuid,
+        task_id: Uuid,
+        category: String,
+    },
+    EventPrepTasksReordered {
+        event_id: Uuid,
+        task_count: usize,
+    },
+    PrepTemplateCreated {
+        template_id: Uuid,
+        item_count: usize,
+        duplicated_from: Option<Uuid>,
+    },
+    PrepTemplateUpdated {
+        template_id: Uuid,
+        item_count: usize,
+    },
+    PrepTemplateArchived {
+        template_id: Uuid,
+    },
+    PrepTemplateRestored {
+        template_id: Uuid,
+    },
+    EventSponsorsUpdated {
+        event_pid: Uuid,
+        operation: &'static str,
+        sponsor_id: Option<Uuid>,
+        attachment_id: Option<Uuid>,
+        tier: Option<String>,
+        count: Option<usize>,
+    },
+    SponsorCreated {
+        sponsor_id: Uuid,
+        name: String,
+        is_community_partner: bool,
+    },
+    SponsorUpdated {
+        sponsor_id: Uuid,
+        name: String,
+        status: String,
+        is_community_partner: bool,
+    },
+    SponsorArchived {
+        sponsor_id: Uuid,
+        name: String,
+    },
+    SponsorLogoUpdated {
+        sponsor_id: Uuid,
+        logo_id: Uuid,
+        logo_version: i64,
+    },
+    SponsorLogoDeleted {
+        sponsor_id: Uuid,
+        logo_id: Uuid,
+        logo_version: i64,
+    },
+    KioskConfigUpdated {
+        event_pid: Uuid,
+        pin_updated: bool,
+        auto_reset_seconds: i16,
+        allow_manual_lookup: bool,
+        allow_badge_print: bool,
+        default_badge_layout: String,
+    },
+    KioskSessionLocked {
+        event_pid: Uuid,
+        session_pid: Uuid,
+    },
+    KioskSessionUnlocked {
+        event_pid: Uuid,
+        session_pid: Uuid,
+        unlock_method: &'static str,
+    },
+    BadgeRosterExported {
+        event_pid: Uuid,
+        count: usize,
+        layout: String,
+        role_filter: Option<String>,
+    },
+    ChatopsEndpointCreated {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+        is_enabled: bool,
+        trigger_count: usize,
+    },
+    ChatopsEndpointUpdated {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+        is_enabled: bool,
+        trigger_count: usize,
+        secret_rotated: bool,
+    },
+    ChatopsEndpointDeleted {
+        endpoint_pid: Uuid,
+        provider: String,
+        event_id: Option<Uuid>,
+    },
+    ChatopsTestSent {
+        endpoint_pid: Uuid,
+        provider: String,
+        delivery_pid: Uuid,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -802,6 +1052,29 @@ impl AuditPayload {
             Self::ReferralCodeCreated { .. } => AuditAction::ReferralCodeCreated,
             Self::ReferralCodeUpdated { .. } => AuditAction::ReferralCodeUpdated,
             Self::ReferralCodeDeactivated { .. } => AuditAction::ReferralCodeDeactivated,
+            Self::EventPrepTemplateApplied { .. } => AuditAction::EventPrepTemplateApplied,
+            Self::EventPrepTaskCreated { .. } => AuditAction::EventPrepTaskCreated,
+            Self::EventPrepTaskUpdated { .. } => AuditAction::EventPrepTaskUpdated,
+            Self::EventPrepTaskDeleted { .. } => AuditAction::EventPrepTaskDeleted,
+            Self::EventPrepTasksReordered { .. } => AuditAction::EventPrepTasksReordered,
+            Self::PrepTemplateCreated { .. } => AuditAction::PrepTemplateCreated,
+            Self::PrepTemplateUpdated { .. } => AuditAction::PrepTemplateUpdated,
+            Self::PrepTemplateArchived { .. } => AuditAction::PrepTemplateArchived,
+            Self::PrepTemplateRestored { .. } => AuditAction::PrepTemplateRestored,
+            Self::EventSponsorsUpdated { .. } => AuditAction::EventSponsorsUpdated,
+            Self::SponsorCreated { .. } => AuditAction::SponsorCreated,
+            Self::SponsorUpdated { .. } => AuditAction::SponsorUpdated,
+            Self::SponsorArchived { .. } => AuditAction::SponsorArchived,
+            Self::SponsorLogoUpdated { .. } => AuditAction::SponsorLogoUpdated,
+            Self::SponsorLogoDeleted { .. } => AuditAction::SponsorLogoDeleted,
+            Self::KioskConfigUpdated { .. } => AuditAction::KioskConfigUpdated,
+            Self::KioskSessionLocked { .. } => AuditAction::KioskSessionLocked,
+            Self::KioskSessionUnlocked { .. } => AuditAction::KioskSessionUnlocked,
+            Self::BadgeRosterExported { .. } => AuditAction::BadgeRosterExported,
+            Self::ChatopsEndpointCreated { .. } => AuditAction::ChatopsEndpointCreated,
+            Self::ChatopsEndpointUpdated { .. } => AuditAction::ChatopsEndpointUpdated,
+            Self::ChatopsEndpointDeleted { .. } => AuditAction::ChatopsEndpointDeleted,
+            Self::ChatopsTestSent { .. } => AuditAction::ChatopsTestSent,
         }
     }
 
@@ -1388,6 +1661,222 @@ impl AuditPayload {
                 "code": code,
                 "event_id": event_id.map(|id| id.to_string()),
             }),
+            Self::EventPrepTemplateApplied {
+                event_id,
+                template_id,
+                created_count,
+                allow_duplicate,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "template_id": template_id.to_string(),
+                "created_count": created_count,
+                "allow_duplicate": allow_duplicate,
+            }),
+            Self::EventPrepTaskCreated {
+                event_id,
+                task_id,
+                category,
+                assigned,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_id": task_id.to_string(),
+                "category": category,
+                "assigned": assigned,
+            }),
+            Self::EventPrepTaskUpdated {
+                event_id,
+                task_id,
+                status,
+                assignee_changed,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_id": task_id.to_string(),
+                "status": status,
+                "assignee_changed": assignee_changed,
+            }),
+            Self::EventPrepTaskDeleted {
+                event_id,
+                task_id,
+                category,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_id": task_id.to_string(),
+                "category": category,
+            }),
+            Self::EventPrepTasksReordered {
+                event_id,
+                task_count,
+            } => json!({
+                "event_id": event_id.to_string(),
+                "task_count": task_count,
+            }),
+            Self::PrepTemplateCreated {
+                template_id,
+                item_count,
+                duplicated_from,
+            } => json!({
+                "template_id": template_id.to_string(),
+                "item_count": item_count,
+                "duplicated_from": duplicated_from.map(|id| id.to_string()),
+            }),
+            Self::PrepTemplateUpdated {
+                template_id,
+                item_count,
+            } => json!({
+                "template_id": template_id.to_string(),
+                "item_count": item_count,
+            }),
+            Self::PrepTemplateArchived { template_id } => json!({
+                "template_id": template_id.to_string(),
+            }),
+            Self::PrepTemplateRestored { template_id } => json!({
+                "template_id": template_id.to_string(),
+            }),
+            Self::EventSponsorsUpdated {
+                event_pid,
+                operation,
+                sponsor_id,
+                attachment_id,
+                tier,
+                count,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "operation": operation,
+                "sponsor_id": sponsor_id.map(|id| id.to_string()),
+                "attachment_id": attachment_id.map(|id| id.to_string()),
+                "tier": tier,
+                "count": count,
+            }),
+            Self::SponsorCreated {
+                sponsor_id,
+                name,
+                is_community_partner,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "name": name,
+                "is_community_partner": is_community_partner,
+            }),
+            Self::SponsorUpdated {
+                sponsor_id,
+                name,
+                status,
+                is_community_partner,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "name": name,
+                "status": status,
+                "is_community_partner": is_community_partner,
+            }),
+            Self::SponsorArchived { sponsor_id, name } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "name": name,
+            }),
+            Self::SponsorLogoUpdated {
+                sponsor_id,
+                logo_id,
+                logo_version,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "logo_id": logo_id.to_string(),
+                "logo_version": logo_version,
+            }),
+            Self::SponsorLogoDeleted {
+                sponsor_id,
+                logo_id,
+                logo_version,
+            } => json!({
+                "sponsor_id": sponsor_id.to_string(),
+                "logo_id": logo_id.to_string(),
+                "logo_version": logo_version,
+            }),
+            Self::KioskConfigUpdated {
+                event_pid,
+                pin_updated,
+                auto_reset_seconds,
+                allow_manual_lookup,
+                allow_badge_print,
+                default_badge_layout,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "pin_updated": pin_updated,
+                "auto_reset_seconds": auto_reset_seconds,
+                "allow_manual_lookup": allow_manual_lookup,
+                "allow_badge_print": allow_badge_print,
+                "default_badge_layout": default_badge_layout,
+            }),
+            Self::KioskSessionLocked {
+                event_pid,
+                session_pid,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "session_pid": session_pid.to_string(),
+            }),
+            Self::KioskSessionUnlocked {
+                event_pid,
+                session_pid,
+                unlock_method,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "session_pid": session_pid.to_string(),
+                "unlock_method": unlock_method,
+            }),
+            Self::BadgeRosterExported {
+                event_pid,
+                count,
+                layout,
+                role_filter,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "count": count,
+                "layout": layout,
+                "role_filter": role_filter,
+            }),
+            Self::ChatopsEndpointCreated {
+                endpoint_pid,
+                provider,
+                event_id,
+                is_enabled,
+                trigger_count,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+                "is_enabled": is_enabled,
+                "trigger_count": trigger_count,
+            }),
+            Self::ChatopsEndpointUpdated {
+                endpoint_pid,
+                provider,
+                event_id,
+                is_enabled,
+                trigger_count,
+                secret_rotated,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+                "is_enabled": is_enabled,
+                "trigger_count": trigger_count,
+                "secret_rotated": secret_rotated,
+            }),
+            Self::ChatopsEndpointDeleted {
+                endpoint_pid,
+                provider,
+                event_id,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "event_id": event_id.map(|id| id.to_string()),
+            }),
+            Self::ChatopsTestSent {
+                endpoint_pid,
+                provider,
+                delivery_pid,
+            } => json!({
+                "endpoint_pid": endpoint_pid.to_string(),
+                "provider": provider,
+                "delivery_pid": delivery_pid.to_string(),
+            }),
         }
     }
 }
@@ -1797,6 +2286,129 @@ mod tests {
                 code: "dut-aws-club".to_string(),
                 event_id: None,
             },
+            AuditPayload::EventPrepTemplateApplied {
+                event_id: event_pid,
+                template_id: audit_pid,
+                created_count: 15,
+                allow_duplicate: false,
+            },
+            AuditPayload::EventPrepTaskCreated {
+                event_id: event_pid,
+                task_id: audit_pid,
+                category: "venue".to_string(),
+                assigned: true,
+            },
+            AuditPayload::EventPrepTaskUpdated {
+                event_id: event_pid,
+                task_id: audit_pid,
+                status: "done".to_string(),
+                assignee_changed: false,
+            },
+            AuditPayload::EventPrepTaskDeleted {
+                event_id: event_pid,
+                task_id: audit_pid,
+                category: "venue".to_string(),
+            },
+            AuditPayload::EventPrepTasksReordered {
+                event_id: event_pid,
+                task_count: 4,
+            },
+            AuditPayload::PrepTemplateCreated {
+                template_id: audit_pid,
+                item_count: 15,
+                duplicated_from: None,
+            },
+            AuditPayload::PrepTemplateUpdated {
+                template_id: audit_pid,
+                item_count: 12,
+            },
+            AuditPayload::PrepTemplateArchived {
+                template_id: audit_pid,
+            },
+            AuditPayload::PrepTemplateRestored {
+                template_id: audit_pid,
+            },
+            AuditPayload::EventSponsorsUpdated {
+                event_pid,
+                operation: "attached",
+                sponsor_id: Some(audit_pid),
+                attachment_id: Some(audit_pid),
+                tier: Some("gold".to_string()),
+                count: None,
+            },
+            AuditPayload::SponsorCreated {
+                sponsor_id: audit_pid,
+                name: "Cloud Partner".to_string(),
+                is_community_partner: true,
+            },
+            AuditPayload::SponsorUpdated {
+                sponsor_id: audit_pid,
+                name: "Cloud Partner".to_string(),
+                status: "active".to_string(),
+                is_community_partner: true,
+            },
+            AuditPayload::SponsorArchived {
+                sponsor_id: audit_pid,
+                name: "Cloud Partner".to_string(),
+            },
+            AuditPayload::SponsorLogoUpdated {
+                sponsor_id: audit_pid,
+                logo_id: audit_pid,
+                logo_version: 1,
+            },
+            AuditPayload::SponsorLogoDeleted {
+                sponsor_id: audit_pid,
+                logo_id: audit_pid,
+                logo_version: 2,
+            },
+            AuditPayload::KioskConfigUpdated {
+                event_pid,
+                pin_updated: true,
+                auto_reset_seconds: 4,
+                allow_manual_lookup: true,
+                allow_badge_print: true,
+                default_badge_layout: "a4_8up".to_string(),
+            },
+            AuditPayload::KioskSessionLocked {
+                event_pid,
+                session_pid: audit_pid,
+            },
+            AuditPayload::KioskSessionUnlocked {
+                event_pid,
+                session_pid: audit_pid,
+                unlock_method: "pin",
+            },
+            AuditPayload::BadgeRosterExported {
+                event_pid,
+                count: 42,
+                layout: "a4_8up".to_string(),
+                role_filter: Some("speaker".to_string()),
+            },
+            AuditPayload::ChatopsEndpointCreated {
+                endpoint_pid: audit_pid,
+                provider: "discord".to_string(),
+                event_id: Some(event_pid),
+                is_enabled: true,
+                trigger_count: 3,
+            },
+            AuditPayload::ChatopsEndpointUpdated {
+                endpoint_pid: audit_pid,
+                provider: "discord".to_string(),
+                event_id: None,
+                is_enabled: true,
+                trigger_count: 4,
+                secret_rotated: true,
+            },
+            AuditPayload::ChatopsEndpointDeleted {
+                endpoint_pid: audit_pid,
+                provider: "slack".to_string(),
+                event_id: None,
+            },
+            AuditPayload::ChatopsTestSent {
+                endpoint_pid: audit_pid,
+                provider: "telegram".to_string(),
+                delivery_pid: audit_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -1890,6 +2502,29 @@ mod tests {
             ("referral_code.created", AuditTargetType::ReferralCode),
             ("referral_code.updated", AuditTargetType::ReferralCode),
             ("referral_code.deactivated", AuditTargetType::ReferralCode),
+            ("event.prep_template_applied", AuditTargetType::Event),
+            ("event.prep_task_created", AuditTargetType::Event),
+            ("event.prep_task_updated", AuditTargetType::Event),
+            ("event.prep_task_deleted", AuditTargetType::Event),
+            ("event.prep_tasks_reordered", AuditTargetType::Event),
+            ("prep_template.created", AuditTargetType::PrepTemplate),
+            ("prep_template.updated", AuditTargetType::PrepTemplate),
+            ("prep_template.archived", AuditTargetType::PrepTemplate),
+            ("prep_template.restored", AuditTargetType::PrepTemplate),
+            ("event.sponsors_updated", AuditTargetType::Event),
+            ("sponsor.created", AuditTargetType::Sponsor),
+            ("sponsor.updated", AuditTargetType::Sponsor),
+            ("sponsor.archived", AuditTargetType::Sponsor),
+            ("sponsor.logo_updated", AuditTargetType::Sponsor),
+            ("sponsor.logo_deleted", AuditTargetType::Sponsor),
+            ("kiosk.config_updated", AuditTargetType::Event),
+            ("kiosk.session_locked", AuditTargetType::Event),
+            ("kiosk.session_unlocked", AuditTargetType::Event),
+            ("badge.roster_exported", AuditTargetType::Event),
+            ("chatops.endpoint_created", AuditTargetType::ChatopsEndpoint),
+            ("chatops.endpoint_updated", AuditTargetType::ChatopsEndpoint),
+            ("chatops.endpoint_deleted", AuditTargetType::ChatopsEndpoint),
+            ("chatops.test_sent", AuditTargetType::ChatopsEndpoint),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -1910,7 +2545,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 52);
+        assert_eq!(AuditAction::ALL.len(), 75);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

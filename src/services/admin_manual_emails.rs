@@ -756,6 +756,7 @@ fn build_preview_email(
                         has_personal_recap,
                         feedback_closes_at,
                         feedback_window_open,
+                        sponsors: Vec::new(),
                     },
                 )
                 .map(|o| o.email)

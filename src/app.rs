@@ -31,8 +31,9 @@ use crate::{
     settings::AppSettings,
     tasks,
     workers::{
-        auth_email::AuthEmailWorker, outbox_dispatch::OutboxDispatchWorker,
-        security_alert::SecurityAlertWorker, send_email_notification::SendEmailNotificationWorker,
+        auth_email::AuthEmailWorker, chatops_dispatch::ChatOpsDispatchWorker,
+        outbox_dispatch::OutboxDispatchWorker, security_alert::SecurityAlertWorker,
+        send_email_notification::SendEmailNotificationWorker,
     },
 };
 
@@ -108,11 +109,15 @@ impl Hooks for App {
             .add_route(controllers::event_staff::routes())
             .add_route(controllers::webhooks::routes())
             .add_route(controllers::admin_audit_logs::routes())
+            .add_route(controllers::admin_chatops::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
             .add_route(controllers::event_photos::routes(ctx))
+            .add_route(controllers::sponsors::routes())
+            .add_route(controllers::admin_sponsors::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
+            .add_route(controllers::admin_kiosk::routes())
             .add_route(controllers::admin_feedback::routes())
             .add_route(controllers::feedback::event_routes())
             .add_route(controllers::feedback::me_routes())
@@ -122,6 +127,7 @@ impl Hooks for App {
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
+            .add_route(controllers::admin_event_prep::routes())
             .add_route(controllers::admin_lucky_draw::routes())
             .add_route(controllers::lab_checklists::admin_routes())
             .add_route(controllers::admin_registrations::routes())
@@ -202,6 +208,7 @@ impl Hooks for App {
             .register(SendEmailNotificationWorker::build(ctx))
             .await?;
         queue.register(SecurityAlertWorker::build(ctx)).await?;
+        queue.register(ChatOpsDispatchWorker::build(ctx)).await?;
         Ok(())
     }
 
@@ -215,6 +222,8 @@ impl Hooks for App {
             tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations,
         );
         // tasks-inject (do not remove)
+        tasks.register(tasks::chatops_sweep::ChatopsSweep);
+        tasks.register(tasks::chatops_threshold_sweep::ChatopsThresholdSweep);
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
@@ -227,6 +236,7 @@ impl Hooks for App {
         tasks.register(tasks::avatar_cleanup::AvatarCleanup);
         tasks.register(tasks::event_banner_cleanup::EventBannerCleanup);
         tasks.register(tasks::event_photo_cleanup::EventPhotoCleanup);
+        tasks.register(tasks::sponsor_logo_cleanup::SponsorLogoCleanup);
         tasks.register(tasks::ops_report::OpsReport);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
@@ -378,6 +388,18 @@ impl Hooks for App {
             crate::models::_entities::referral_codes::Entity,
         )
         .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "chatops_deliveries",
+            crate::models::_entities::chatops_deliveries::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "chatops_endpoints",
+            crate::models::_entities::chatops_endpoints::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
         truncate_table(&ctx.db, attendee_application_answers::Entity).await?;
@@ -426,6 +448,24 @@ impl Hooks for App {
         .await?;
         truncate_if_exists(
             &ctx.db,
+            "event_prep_tasks",
+            crate::models::_entities::event_prep_tasks::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_prep_template_items",
+            crate::models::_entities::event_prep_template_items::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_prep_templates",
+            crate::models::_entities::event_prep_templates::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
             "event_lab_checklist_progress",
             crate::models::_entities::event_lab_checklist_progress::Entity,
         )
@@ -448,6 +488,43 @@ impl Hooks for App {
             crate::models::_entities::lab_checklist_templates::Entity,
         )
         .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_sponsors",
+            crate::models::_entities::event_sponsors::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "sponsor_logos",
+            crate::models::_entities::sponsor_logos::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "sponsors",
+            crate::models::_entities::sponsors::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "event_kiosk_configs",
+            crate::models::_entities::event_kiosk_configs::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "user_step_up_proofs",
+            crate::models::_entities::user_step_up_proofs::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "oauth_transactions",
+            crate::models::_entities::oauth_transactions::Entity,
+        )
+        .await?;
+        truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_if_exists(
@@ -484,25 +561,12 @@ impl Hooks for App {
         .await?;
         truncate_if_exists(
             &ctx.db,
-            "user_step_up_proofs",
-            crate::models::_entities::user_step_up_proofs::Entity,
-        )
-        .await?;
-        truncate_if_exists(
-            &ctx.db,
-            "oauth_transactions",
-            crate::models::_entities::oauth_transactions::Entity,
-        )
-        .await?;
-        truncate_if_exists(
-            &ctx.db,
             "user_oauth_identities",
             crate::models::_entities::user_oauth_identities::Entity,
         )
         .await?;
         truncate_table(&ctx.db, email_suppressions::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
-        truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, admin_audit_logs::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;

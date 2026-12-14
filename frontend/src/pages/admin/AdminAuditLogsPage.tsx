@@ -84,6 +84,10 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
     value: "policy.email_ownership_updated",
     label: "Email ownership policy updated",
   },
+  { value: "chatops.endpoint_created", label: "ChatOps webhook created" },
+  { value: "chatops.endpoint_updated", label: "ChatOps webhook updated" },
+  { value: "chatops.endpoint_deleted", label: "ChatOps webhook deleted" },
+  { value: "chatops.test_sent", label: "ChatOps test ping sent" },
 ];
 
 const AUDIT_ACTION_LABELS: Record<string, string> = Object.fromEntries(
@@ -99,6 +103,7 @@ const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
   event_series: "Event series",
   topic_request: "Topic request",
   lucky_draw: "Lucky draw",
+  chatops_endpoint: "ChatOps webhook",
 };
 
 const UUID_REGEX =
@@ -121,6 +126,7 @@ function actionBadgeTone(
     case "speaker.rejected":
     case "speaker.revoked":
     case "event.staff_revoked":
+    case "chatops.endpoint_deleted":
       return "destructive";
     case "event.published":
     case "user.verified_by_admin":
@@ -128,6 +134,8 @@ function actionBadgeTone(
     case "participation_restriction.lifted":
     case "attendee.manually_added":
     case "event.staff_assigned":
+    case "chatops.endpoint_created":
+    case "chatops.test_sent":
       return "ink";
     default:
       return "neutral";
@@ -150,6 +158,8 @@ function targetHref(type: AdminAuditTargetType, id: string): string | null {
       return `/admin/submissions/${encodeURIComponent(id)}`;
     case "policy":
       return "/admin/settings";
+    case "chatops_endpoint":
+      return "/admin/chatops";
     default:
       return null;
   }

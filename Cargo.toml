@@ -18,7 +18,7 @@ opendal = { version = "0.58.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 tokio = { version = "1.45", default-features = false, features = [
-  "time", "sync",
+  "net", "time", "sync",
   "rt-multi-thread",
 ] }
 async-trait = { version = "0.1" }

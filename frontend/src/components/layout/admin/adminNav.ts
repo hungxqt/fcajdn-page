@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
+  Award,
   BarChart3,
   CalendarDays,
   ClipboardCheck,
@@ -12,6 +13,7 @@ import {
   Settings,
   UserCheck,
   Users,
+  Webhook,
   ChartNoAxesCombined,
 } from 'lucide-react';
 
@@ -107,6 +109,12 @@ export const adminNavGroups: AdminNavGroup[] = [
         icon: Mail,
         match: matchesSection('notifications'),
       },
+      {
+        label: 'Sponsors',
+        path: '/admin/sponsors',
+        icon: Award,
+        match: matchesSection('sponsors'),
+      },
     ],
   },
   {
@@ -117,6 +125,12 @@ export const adminNavGroups: AdminNavGroup[] = [
         path: '/admin/settings',
         icon: Settings,
         match: matchesSection('settings'),
+      },
+      {
+        label: 'ChatOps webhooks',
+        path: '/admin/chatops',
+        icon: Webhook,
+        match: matchesSection('chatops'),
       },
       {
         label: 'System status',

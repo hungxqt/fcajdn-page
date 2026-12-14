@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { captureAttributionFromUrl } from '@/lib/attribution';
 import { isAccountPath } from '@/lib/redirect';
 import { useAuth } from '@/context/AuthContext';
@@ -11,12 +11,22 @@ import { TopNav } from './TopNav';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
-  const { isAdmin } = useAuth();
+  const { isAdmin, kioskLockedEventId } = useAuth();
   useEffect(() => {
     captureAttributionFromUrl(pathname, search);
   }, [pathname, search]);
   const isLuckyDrawPresentRoute = /^\/admin\/events\/[^/]+\/lucky-draw\/present$/.test(pathname);
   const isLivePollsPresentRoute = /^\/admin\/events\/[^/]+\/live-polls\/present$/.test(pathname);
+  const isKioskRoute = pathname === '/admin/check-in/kiosk';
+
+  if (kioskLockedEventId && !isKioskRoute) {
+    return (
+      <Navigate
+        to={`/admin/check-in/kiosk?event=${encodeURIComponent(kioskLockedEventId)}`}
+        replace
+      />
+    );
+  }
   const inAdminArea = isAdmin && pathname.startsWith('/admin');
   const hasMobileBottomNav =
     new Set([
@@ -25,7 +35,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       '/me',
     ]).has(pathname) || isAccountPath(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
 
-  if (isLuckyDrawPresentRoute || isLivePollsPresentRoute) {
+  if (isLuckyDrawPresentRoute || isLivePollsPresentRoute || isKioskRoute) {
     return (
       <div className="min-h-screen min-w-0 bg-surface-inverse text-text-inverse">
         <SkipLink />

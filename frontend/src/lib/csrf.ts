@@ -16,6 +16,7 @@ export interface BootstrapAuthResult {
   attempt_matched?: boolean;
   google_oauth_enabled?: boolean;
   mfa_pending?: boolean;
+  kiosk_locked_event_id?: string | null;
   fromLegacyFallback?: boolean;
 }
 
@@ -345,6 +346,10 @@ async function fetchBootstrapInternal(
       google_oauth_enabled:
         typeof data.google_oauth_enabled === 'boolean' ? data.google_oauth_enabled : undefined,
       mfa_pending: typeof data.mfa_pending === 'boolean' ? data.mfa_pending : undefined,
+      kiosk_locked_event_id:
+        typeof data.kiosk_locked_event_id === 'string' && data.kiosk_locked_event_id.length > 0
+          ? data.kiosk_locked_event_id
+          : null,
     };
   } catch (err) {
     if (err instanceof TransportFailureError) {

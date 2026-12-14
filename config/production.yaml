@@ -152,6 +152,12 @@ scheduler:
     email_notification_sweep:
       run: "email_notification_sweep"
       schedule: "run every 1 minute"
+    chatops_sweep:
+      run: "chatops_sweep"
+      schedule: "run every 1 minute"
+    chatops_threshold_sweep:
+      run: "chatops_threshold_sweep"
+      schedule: "run every 5 minutes"
     submission_file_cleanup:
       run: "submission_file_cleanup"
       schedule: "run every 10 minutes"
@@ -163,6 +169,9 @@ scheduler:
       schedule: "run every 10 minutes"
     event_photo_cleanup:
       run: "event_photo_cleanup"
+      schedule: "run every 10 minutes"
+    sponsor_logo_cleanup:
+      run: "sponsor_logo_cleanup"
       schedule: "run every 10 minutes"
     avatar_inventory_sweep:
       run: "avatar_cleanup mode:inventory"
@@ -303,6 +312,22 @@ settings:
     handler_budget_ms: 14000
     cleanup_batch_size: 100
     object_prefix: "event-photos/"
+  sponsor_logos:
+    enabled: true
+    max_size_bytes: 2097152
+    max_body_bytes: 2162688
+    min_dimension: 32
+    max_dimension: 4096
+    max_pixels: 16777216
+    output_max_dimension: 512
+    decode_memory_bytes: 134217728
+    decode_concurrency: 2
+    storage_timeout_seconds: 10
+    pending_ttl_seconds: 300
+    purge_grace_seconds: 3600
+    handler_budget_ms: 14000
+    cleanup_batch_size: 100
+    object_prefix: "sponsor-logos/"
   account_verification:
     manual_enabled: true
   feedback:
@@ -417,6 +442,21 @@ settings:
     live_poll_read:
       per_minute: 1200
       burst: 240
+    admin_prep_mutation:
+      per_minute: 60
+      burst: 20
+    admin_sponsor_mutation:
+      per_minute: 30
+      burst: 10
+    sponsor_logo_upload:
+      per_minute: 1
+      burst: 5
+    chatops_mutation:
+      per_minute: 20
+      burst: 10
+    chatops_test_ping:
+      per_minute: 5
+      burst: 2
   calendar_feeds:
     cache_ttl_seconds: 300
   live_interaction:
@@ -442,3 +482,19 @@ settings:
     proof_ttl_seconds: 300
     challenge_ttl_seconds: 300
     require_step_up_for_sensitive_actions: true
+  chatops:
+    enabled: <% if get_env(name="CHATOPS_ENABLED", default="false") == "true" %>true<% else %>false<% endif %>
+    encryption_key: "<%= get_env(name="CHATOPS_ENCRYPTION_KEY", default="") %>"
+    max_endpoints: 20
+    max_attempts: 5
+    retry_base_seconds: 15
+    retry_max_seconds: 1800
+    lease_seconds: 30
+    http_timeout_seconds: 8
+    connect_timeout_seconds: 3
+    min_endpoint_interval_ms: 1000
+    max_consecutive_permanent_failures: 10
+    sweep_batch_size: 100
+    requeue_after_seconds: 60
+    delivery_retention_days: 60
+    purge_batch_size: 1000

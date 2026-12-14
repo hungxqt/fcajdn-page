@@ -7,19 +7,27 @@ use std::{
 use event_platform::{
     authz::EventStaffRole,
     errors::BatchStateConflict,
+    models::chatops_deliveries::ChatopsDeliveryStatus,
+    models::chatops_endpoints::{ChatopsProvider, ChatopsThresholdConfig, ChatopsTriggerType},
     models::event_announcements::AnnouncementAudience,
+    models::event_kiosk_configs::BadgeLayout,
     models::event_polls::{
         PollEligibilityMode, PollKind, PollOptionInput, PollResultsVisibility, PollStatus,
     },
+    models::event_prep_tasks::PrepTaskStatus,
+    models::event_prep_templates::PrepCategory,
+    models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
+    services::name_badges::BadgeRoleKind,
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
-            AdminEmailOwnershipSettingsView, AdminOpsBackupHealthView, AdminOpsEmailHealthView,
-            AdminOpsHealthView, AdminOpsInvariantsHealthView, AdminOpsOutboxHealthView,
-            AdminOpsQueueHealthView, AdminOpsStorageCleanupHealthView, AdminUserDetailView,
-            AdminUserView, AdminVerifyAccountView, ApplicantAttendanceBriefView,
-            EmailOwnershipPolicyAuditView, UserAttendanceEventBriefView,
-            UserAttendanceHistoryItemView, UserAttendanceSummaryView, VerificationAuditView,
+            AdminEmailOwnershipSettingsView, AdminOpsBackupHealthView, AdminOpsChatopsHealthView,
+            AdminOpsEmailHealthView, AdminOpsHealthView, AdminOpsInvariantsHealthView,
+            AdminOpsOutboxHealthView, AdminOpsQueueHealthView, AdminOpsStorageCleanupHealthView,
+            AdminUserDetailView, AdminUserView, AdminVerifyAccountView,
+            ApplicantAttendanceBriefView, EmailOwnershipPolicyAuditView,
+            UserAttendanceEventBriefView, UserAttendanceHistoryItemView, UserAttendanceSummaryView,
+            VerificationAuditView,
         },
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
@@ -36,6 +44,11 @@ use event_platform::{
             StepUpProofResponse, StepUpStatusResponse, TotpEnableResponse, TotpSetupResponse,
         },
         certificates::{CertificateOwnerView, CertificatePublicView},
+        chatops::{
+            ChatopsDeliveryListResponse, ChatopsDeliveryView, ChatopsEndpointListResponse,
+            ChatopsEndpointView, ChatopsTestPingResponse, CreateChatopsEndpointRequest,
+            UpdateChatopsEndpointRequest,
+        },
         check_ins::{
             CheckInActorView, CheckInGuestView, CheckInGuestsResponse, CheckInHistoryItemView,
             CheckInHistoryResponse, CheckInPackEntryView, CheckInPackEventView,
@@ -52,6 +65,14 @@ use event_platform::{
             AdminEventPollsOverviewView, CastPollVoteParams, CastPollVoteResponseView,
             CreateEventPollParams, EventPollsListView, PollIdentifiedVoterView, PollVotersListView,
             PublicEventPollOptionView, PublicEventPollView, UpdateEventPollParams,
+        },
+        event_prep::{
+            ApplyPrepTemplateRequest, ArchivePrepTemplateRequest, CreatePrepTaskRequest,
+            CreatePrepTemplateRequest, EventPrepChecklistResponse, PrepAssigneeOptionView,
+            PrepAssigneeRoleLabel, PrepChecklistSummaryView, PrepTaskView, PrepTemplateDetailView,
+            PrepTemplateItemInput, PrepTemplateItemView, PrepTemplateListResponse,
+            PrepTemplateSummaryView, ReorderPrepTasksRequest, UpdatePrepTaskRequest,
+            UpdatePrepTemplateRequest,
         },
         event_staff::{
             AdminEventStaffListResponse, AdminEventStaffSummaryView, AdminEventStaffUserView,
@@ -73,6 +94,11 @@ use event_platform::{
         intake_questions::{
             AdminIntakeQuestionView, AdminIntakeQuestionsResponse, ApplicationAnswerView,
             IntakeQuestionView,
+        },
+        kiosk::{
+            BadgeItemView, BadgeRosterResponse, KioskConfigView, KioskEventSummaryView,
+            KioskLockResponse, KioskLookupItemView, KioskLookupResponse, UnlockKioskRequest,
+            UpsertKioskConfigRequest,
         },
         lab_checklists::{
             AdminEventLabChecklistView, AdminEventLabReadinessView, AdminLabChecklistItemStatView,
@@ -109,6 +135,13 @@ use event_platform::{
         speakers::{
             PublicSpeakerProfileView, SpeakerPortfolioEventView, SpeakerPortfolioTalkView,
             SpeakerPortfolioView,
+        },
+        sponsors::{
+            AdminEventSponsorView, AdminEventSponsorsListResponse, AdminSponsorView,
+            AttachEventSponsorRequest, CommunityPartnerView, CommunityPartnersListResponse,
+            CreateSponsorRequest, EventSponsorPublicView, EventSponsorsListResponse,
+            PublicSponsorView, ReorderEventSponsorItem, ReorderEventSponsorsRequest,
+            UpdateEventSponsorRequest, UpdateSponsorRequest,
         },
         tickets::{TicketEventView, TicketParticipantView, TicketView},
         user_notifications::{
@@ -229,6 +262,7 @@ fn export_bindings() {
     export_type::<AdminOpsInvariantsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsStorageCleanupHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsBackupHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsChatopsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminOpsHealthView>(&cfg, &mut expected_files);
     export_type::<AdminAuditActorView>(&cfg, &mut expected_files);
     export_type::<AdminAuditTargetView>(&cfg, &mut expected_files);
@@ -650,6 +684,72 @@ fn export_bindings() {
     export_type::<ReferralCodeView>(&cfg, &mut expected_files);
     export_type::<ReferralCodeListResponse>(&cfg, &mut expected_files);
 
+    // Phase 3 Feature P3-F04: Event Prep Checklist DTOs
+    export_type::<PrepCategory>(&cfg, &mut expected_files);
+    export_type::<PrepTaskStatus>(&cfg, &mut expected_files);
+    export_type::<PrepAssigneeRoleLabel>(&cfg, &mut expected_files);
+    export_type::<PrepAssigneeOptionView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateItemView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateSummaryView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateDetailView>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateListResponse>(&cfg, &mut expected_files);
+    export_type::<PrepTaskView>(&cfg, &mut expected_files);
+    export_type::<PrepChecklistSummaryView>(&cfg, &mut expected_files);
+    export_type::<EventPrepChecklistResponse>(&cfg, &mut expected_files);
+    export_type::<PrepTemplateItemInput>(&cfg, &mut expected_files);
+    export_type::<CreatePrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<UpdatePrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<ArchivePrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<ApplyPrepTemplateRequest>(&cfg, &mut expected_files);
+    export_type::<CreatePrepTaskRequest>(&cfg, &mut expected_files);
+    export_type::<UpdatePrepTaskRequest>(&cfg, &mut expected_files);
+    export_type::<ReorderPrepTasksRequest>(&cfg, &mut expected_files);
+
+    // Phase 3 Feature P3-F01: Sponsors & Partners Management DTOs
+    export_type::<SponsorStatus>(&cfg, &mut expected_files);
+    export_type::<CommunityPartnerTier>(&cfg, &mut expected_files);
+    export_type::<EventSponsorTier>(&cfg, &mut expected_files);
+    export_type::<PublicSponsorView>(&cfg, &mut expected_files);
+    export_type::<CommunityPartnerView>(&cfg, &mut expected_files);
+    export_type::<CommunityPartnersListResponse>(&cfg, &mut expected_files);
+    export_type::<EventSponsorPublicView>(&cfg, &mut expected_files);
+    export_type::<EventSponsorsListResponse>(&cfg, &mut expected_files);
+    export_type::<AdminSponsorView>(&cfg, &mut expected_files);
+    export_type::<AdminEventSponsorView>(&cfg, &mut expected_files);
+    export_type::<AdminEventSponsorsListResponse>(&cfg, &mut expected_files);
+    export_type::<CreateSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<AttachEventSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateEventSponsorRequest>(&cfg, &mut expected_files);
+    export_type::<ReorderEventSponsorItem>(&cfg, &mut expected_files);
+    export_type::<ReorderEventSponsorsRequest>(&cfg, &mut expected_files);
+
+    // Phase 3 Feature P3-F02: Kiosk Mode & Name Badge Export DTOs
+    export_type::<BadgeLayout>(&cfg, &mut expected_files);
+    export_type::<BadgeRoleKind>(&cfg, &mut expected_files);
+    export_type::<KioskEventSummaryView>(&cfg, &mut expected_files);
+    export_type::<KioskConfigView>(&cfg, &mut expected_files);
+    export_type::<UpsertKioskConfigRequest>(&cfg, &mut expected_files);
+    export_type::<KioskLockResponse>(&cfg, &mut expected_files);
+    export_type::<UnlockKioskRequest>(&cfg, &mut expected_files);
+    export_type::<KioskLookupItemView>(&cfg, &mut expected_files);
+    export_type::<KioskLookupResponse>(&cfg, &mut expected_files);
+    export_type::<BadgeItemView>(&cfg, &mut expected_files);
+    export_type::<BadgeRosterResponse>(&cfg, &mut expected_files);
+
+    // Phase 3 Feature P3-F03: Organizer ChatOps Webhooks DTOs
+    export_type::<ChatopsProvider>(&cfg, &mut expected_files);
+    export_type::<ChatopsTriggerType>(&cfg, &mut expected_files);
+    export_type::<ChatopsDeliveryStatus>(&cfg, &mut expected_files);
+    export_type::<ChatopsThresholdConfig>(&cfg, &mut expected_files);
+    export_type::<CreateChatopsEndpointRequest>(&cfg, &mut expected_files);
+    export_type::<UpdateChatopsEndpointRequest>(&cfg, &mut expected_files);
+    export_type::<ChatopsEndpointView>(&cfg, &mut expected_files);
+    export_type::<ChatopsEndpointListResponse>(&cfg, &mut expected_files);
+    export_type::<ChatopsDeliveryView>(&cfg, &mut expected_files);
+    export_type::<ChatopsDeliveryListResponse>(&cfg, &mut expected_files);
+    export_type::<ChatopsTestPingResponse>(&cfg, &mut expected_files);
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -787,6 +887,21 @@ fn export_bindings() {
 
     let export_view = read_gen("PersonalDataExportView.ts");
     assert!(export_view.contains("attributions: Array<Record<string, unknown>>"));
+
+    let auth_boot = read_gen("AuthBootstrapResponse.ts");
+    assert!(auth_boot.contains("kiosk_locked_event_id: string | null"));
+
+    let pack_entry = read_gen("CheckInPackEntryView.ts");
+    assert!(pack_entry.contains("masked_email: string"));
+    assert!(pack_entry.contains("affiliation: string | null"));
+    assert!(!pack_entry.contains("ticket_code:"));
+
+    let kiosk_cfg = read_gen("KioskConfigView.ts");
+    assert!(!kiosk_cfg.contains("exit_pin_hash"));
+
+    let kiosk_lookup = read_gen("KioskLookupItemView.ts");
+    assert!(!kiosk_lookup.contains("user_id"));
+    assert!(!kiosk_lookup.contains("ticket_code"));
 
     let _ = out_dir;
 }

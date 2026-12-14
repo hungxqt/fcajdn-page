@@ -226,6 +226,9 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (/^\/api\/v1\/admin\/events\/[^/]+\/banner$/.test(cleanPath) && (method === 'PUT' || method === 'DELETE')) {
     return true;
   }
+  if (/^\/api\/v1\/admin\/sponsors\/[^/]+\/logo$/.test(cleanPath) && (method === 'PUT' || method === 'DELETE')) {
+    return true;
+  }
   if (
     /^\/api\/v1\/admin\/events\/[^/]+\/photos(\/[^/]+)?$/.test(cleanPath) &&
     (method === 'POST' || method === 'DELETE')
@@ -235,7 +238,10 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (
     method === 'POST' &&
     (/^\/api\/v1\/events\/[^/]+\/photos\/[^/]+\/takedown-requests$/.test(cleanPath) ||
-      /^\/api\/v1\/admin\/events\/[^/]+\/photo-takedown-requests\/[^/]+\/resolve$/.test(cleanPath))
+      /^\/api\/v1\/admin\/events\/[^/]+\/photo-takedown-requests\/[^/]+\/resolve$/.test(cleanPath) ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/kiosk\/(lock|unlock)$/.test(cleanPath) ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/check-ins(\/sync)?$/.test(cleanPath) ||
+      /^\/api\/v1\/admin\/events\/[^/]+\/check-in\/participations\/[^/]+$/.test(cleanPath))
   ) {
     return true;
   }
@@ -246,6 +252,9 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     return true;
   }
   if (method === 'POST' && cleanPath.startsWith('/api/v1/admin/emails/')) {
+    return true;
+  }
+  if (cleanPath.startsWith('/api/v1/admin/chatops/')) {
     return true;
   }
   if (

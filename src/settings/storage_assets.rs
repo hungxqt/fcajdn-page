@@ -582,6 +582,151 @@ impl EventPhotosSettings {
     }
 }
 
+pub const SPONSOR_LOGO_MAX_SIZE_BYTES_CAP: i64 = AVATAR_MAX_SIZE_BYTES_CAP;
+pub const SPONSOR_LOGO_MAX_BODY_BYTES_CAP: usize = AVATAR_MAX_BODY_BYTES_CAP;
+pub const SPONSOR_LOGO_MIN_DIMENSION_FLOOR: u32 = AVATAR_MIN_DIMENSION_FLOOR;
+pub const SPONSOR_LOGO_MAX_DIMENSION_CAP: u32 = AVATAR_MAX_DIMENSION_CAP;
+pub const SPONSOR_LOGO_MAX_PIXELS_CAP: u64 = AVATAR_MAX_PIXELS_CAP;
+pub const SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP: u32 = AVATAR_OUTPUT_MAX_DIMENSION_CAP;
+pub const SPONSOR_LOGO_DECODE_MEMORY_CAP: usize = AVATAR_DECODE_MEMORY_CAP;
+pub const SPONSOR_LOGO_OBJECT_PREFIX: &str = "sponsor-logos/";
+
+/// `settings.sponsor_logos` (`P3-F01`: alpha-preserving WebP logos `<= 512x512`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SponsorLogosSettings {
+    pub enabled: bool,
+    pub max_size_bytes: i64,
+    pub max_body_bytes: usize,
+    pub min_dimension: u32,
+    pub max_dimension: u32,
+    pub max_pixels: u64,
+    pub output_max_dimension: u32,
+    pub decode_memory_bytes: usize,
+    pub decode_concurrency: usize,
+    pub storage_timeout_seconds: u64,
+    pub pending_ttl_seconds: u64,
+    pub purge_grace_seconds: u64,
+    pub handler_budget_ms: u64,
+    pub cleanup_batch_size: i64,
+    pub object_prefix: String,
+}
+
+impl Default for SponsorLogosSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_size_bytes: SPONSOR_LOGO_MAX_SIZE_BYTES_CAP,
+            max_body_bytes: SPONSOR_LOGO_MAX_BODY_BYTES_CAP,
+            min_dimension: SPONSOR_LOGO_MIN_DIMENSION_FLOOR,
+            max_dimension: SPONSOR_LOGO_MAX_DIMENSION_CAP,
+            max_pixels: SPONSOR_LOGO_MAX_PIXELS_CAP,
+            output_max_dimension: SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP,
+            decode_memory_bytes: SPONSOR_LOGO_DECODE_MEMORY_CAP,
+            decode_concurrency: 2,
+            storage_timeout_seconds: 10,
+            pending_ttl_seconds: 300,
+            purge_grace_seconds: 3600,
+            handler_budget_ms: 14_000,
+            cleanup_batch_size: 100,
+            object_prefix: SPONSOR_LOGO_OBJECT_PREFIX.to_string(),
+        }
+    }
+}
+
+impl SponsorLogosSettings {
+    /// Validate `settings.sponsor_logos` bounds and timing invariants.
+    ///
+    /// # Errors
+    /// A message containing `settings.sponsor_logos.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=SPONSOR_LOGO_MAX_SIZE_BYTES_CAP).contains(&self.max_size_bytes) {
+            return Err(format!(
+                "settings.sponsor_logos.max_size_bytes must be between 1 and {SPONSOR_LOGO_MAX_SIZE_BYTES_CAP}"
+            ));
+        }
+        let min_body = usize::try_from(self.max_size_bytes).unwrap_or(usize::MAX);
+        if self.max_body_bytes < min_body || self.max_body_bytes > SPONSOR_LOGO_MAX_BODY_BYTES_CAP {
+            return Err(format!(
+                "settings.sponsor_logos.max_body_bytes must be between {min_body} and {SPONSOR_LOGO_MAX_BODY_BYTES_CAP}"
+            ));
+        }
+        if self.min_dimension < SPONSOR_LOGO_MIN_DIMENSION_FLOOR {
+            return Err(format!(
+                "settings.sponsor_logos.min_dimension must be at least {SPONSOR_LOGO_MIN_DIMENSION_FLOOR}"
+            ));
+        }
+        if self.max_dimension > SPONSOR_LOGO_MAX_DIMENSION_CAP
+            || self.max_dimension < self.min_dimension
+        {
+            return Err(format!(
+                "settings.sponsor_logos.max_dimension must be between min_dimension and {SPONSOR_LOGO_MAX_DIMENSION_CAP}"
+            ));
+        }
+        if !(1..=SPONSOR_LOGO_MAX_PIXELS_CAP).contains(&self.max_pixels) {
+            return Err(format!(
+                "settings.sponsor_logos.max_pixels must be between 1 and {SPONSOR_LOGO_MAX_PIXELS_CAP}"
+            ));
+        }
+        if !(1..=SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP).contains(&self.output_max_dimension) {
+            return Err(format!(
+                "settings.sponsor_logos.output_max_dimension must be between 1 and {SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP}"
+            ));
+        }
+        if !(1..=SPONSOR_LOGO_DECODE_MEMORY_CAP).contains(&self.decode_memory_bytes) {
+            return Err(format!(
+                "settings.sponsor_logos.decode_memory_bytes must be between 1 and {SPONSOR_LOGO_DECODE_MEMORY_CAP}"
+            ));
+        }
+        if !(1..=8).contains(&self.decode_concurrency) {
+            return Err(
+                "settings.sponsor_logos.decode_concurrency must be between 1 and 8".to_string(),
+            );
+        }
+        if !(1..=60).contains(&self.storage_timeout_seconds) {
+            return Err(
+                "settings.sponsor_logos.storage_timeout_seconds must be between 1 and 60"
+                    .to_string(),
+            );
+        }
+        if !(30..=86_400).contains(&self.pending_ttl_seconds)
+            || self.pending_ttl_seconds <= self.storage_timeout_seconds
+        {
+            return Err(
+                "settings.sponsor_logos.pending_ttl_seconds must exceed storage_timeout_seconds and be at most 86400"
+                    .to_string(),
+            );
+        }
+        if self.purge_grace_seconds <= self.pending_ttl_seconds
+            || self.purge_grace_seconds > 7 * 86_400
+        {
+            return Err(
+                "settings.sponsor_logos.purge_grace_seconds must exceed pending_ttl_seconds and be at most 604800"
+                    .to_string(),
+            );
+        }
+        if self.handler_budget_ms > 60_000
+            || u128::from(self.storage_timeout_seconds) * 1000 >= u128::from(self.handler_budget_ms)
+        {
+            return Err(
+                "settings.sponsor_logos.handler_budget_ms must exceed storage_timeout_seconds*1000 and be at most 60000"
+                    .to_string(),
+            );
+        }
+        if !(1..=1000).contains(&self.cleanup_batch_size) {
+            return Err(
+                "settings.sponsor_logos.cleanup_batch_size must be between 1 and 1000".to_string(),
+            );
+        }
+        if self.object_prefix != SPONSOR_LOGO_OBJECT_PREFIX {
+            return Err(format!(
+                "settings.sponsor_logos.object_prefix must be exactly '{SPONSOR_LOGO_OBJECT_PREFIX}'"
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,5 +747,22 @@ mod tests {
         let mut s2 = EventPhotosSettings::default();
         s2.full_max_dimension = s2.thumb_max_dimension - 1;
         assert!(s2.validate().is_err());
+    }
+
+    #[test]
+    fn sponsor_logos_settings_default_and_prefix_validation() {
+        assert!(SponsorLogosSettings::default().validate().is_ok());
+        let bad_prefix = SponsorLogosSettings {
+            object_prefix: "avatars/".to_string(),
+            ..Default::default()
+        };
+        assert!(bad_prefix.validate().is_err());
+
+        let bad_budget = SponsorLogosSettings {
+            handler_budget_ms: 5_000,
+            storage_timeout_seconds: 10,
+            ..Default::default()
+        };
+        assert!(bad_budget.validate().is_err());
     }
 }

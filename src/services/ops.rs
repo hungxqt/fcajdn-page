@@ -89,6 +89,9 @@ pub struct OpsSnapshot {
     pub event_banners_stale_pending: i64,
     pub event_banners_retired_unpurged_1h: i64,
     pub event_banners_retired_unpurged_24h: i64,
+    pub sponsor_logos_stale_pending: i64,
+    pub sponsor_logos_retired_unpurged_1h: i64,
+    pub sponsor_logos_retired_unpurged_24h: i64,
     pub last_backup_age_secs: Option<i64>,
     pub last_backup_completed_at_unix: Option<i64>,
     pub last_backup_size_bytes: Option<i64>,
@@ -101,6 +104,11 @@ pub struct OpsSnapshot {
     pub http_rate_limit_rejected_by_scope: BTreeMap<String, u64>,
     /// Q&A upvote counter reconciliation mismatch (`Wave 5 — Finding 32`).
     pub qa_upvote_count_mismatches: i64,
+    /// Organizer ChatOps webhook delivery & circuit-breaker counters (`P3-F03`).
+    pub chatops_pending: i64,
+    pub chatops_failed_1h: i64,
+    pub chatops_expired_leases_5m: i64,
+    pub chatops_auto_disabled_endpoints: i64,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -204,6 +212,12 @@ impl OpsSnapshot {
         if self.event_banners_retired_unpurged_24h > 0 {
             list.push("event_banners_retired_unpurged_24h_gt_0");
         }
+        if self.sponsor_logos_stale_pending > 0 {
+            list.push("sponsor_logos_stale_pending_gt_0");
+        }
+        if self.sponsor_logos_retired_unpurged_24h > 0 {
+            list.push("sponsor_logos_retired_unpurged_24h_gt_0");
+        }
         if self.backup_stale {
             list.push("backup_stale");
         }
@@ -212,6 +226,12 @@ impl OpsSnapshot {
         }
         if self.qa_upvote_count_mismatches > 0 {
             list.push("qa_upvote_count_mismatches_gt_0");
+        }
+        if self.chatops_expired_leases_5m > 0 {
+            list.push("chatops_expired_leases_gt_0");
+        }
+        if self.chatops_auto_disabled_endpoints > 0 {
+            list.push("chatops_auto_disabled_endpoints_gt_0");
         }
         list
     }
@@ -297,6 +317,9 @@ struct StorageCleanupMetrics {
     event_banners_stale_pending: i64,
     event_banners_retired_unpurged_1h: i64,
     event_banners_retired_unpurged_24h: i64,
+    sponsor_logos_stale_pending: i64,
+    sponsor_logos_retired_unpurged_1h: i64,
+    sponsor_logos_retired_unpurged_24h: i64,
 }
 
 async fn table_exists<C: ConnectionTrait>(db: &C, qualified_name: &str) -> Result<bool> {
@@ -401,6 +424,33 @@ async fn collect_storage_cleanup_metrics(
         out.event_banners_retired_unpurged_1h = col_i64(&row, "event_banners_retired_unpurged_1h")?;
         out.event_banners_retired_unpurged_24h =
             col_i64(&row, "event_banners_retired_unpurged_24h")?;
+    }
+
+    if table_exists(&ctx.db, "public.sponsor_logos").await? {
+        let row = query_one_row(
+            &ctx.db,
+            "SELECT
+               COUNT(*) FILTER (
+                 WHERE status = 'pending'
+                   AND upload_expires_at < now() - interval '15 minutes'
+               ) AS sponsor_logos_stale_pending,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND purged_at IS NULL
+                   AND retired_at < now() - interval '1 hour'
+               ) AS sponsor_logos_retired_unpurged_1h,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND purged_at IS NULL
+                   AND retired_at < now() - interval '24 hours'
+               ) AS sponsor_logos_retired_unpurged_24h
+             FROM sponsor_logos",
+        )
+        .await?;
+        out.sponsor_logos_stale_pending = col_i64(&row, "sponsor_logos_stale_pending")?;
+        out.sponsor_logos_retired_unpurged_1h = col_i64(&row, "sponsor_logos_retired_unpurged_1h")?;
+        out.sponsor_logos_retired_unpurged_24h =
+            col_i64(&row, "sponsor_logos_retired_unpurged_24h")?;
     }
 
     Ok(out)
@@ -548,6 +598,32 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     } else {
         0
     };
+    let (
+        chatops_pending,
+        chatops_failed_1h,
+        chatops_expired_leases_5m,
+        chatops_auto_disabled_endpoints,
+    ) = if table_exists(&ctx.db, "public.chatops_deliveries").await?
+        && table_exists(&ctx.db, "public.chatops_endpoints").await?
+    {
+        let row = query_one_row(
+            &ctx.db,
+            "SELECT
+               (SELECT COUNT(*) FROM chatops_deliveries WHERE status = 'pending') AS chatops_pending,
+               (SELECT COUNT(*) FROM chatops_deliveries WHERE status = 'failed' AND updated_at > now() - interval '1 hour') AS chatops_failed_1h,
+               (SELECT COUNT(*) FROM chatops_deliveries WHERE status = 'delivering' AND lease_expires_at < now() - interval '5 minutes') AS chatops_expired_leases_5m,
+               (SELECT COUNT(*) FROM chatops_endpoints WHERE is_enabled = false AND auto_disabled_reason = 'consecutive_permanent_failures') AS chatops_auto_disabled_endpoints",
+        )
+        .await?;
+        (
+            col_i64(&row, "chatops_pending")?,
+            col_i64(&row, "chatops_failed_1h")?,
+            col_i64(&row, "chatops_expired_leases_5m")?,
+            col_i64(&row, "chatops_auto_disabled_endpoints")?,
+        )
+    } else {
+        (0, 0, 0, 0)
+    };
 
     Ok(OpsSnapshot {
         outbox_pending: col_i64(&outbox_row, "outbox_pending")?,
@@ -589,6 +665,9 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         event_banners_stale_pending: storage_metrics.event_banners_stale_pending,
         event_banners_retired_unpurged_1h: storage_metrics.event_banners_retired_unpurged_1h,
         event_banners_retired_unpurged_24h: storage_metrics.event_banners_retired_unpurged_24h,
+        sponsor_logos_stale_pending: storage_metrics.sponsor_logos_stale_pending,
+        sponsor_logos_retired_unpurged_1h: storage_metrics.sponsor_logos_retired_unpurged_1h,
+        sponsor_logos_retired_unpurged_24h: storage_metrics.sponsor_logos_retired_unpurged_24h,
         last_backup_age_secs: backup_metrics.last_backup_age_secs,
         last_backup_completed_at_unix: backup_metrics.last_backup_completed_at_unix,
         last_backup_size_bytes: backup_metrics.last_backup_size_bytes,
@@ -598,5 +677,9 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         http_rate_limit_active_buckets: http_rl_metrics.active_buckets,
         http_rate_limit_rejected_by_scope: http_rl_metrics.rejected_by_scope,
         qa_upvote_count_mismatches,
+        chatops_pending,
+        chatops_failed_1h,
+        chatops_expired_leases_5m,
+        chatops_auto_disabled_endpoints,
     })
 }

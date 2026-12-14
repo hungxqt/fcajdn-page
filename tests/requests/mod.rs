@@ -1,3 +1,5 @@
+mod admin_chatops;
+mod admin_chatops_security;
 mod admin_manual_emails;
 mod admin_notifications;
 mod admin_registrations;
@@ -41,7 +43,10 @@ mod vietnamese_search;
 
 pub mod tickets;
 
+pub mod admin_badges;
 pub mod admin_check_ins;
+pub mod admin_event_prep;
+pub mod admin_kiosk;
 pub mod admin_lucky_draw;
 pub mod admin_user_attendance;
 pub mod batch_registrations_review;
@@ -71,6 +76,7 @@ pub mod series_and_feeds;
 pub mod sessions_and_passkeys;
 pub mod speaker_feedback_digest;
 pub mod speakers;
+pub mod sponsors;
 pub mod topic_bank;
 pub mod unified_reject_revoke;
 pub mod user_notifications;

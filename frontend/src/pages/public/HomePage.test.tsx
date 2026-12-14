@@ -32,7 +32,10 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('HomePage', () => {
   it('features the next meeting and shows the following three as cards with View all', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).includes('/api/v1/community-partners')) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
       const events = [1, 2, 3, 4].map((n) => ({ ...event(), id: `event-${n}`, title: `Cloud Day ${n}` }));
       return new Response(JSON.stringify(list(events, 12)), { status: 200 });
     });
@@ -50,8 +53,9 @@ describe('HomePage', () => {
     expect(screen.getByText('Call for talks open')).toBeInTheDocument();
     expect(container.querySelector('[data-slot="become-speaker"] [data-active="true"]')).toHaveTextContent('Stage time');
     expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const upcomingUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
+    const eventCalls = fetchMock.mock.calls.filter(([url]) => !String(url).includes('/api/v1/community-partners'));
+    expect(eventCalls).toHaveLength(1);
+    const upcomingUrl = new URL(String(eventCalls[0]?.[0]), 'http://localhost');
     expect(upcomingUrl.searchParams.get('page_size')).toBe('4');
   });
 

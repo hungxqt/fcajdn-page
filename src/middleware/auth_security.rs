@@ -8,15 +8,18 @@ use axum::{
     Router as AXRouter,
 };
 use loco_rs::{app::AppContext, controller::middleware::MiddlewareLayer, Result};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+use uuid::Uuid;
 
 use crate::{
+    authz::AccountStatus,
     errors::AppError,
     models::{
-        _entities::{user_sessions, users},
+        _entities::{events, user_sessions, users},
         user_sessions as session_model,
     },
     services::{
@@ -51,6 +54,10 @@ pub struct AuthenticatedSession {
     pub session: user_sessions::Model,
     pub user: users::Model,
 }
+
+/// Request extension inserted once [`KioskSessionLockLayer`] has verified kiosk lock constraints.
+#[derive(Clone, Copy)]
+pub(crate) struct KioskLockChecked;
 
 // Extractors flag an invalid cookie so middleware can clear it on the final response.
 #[derive(Clone, Default)]
@@ -457,5 +464,327 @@ impl MiddlewareLayer for CsrfProtectionLayer {
             Arc::clone(&self.ctx),
             verify_csrf,
         )))
+    }
+}
+
+/// Server-side Kiosk session lock enforcement layer (`P3-F02-T02`).
+///
+/// When `session.kiosk_locked_event_id` is set on an active user's session, only the explicit
+/// auth-lifecycle endpoints and kiosk/check-in routes strictly scoped to `locked_event_id` are
+/// permitted across `/api/v1/*`. Every other `/api/v1/*` request fails uniformly with
+/// `403 kiosk_session_locked`.
+pub struct KioskSessionLockLayer {
+    ctx: Arc<AppContext>,
+}
+
+impl KioskSessionLockLayer {
+    #[must_use]
+    pub fn new(ctx: &AppContext) -> Self {
+        Self {
+            ctx: Arc::new(ctx.clone()),
+        }
+    }
+}
+
+fn parse_distinct_single_uuid_param(raw_query: &str, target_key: &str) -> Option<Uuid> {
+    let mut found_pid: Option<Uuid> = None;
+    for pair in raw_query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key == target_key {
+            let parsed = Uuid::parse_str(value).ok()?;
+            if parsed.is_nil() {
+                return None;
+            }
+            if let Some(prev) = found_pid {
+                if prev != parsed {
+                    return None;
+                }
+            } else {
+                found_pid = Some(parsed);
+            }
+        }
+    }
+    found_pid
+}
+
+fn has_key(raw_query: &str, target_key: &str) -> bool {
+    raw_query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .any(|(k, _)| k == target_key)
+}
+
+fn has_valid_participation_id_query(query: Option<&str>) -> bool {
+    let Some(raw_query) = query else {
+        return false;
+    };
+    let has_part = has_key(raw_query, "participation_id");
+    let has_check_in = has_key(raw_query, "check_in_id");
+    if !has_part && !has_check_in {
+        return false;
+    }
+    if has_part && parse_distinct_single_uuid_param(raw_query, "participation_id").is_none() {
+        return false;
+    }
+    if has_check_in && parse_distinct_single_uuid_param(raw_query, "check_in_id").is_none() {
+        return false;
+    }
+    true
+}
+
+fn extract_kiosk_allowlisted_event_pid(
+    method: &Method,
+    path: &str,
+    query: Option<&str>,
+) -> Option<Uuid> {
+    let rest = path.strip_prefix("/api/v1/admin/events/")?;
+    let (event_pid_str, tail) = rest.split_once('/')?;
+    let event_pid = Uuid::parse_str(event_pid_str).ok()?;
+    if event_pid.is_nil() {
+        return None;
+    }
+
+    let allowed = matches!(
+        (method, tail),
+        (&Method::GET, "kiosk/config")
+            | (&Method::POST, "kiosk/lock")
+            | (&Method::POST, "kiosk/unlock")
+            | (&Method::GET, "kiosk/lookup")
+            | (&Method::POST, "check-ins")
+            | (&Method::GET, "check-in-pack")
+            | (&Method::POST, "check-ins/sync")
+            | (&Method::GET, "check-ins/progress")
+    ) || (*method == Method::GET
+        && tail == "badges"
+        && has_valid_participation_id_query(query))
+        || (*method == Method::POST
+            && tail
+                .strip_prefix("check-in/participations/")
+                .and_then(|pid| Uuid::parse_str(pid).ok())
+                .is_some_and(|pid| !pid.is_nil()));
+
+    allowed.then_some(event_pid)
+}
+
+/// Check whether a request targets an allowlisted endpoint for `locked_event_id`.
+///
+/// # Errors
+/// Returns `AppError` on database lookup failures.
+pub(crate) async fn is_kiosk_locked_request_allowed<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    method: &Method,
+    path: &str,
+    query: Option<&str>,
+    locked_event_id: i64,
+) -> std::result::Result<bool, AppError> {
+    if matches!(
+        (method, path),
+        (&Method::GET, "/api/v1/auth/bootstrap")
+            | (&Method::GET, "/api/v1/auth/csrf")
+            | (&Method::POST, "/api/v1/auth/logout")
+            | (&Method::POST, "/api/v1/auth/renew")
+    ) {
+        return Ok(true);
+    }
+
+    let Some(event_pid) = extract_kiosk_allowlisted_event_pid(method, path, query) else {
+        return Ok(false);
+    };
+
+    let event_id: Option<i64> = events::Entity::find()
+        .filter(events::Column::Pid.eq(event_pid))
+        .select_only()
+        .column(events::Column::Id)
+        .into_tuple()
+        .one(db)
+        .await?;
+
+    Ok(event_id == Some(locked_event_id))
+}
+
+fn kiosk_locked_response() -> Response {
+    let mut resp = app_error_response(AppError::KioskSessionLocked);
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    resp
+}
+
+async fn enforce_kiosk_lock(
+    State(ctx): State<Arc<AppContext>>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    if !req.uri().path().starts_with("/api/v1/") || req.method() == Method::OPTIONS {
+        return next.run(req).await;
+    }
+
+    let session_user = if let Some(pre) = req.extensions().get::<AuthenticatedSession>().cloned() {
+        Some((pre.session, pre.user))
+    } else {
+        let settings = match AppSettings::get(&ctx) {
+            Ok(settings) => settings,
+            Err(err) => return err.into_response(),
+        };
+        match cookies::read_cookie(req.headers(), &settings.auth_session.cookie_name) {
+            Ok(Some(raw)) if !raw.is_empty() => {
+                let hash = tokens::hash(&raw);
+                match session_model::find_active_with_user_by_token_hash(&ctx.db, &hash).await {
+                    Ok(found) => found,
+                    Err(err) => return app_error_response(err),
+                }
+            }
+            _ => None,
+        }
+    };
+
+    if let Some((session, user)) = session_user {
+        let is_active = user
+            .account_status()
+            .is_ok_and(|status| status == AccountStatus::Active);
+        if is_active {
+            if let Some(locked_event_id) = session.kiosk_locked_event_id {
+                match is_kiosk_locked_request_allowed(
+                    &ctx.db,
+                    req.method(),
+                    req.uri().path(),
+                    req.uri().query(),
+                    locked_event_id,
+                )
+                .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => return kiosk_locked_response(),
+                    Err(err) => return app_error_response(err),
+                }
+            }
+        }
+    }
+
+    req.extensions_mut().insert(KioskLockChecked);
+    next.run(req).await
+}
+
+impl MiddlewareLayer for KioskSessionLockLayer {
+    fn name(&self) -> &'static str {
+        "kiosk_session_lock"
+    }
+
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
+    fn config(&self) -> serde_json::Result<serde_json::Value> {
+        Ok(serde_json::json!({ "enable": true }))
+    }
+
+    fn apply(&self, app: AXRouter<AppContext>) -> Result<AXRouter<AppContext>> {
+        Ok(app.layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&self.ctx),
+            enforce_kiosk_lock,
+        )))
+    }
+}
+
+#[cfg(test)]
+mod kiosk_lock_route_tests {
+    use super::*;
+
+    #[test]
+    fn participation_id_query_must_contain_valid_non_nil_uuid() {
+        let valid = Uuid::new_v4();
+        assert!(has_valid_participation_id_query(Some(&format!(
+            "participation_id={valid}"
+        ))));
+        assert!(has_valid_participation_id_query(Some(&format!(
+            "layout=thermal_100x62&participation_id={valid}"
+        ))));
+        assert!(!has_valid_participation_id_query(None));
+        assert!(!has_valid_participation_id_query(Some("")));
+        assert!(!has_valid_participation_id_query(Some("participation_id=")));
+        assert!(!has_valid_participation_id_query(Some(
+            "participation_id=not-a-uuid"
+        )));
+        assert!(!has_valid_participation_id_query(Some(&format!(
+            "participation_id={}",
+            Uuid::nil()
+        ))));
+        let second = Uuid::new_v4();
+        assert!(!has_valid_participation_id_query(Some(&format!(
+            "participation_id={valid}&participation_id={second}"
+        ))));
+    }
+
+    #[test]
+    fn allowlist_restricts_admin_and_batch_routes_under_kiosk_lock() {
+        let ev_pid = Uuid::new_v4();
+        let part_pid = Uuid::new_v4();
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::POST,
+                &format!("/api/v1/admin/events/{ev_pid}/check-ins"),
+                None,
+            ),
+            Some(ev_pid)
+        );
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::GET,
+                &format!("/api/v1/admin/events/{ev_pid}/check-ins"),
+                None,
+            ),
+            None
+        );
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::PUT,
+                &format!("/api/v1/admin/events/{ev_pid}/kiosk/config"),
+                None,
+            ),
+            None
+        );
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::GET,
+                &format!("/api/v1/admin/events/{ev_pid}/badges"),
+                None,
+            ),
+            None
+        );
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::GET,
+                &format!("/api/v1/admin/events/{ev_pid}/badges"),
+                Some(&format!("participation_id={part_pid}")),
+            ),
+            Some(ev_pid)
+        );
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::GET,
+                &format!("/api/v1/admin/events/{ev_pid}/badges"),
+                Some(&format!("check_in_id={part_pid}")),
+            ),
+            Some(ev_pid)
+        );
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::GET,
+                &format!("/api/v1/admin/events/{ev_pid}/badges"),
+                Some(&format!("check_in_id={}", Uuid::nil())),
+            ),
+            None
+        );
+        assert_eq!(
+            extract_kiosk_allowlisted_event_pid(
+                &Method::POST,
+                &format!("/api/v1/admin/events/{ev_pid}/check-in/participations/{part_pid}"),
+                None,
+            ),
+            Some(ev_pid)
+        );
     }
 }

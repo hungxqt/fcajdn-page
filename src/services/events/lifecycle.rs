@@ -107,6 +107,8 @@ pub async fn clone_event(
 ) -> Result<Model, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
     let guarded = lock_and_guard(&tx, actor, source_pid).await?;
+    let include_prep_checklist = input.include_prep_checklist;
+    let include_sponsors = input.include_sponsors;
     let active_model = guarded
         .event
         .build_cloned_draft(actor.id, input, Utc::now())?;
@@ -119,6 +121,26 @@ pub async fn clone_event(
     )
     .await?;
     crate::models::lab_checklists::clone_active_for_event(&tx, guarded.event.id, cloned.id).await?;
+    if include_prep_checklist {
+        crate::models::event_prep_tasks::clone_for_event(
+            &tx,
+            &guarded.event,
+            &cloned,
+            actor.id,
+            Utc::now(),
+        )
+        .await?;
+    }
+    if include_sponsors {
+        crate::services::sponsors::clone_active_event_sponsors_in_tx(
+            &tx,
+            guarded.event.id,
+            cloned.id,
+            cloned.pid,
+            actor.id,
+        )
+        .await?;
+    }
     tx.commit().await?;
     tracing::info!(
         source_event_pid = %guarded.event.pid,
@@ -780,6 +802,8 @@ pub async fn cancel(
     )
     .await?;
     let outbox_id = outbox::insert_event_cancelled(&tx, event.id, event.pid).await?;
+    crate::models::chatops_endpoints::deactivate_for_event(&tx, event.id, "event_cancelled")
+        .await?;
     tx.commit().await?;
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
