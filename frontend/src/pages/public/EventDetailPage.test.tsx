@@ -555,4 +555,51 @@ describe('EventDetailPage characterization suite', () => {
     expect(bar.queryByRole('button')).not.toBeInTheDocument();
     expect(bar.queryByRole('link', { name: /ticket|apply again/i })).not.toBeInTheDocument();
   });
+
+  it('renders completed events cleanly without stale "Join event", "announced soon", or empty live engagement clutter', async () => {
+    const completedEvent = makeEvent({
+      status: 'completed',
+      starts_at: '2026-11-28T06:00:00Z',
+      ends_at: '2026-11-28T10:00:00Z',
+      seats_remaining: null,
+      registered_count: null,
+      registration_window: { opens_at: '2026-11-23T09:50:00Z', closes_at: '2026-11-27T10:00:00Z', is_open: false },
+      speaker_application_window: { enabled: false, closes_at: null, is_open: false },
+      viewer: null,
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/me') {
+        return new Response('{}', { status: 401 });
+      }
+      if (url === '/api/v1/events/ev-1') return Response.json(completedEvent);
+      if (url.includes('/photos') || url.includes('/venue-map')) {
+        return new Response('{}', { status: 404 });
+      }
+      if (url.includes('/polls') || url.includes('/questions')) {
+        return Response.json({ polls: [], data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 }, etag: null, recommended_poll_interval_ms: 20000 });
+      }
+      return Response.json({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+    });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/events/ev-1']}>
+          <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Event details' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'After this event' })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Live polls & quizzes (0)' })).toBeNull();
+    });
+    expect(screen.queryByRole('heading', { name: 'Join event' })).toBeNull();
+    expect(screen.queryByText('This event has ended.')).toBeNull();
+    expect(screen.queryByText('The speakers will be announced soon.')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Live engagement' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /Live Q&A/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Sign in to participate' })).toBeNull();
+  });
 });

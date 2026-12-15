@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Calendar, Mic, Ticket } from 'lucide-react';
 import { Alert } from '../ui/Alert';
@@ -137,29 +138,83 @@ export function EventParticipationSidebar({
     ) : null}
     {speaker.submission_id ? <Button asChild variant="outline"><Link to={`/me/submissions/${speaker.submission_id}`}>{speaker.status === 'approved' ? 'View speaker ticket' : 'View proposal'}</Link></Button> : null}
   </Card> : null;
+  const isCompleted = event.status === 'completed';
   const showCrossRoleRestrictionBanner = Boolean(user && restricted && attendee !== 'revoked');
-  return <aside className="md:sticky md:top-[calc(var(--layout-header-height)+var(--spacing-7))]">
+  const actions: ReactNode[] = [];
+  if (!user && !isCompleted) {
+    actions.push(
+      <Button key="sign-in" asChild><Link to={loginPath(locationPathWithSearch)}>Sign in to participate</Link></Button>,
+    );
+  }
+  if (attendeeCard) actions.push(<div key="attendee-card">{attendeeCard}</div>);
+  if (speakerCard) actions.push(<div key="speaker-card">{speakerCard}</div>);
+  if (showCrossRoleRestrictionBanner) {
+    actions.push(
+      <Alert key="restriction" tone="destructive">
+        <p className="ui-m-0">
+          Your participation access for this event was revoked by an organizer. Self-service attendee registration and speaker proposals are blocked across sessions for this event.
+        </p>
+        {resolvedRestriction?.reason ? (
+          <p className="ui-m-0 mt-1 text-xs">Reason: {resolvedRestriction.reason}</p>
+        ) : null}
+      </Alert>,
+    );
+  }
+  if (user && !attendee && speakerActive) {
+    actions.push(
+      <Alert key="speaker-replaces" tone="info">You are speaking at this event. Your speaker ticket replaces an attendee registration.</Alert>,
+    );
+  }
+  if (!isCompleted && user && !attendee && !speakerActive && !restricted && canAttend) {
+    actions.push(
+      <div key="apply-attendee" className="ui-flex ui-flex-col ui-gap-3">
+        {lastClosedReg?.status === 'rejected' ? (
+          <Alert tone="info">Your previous application was not selected. You can apply again.</Alert>
+        ) : lastClosedReg && !wasConverted ? (
+          <Alert tone="info">Your previous application was withdrawn. You can apply again.</Alert>
+        ) : null}
+        <Button size="lg" loading={actionBusy} onClick={onOpenApplyModal}>
+          {lastClosedReg && !wasConverted ? 'Apply again' : 'Register to attend'}
+        </Button>
+      </div>,
+    );
+  }
+  if (!isCompleted && user && !attendee && !speakerActive && !restricted && lastClosedReg?.status === 'rejected' && !canAttend) {
+    actions.push(
+      <Alert key="rejected-closed" tone="destructive">Your application was not selected. Contact the organizers if you have questions.</Alert>,
+    );
+  }
+  if (!isCompleted && user && (!attendee || attendee === 'not_selected') && !speakerActive && !restricted && !canAttend) {
+    actions.push(
+      <p key="attendee-closed" className="ui-m-0 text-sm text-text-muted">The attendee application window is closed.</p>,
+    );
+  }
+  if (!isCompleted && user && speakerCanSubmit) {
+    actions.push(
+      <Button key="apply-speaker" variant="outline" asChild>
+        <Link to={`/events/${event.id}/apply`}>
+          {speaker?.status === 'rejected' || speaker?.status === 'withdrawn' ? 'Submit a new speaker proposal' : 'Submit a speaker proposal'}
+        </Link>
+      </Button>,
+    );
+  }
+  if (!isCompleted && user && (!speaker || speaker.status === 'rejected' || speaker.status === 'withdrawn') && !restricted && !canSpeak && event.speaker_application_window.enabled) {
+    actions.push(
+      <p key="speaker-closed" className="ui-m-0 text-sm text-text-muted">The speaker application window is closed.</p>,
+    );
+  }
+  if (canExportIcs) {
+    actions.push(
+      <Button key="ics" variant="outline" size={isCompleted ? 'sm' : 'md'} loading={downloadingIcs} onClick={onDownloadIcs}>
+        <Calendar className="size-ext-16" aria-hidden="true" />
+        Add to calendar (.ics)
+      </Button>,
+    );
+  }
+
+  return <aside className="lg:sticky lg:top-[calc(var(--layout-header-height)+var(--spacing-7))]">
     <EventActionCard event={event}>
-      {!user ? <Button asChild><Link to={loginPath(locationPathWithSearch)}>Sign in to participate</Link></Button> : null}
-      {attendeeCard}
-      {speakerCard}
-      {showCrossRoleRestrictionBanner ? (
-        <Alert tone="destructive">
-          <p className="ui-m-0">
-            Your participation access for this event was revoked by an organizer. Self-service attendee registration and speaker proposals are blocked across sessions for this event.
-          </p>
-          {resolvedRestriction?.reason ? (
-            <p className="ui-m-0 mt-1 text-xs">Reason: {resolvedRestriction.reason}</p>
-          ) : null}
-        </Alert>
-      ) : null}
-      {user && !attendee && speakerActive ? <Alert tone="info">You are speaking at this event. Your speaker ticket replaces an attendee registration.</Alert> : null}
-      {user && !attendee && !speakerActive && !restricted && canAttend ? <div className="ui-flex ui-flex-col ui-gap-3">{lastClosedReg?.status === 'rejected' ? <Alert tone="info">Your previous application was not selected. You can apply again.</Alert> : lastClosedReg && !wasConverted ? <Alert tone="info">Your previous application was withdrawn. You can apply again.</Alert> : null}<Button size="lg" loading={actionBusy} onClick={onOpenApplyModal}>{lastClosedReg && !wasConverted ? 'Apply again' : 'Register to attend'}</Button></div> : null}
-      {user && !attendee && !speakerActive && !restricted && lastClosedReg?.status === 'rejected' && !canAttend ? <Alert tone="destructive">Your application was not selected. Contact the organizers if you have questions.</Alert> : null}
-      {user && (!attendee || attendee === 'not_selected') && !speakerActive && !restricted && !canAttend ? <p className="ui-m-0 text-sm text-text-muted">The attendee application window is closed.</p> : null}
-      {user && speakerCanSubmit ? <Button variant="outline" asChild><Link to={`/events/${event.id}/apply`}>{speaker?.status === 'rejected' || speaker?.status === 'withdrawn' ? 'Submit a new speaker proposal' : 'Submit a speaker proposal'}</Link></Button> : null}
-      {user && (!speaker || speaker.status === 'rejected' || speaker.status === 'withdrawn') && !restricted && !canSpeak && event.speaker_application_window.enabled ? <p className="ui-m-0 text-sm text-text-muted">The speaker application window is closed.</p> : null}
-      {canExportIcs ? <Button variant="outline" loading={downloadingIcs} onClick={onDownloadIcs}><Calendar className="size-ext-16" aria-hidden="true" />Add to calendar (.ics)</Button> : null}
+      {actions.length > 0 ? actions : null}
     </EventActionCard>
   </aside>;
 }
