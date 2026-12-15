@@ -84,6 +84,11 @@ on:
         required: false
         default: "off"
         type: string
+      smoke_curl_opts:
+        description: "Extra curl flags passed to deploy/smoke.sh via SMOKE_CURL_OPTS"
+        required: false
+        default: "-k"
+        type: string
       backup_before_deploy:
         description: "Set to 'true' to force pre-migration pg_dump even when maintenance=false"
         required: false
@@ -391,6 +396,7 @@ jobs:
           DEPLOY_KEEP_IMAGES: ${{ inputs.keep_images }}
           SMOKE_RUN_STORAGE_PROBE: ${{ inputs.smoke_run_storage_probe }}
           SMOKE_MAILPIT_URL: ${{ inputs.smoke_mailpit_url }}
+          SMOKE_CURL_OPTS: ${{ inputs.smoke_curl_opts }}
           BACKUP_BEFORE_DEPLOY: ${{ inputs.backup_before_deploy }}
           M5_GATE_MODE: ${{ inputs.m5_gate_mode }}
           SHA: ${{ needs.plan.outputs.sha }}

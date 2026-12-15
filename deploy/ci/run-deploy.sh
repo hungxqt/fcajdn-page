@@ -639,6 +639,7 @@ SQL
   export SMOKE_PROJECT_DIR="$DEPLOY_DIR_ABS"
   export SMOKE_ENV_FILE="$ENV_FILE_PATH"
   export SMOKE_RUN_STORAGE_PROBE="${SMOKE_RUN_STORAGE_PROBE:-0}"
+  export SMOKE_CURL_OPTS="${SMOKE_CURL_OPTS:--k}"
   if [ -n "${SMOKE_MAILPIT_URL:-}" ] && [ "${SMOKE_MAILPIT_URL}" != "off" ]; then
     export SMOKE_MAILPIT_URL
   else

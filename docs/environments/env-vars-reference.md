@@ -94,7 +94,8 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 | Variable | Mặc định khi không thiết lập | Mục đích |
 |---|---|---|
 | `DEV_DEPLOY_DIR` | `/opt/fcajdn-page-dev` | Thư mục triển khai Dev trên VM |
-| `DEV_DEPLOY_BASE_URL` | `https://127.0.0.1:18443` | URL nội bộ để `smoke.sh` kiểm tra Dev proxy |
+| `DEV_DEPLOY_BASE_URL` | `https://dev.dn.awsfcaj.tech` | URL `Origin`/proxy để `smoke.sh` kiểm tra Dev (kèm `--connect-to` về `127.0.0.1:18443`) |
+| `DEV_SMOKE_CURL_OPTS` | `-k --connect-to dev.dn.awsfcaj.tech:443:127.0.0.1:18443` | Tham số `curl` giúp kiểm tra HTTPS cục bộ giữ nguyên `Origin` hợp lệ cho CSRF |
 | `DEV_SMOKE_MAILPIT_URL` | `http://127.0.0.1:28025` | Bật smoke test đăng ký & xác minh email qua Mailpit (`off` để tắt) |
 | `DEV_SMOKE_RUN_STORAGE_PROBE` | `0` | Đặt `1` để chạy `submission_file_cleanup` probe sau deploy Dev |
 | `DEV_DEPLOY_KEEP_IMAGES` | `3` | Số bản image giữ lại tối thiểu |
