@@ -67,7 +67,9 @@ test.describe('Live Polls & Mini-Quizzes E2E', () => {
       await attendeePage.goto(`${BASE_URL}/events/${eventId}`);
 
       await expect(
-        attendeePage.getByText('Which HTTP status signals unchanged poll ETag?'),
+        attendeePage.getByRole('heading', {
+          name: 'Which HTTP status signals unchanged poll ETag?',
+        }),
       ).toBeVisible();
       await expect(attendeePage.getByText('304 avoids resending identical JSON.')).toHaveCount(0);
       await expect(attendeePage.getByText('Correct answer')).toHaveCount(0);
