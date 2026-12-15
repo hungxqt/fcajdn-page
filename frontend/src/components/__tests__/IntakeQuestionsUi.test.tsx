@@ -359,7 +359,7 @@ describe('Finding 29: Custom Intake Questions UI', () => {
       </MemoryRouter>,
     );
 
-    const registerBtns = await screen.findAllByRole('button', { name: /Register to attend/i });
+    const registerBtns = await screen.findAllByRole('button', { name: /Apply to attend/i });
     fireEvent.click(registerBtns[0]);
 
     const reasonInput = await screen.findByLabelText(/Reason for attending/i);

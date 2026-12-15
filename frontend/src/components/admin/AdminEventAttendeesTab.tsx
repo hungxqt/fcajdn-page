@@ -7,6 +7,7 @@ import {
   AdminFilterField,
   AdminTableRegion,
 } from "./AdminPage";
+import { pendingAttendeeQueue } from "./eventReviewLinks";
 import { BatchReviewModal } from "./BatchReviewModal";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
@@ -70,6 +71,8 @@ export function AdminEventAttendeesTab({
   event,
   attendees,
   attendeesLoading,
+  attendeesError,
+  onRetryAttendees,
   attendeeStatus,
   reconfirmationStatus = "",
   attendeeStaleOnly,
@@ -92,6 +95,8 @@ export function AdminEventAttendeesTab({
   event: EventView;
   attendees: AttendeeListResponse | null;
   attendeesLoading: boolean;
+  attendeesError?: string | null;
+  onRetryAttendees?: () => void;
   attendeeStatus: RegistrationStatus;
   reconfirmationStatus?: ReconfirmationStatus | "";
   attendeeStaleOnly: boolean;
@@ -118,6 +123,14 @@ export function AdminEventAttendeesTab({
   const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
 
   const canReviewAttendees = event.status === "published";
+  const approvedEmpty = attendeeStatus === "registered" && attendees?.summary?.registered === 0;
+  const filtersActive = Boolean(attendeeSearchInput.trim() || reconfirmationStatus || attendeeStaleOnly);
+  const pendingCount = attendees?.summary?.pending;
+  const emptyTitle = approvedEmpty
+    ? "No approved attendees yet"
+    : filtersActive || (attendeeStatus === "registered" && (attendees?.summary?.registered ?? 0) > 0)
+      ? "No attendees match these filters"
+      : attendeeStatus === "pending" ? "No attendee applications pending review" : "No attendees with this status";
   const showSelection = canReviewAttendees &&
     (attendeeStatus === "pending" || attendeeStatus === "registered");
   const selectableRows = useMemo(
@@ -322,47 +335,43 @@ export function AdminEventAttendeesTab({
           </AdminFilterField>
         </div>
 
-        <div className="ui-flex ui-flex-wrap ui-items-end ui-justify-between ui-gap-3 border-0 border-t border-solid border-border-hairline pt-3">
-          {canReviewAttendees ? (
-            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-              {attendeeStatus === "pending" || stalePendingCount > 0 ? (
-                <Button
-                  variant={attendeeStaleOnly ? "primary" : "outline"}
-                  aria-pressed={attendeeStaleOnly}
-                  onClick={() => {
-                    clearSelection();
-                    onToggleStaleOnly();
-                  }}
-                >
-                  <Clock className="size-ext-16" aria-hidden="true" />
-                  Pending &gt; 48h
-                </Button>
-              ) : null}
-              <Button asChild variant="secondary">
-                <Link to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}>
-                  Open registration review queue
-                </Link>
-              </Button>
-            </div>
-          ) : null}
+        {canReviewAttendees && (attendeeStatus === "pending" || stalePendingCount > 0) ? (
+          <Button
+            className="self-start"
+            variant={attendeeStaleOnly ? "primary" : "outline"}
+            aria-pressed={attendeeStaleOnly}
+            onClick={() => {
+              clearSelection();
+              onToggleStaleOnly();
+            }}
+          >
+            <Clock className="size-ext-16" aria-hidden="true" />
+            Pending &gt; 48h
+          </Button>
+        ) : null}
+      </section>
 
-          <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2">
-            <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv" className="min-w-36 gap-1">
-              <NativeSelect
-                id="event-attendee-csv"
-                aria-label="CSV export scope"
-                value={csvInclude}
-                onChange={(e) => onCsvIncludeChange(e.target.value as "confirmed" | "all")}
-              >
-                <option value="confirmed">Confirmed</option>
-                <option value="all">All statuses</option>
-              </NativeSelect>
-            </AdminFilterField>
-            <Button variant="outline" className="whitespace-nowrap" loading={exportingCsv} onClick={onExportRosterCsv}>
-              <Download className="size-ext-16" aria-hidden="true" />
-              Export attendees CSV
-            </Button>
-          </div>
+      <section aria-labelledby="event-roster-export-title" className="ui-flex ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-4">
+        <h2 id="event-roster-export-title" className="m-0 text-sm font-semibold">Export roster</h2>
+        <p id="event-roster-export-help" className="m-0 text-sm text-text-muted">
+          The CSV covers event roles, including speakers when present. Table filters, RSVP reconfirmation, and pagination do not affect the export. Confirmed means registered or approved.
+        </p>
+        <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2">
+          <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv" className="min-w-36 gap-1">
+            <NativeSelect
+              id="event-attendee-csv"
+              aria-label="CSV export scope"
+              value={csvInclude}
+              onChange={(e) => onCsvIncludeChange(e.target.value as "confirmed" | "all")}
+            >
+              <option value="confirmed">Confirmed</option>
+              <option value="all">All statuses</option>
+            </NativeSelect>
+          </AdminFilterField>
+          <Button variant="outline" aria-describedby="event-roster-export-help" loading={exportingCsv} onClick={onExportRosterCsv}>
+            <Download className="size-ext-16" aria-hidden="true" />
+            {csvInclude === "confirmed" ? "Export confirmed roster CSV" : "Export all statuses CSV"}
+          </Button>
         </div>
       </section>
 
@@ -387,10 +396,21 @@ export function AdminEventAttendeesTab({
       {batchSuccessMsg ? <Alert tone="success">{batchSuccessMsg}</Alert> : null}
       {selectionNotice ? <Alert tone="info">{selectionNotice}</Alert> : null}
 
-      {attendeesLoading && !attendees ? (
+      {attendeesLoading ? (
         <LoadingState label="Loading attendees..." />
-      ) : !attendees || attendees.data.length === 0 ? (
-        <EmptyState title="No attendees yet." />
+      ) : attendeesError ? (
+        <Alert tone="destructive" title="Could not load attendees" action={onRetryAttendees ? <Button size="sm" variant="secondary" onClick={onRetryAttendees}>Try again</Button> : undefined}>
+          {attendeesError}
+        </Alert>
+      ) : !attendees ? null : attendees.data.length === 0 ? (
+        <EmptyState
+          title={emptyTitle}
+          action={approvedEmpty && canReviewAttendees && pendingCount != null && pendingCount > 0 ? (
+            <Button asChild variant="outline">
+              <Link to={pendingAttendeeQueue(event.id)}>Review {pendingCount} {pendingCount === 1 ? "application" : "applications"}</Link>
+            </Button>
+          ) : undefined}
+        />
       ) : (
         <>
           {showSelection && effectiveSelectedIds.length > 0 ? (

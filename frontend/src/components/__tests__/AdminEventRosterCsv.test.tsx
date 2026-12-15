@@ -230,7 +230,7 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       </MemoryRouter>,
     );
 
-    const exportBtn = await screen.findByRole('button', { name: /Export attendees CSV/i });
+    const exportBtn = await screen.findByRole('button', { name: /Export confirmed roster CSV/i });
     const includeSelect = screen.getByLabelText(/CSV export scope/i) as HTMLSelectElement;
     expect(includeSelect.value).toBe('confirmed');
     expect(container.querySelector('[style]')).toBeNull();
@@ -243,10 +243,12 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
     );
 
     // Click with confirmed
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'pending' } });
+    fireEvent.click(exportBtn);
     fireEvent.click(exportBtn);
     await waitFor(() => expect(csvCalls).toHaveLength(1));
     expect(csvCalls[0]?.url).toContain('/api/v1/admin/events/ev-roster-1/roster.csv');
-    expect(csvCalls[0]?.url).toContain('include=confirmed');
+    expect([...new URL(csvCalls[0]!.url, 'http://localhost').searchParams]).toEqual([['include', 'confirmed']]);
     expect(csvCalls[0]?.credentials).toBe('include');
     expect(csvCalls[0]?.auth).toBeNull();
     expect(csvCalls[0]?.accept).toContain('text/csv');
@@ -258,18 +260,21 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
 
     // Switch to all & export again
     fireEvent.change(includeSelect, { target: { value: 'all' } });
-    fireEvent.click(exportBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Export all statuses CSV' }));
     await waitFor(() => expect(csvCalls).toHaveLength(2));
-    expect(csvCalls[1]?.url).toContain('include=all');
+    expect([...new URL(csvCalls[1]!.url, 'http://localhost').searchParams]).toEqual([['include', 'all']]);
   });
 
   it('surfaces JSON error Alert on CSV export failure without creating Blob URL, supports ?q= search and ManualEmailModal', async () => {
     const attendeeQueries: string[] = [];
-    mockEventDetailFetch(
-      () => jsonResponse({ error: 'service_unavailable', description: 'Temporary high load.' }, 503),
-      attendeeQueries,
-    );
-    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:unused');
+    const csvResponse = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ error: 'service_unavailable', description: 'Temporary high load.' }, 503))
+      .mockResolvedValueOnce(new Response('name,status\nAn,registered\n', {
+        headers: { 'Content-Type': 'text/csv' },
+      }));
+    mockEventDetailFetch(csvResponse, attendeeQueries);
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:roster-retry');
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
 
     render(
       <MemoryRouter initialEntries={['/admin/events/ev-roster-1']}>
@@ -279,11 +284,18 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
       </MemoryRouter>,
     );
 
-    const exportBtn = await screen.findByRole('button', { name: /Export attendees CSV/i });
+    const exportBtn = await screen.findByRole('button', { name: /Export confirmed roster CSV/i });
     fireEvent.click(exportBtn);
 
     expect(await screen.findByText(/The service is temporarily unavailable/i)).toBeInTheDocument();
     expect(createUrlSpy).not.toHaveBeenCalled();
+    expect(exportBtn).toBeEnabled();
+    expect(csvResponse).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(exportBtn);
+    await waitFor(() => expect(createUrlSpy).toHaveBeenCalledTimes(1));
+    expect(csvResponse).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/The service is temporarily unavailable/i)).not.toBeInTheDocument();
 
     // Finding 6: Attendees ?q= search input (min 2 chars via hasMinSearchTermLength)
     const searchInput = screen.getByLabelText(/Search attendees by name or email/i);

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
+import { AdminRegistrationDetailPage } from './AdminRegistrationDetailPage';
 import { AdminRegistrationsQueuePage } from './AdminRegistrationsQueuePage';
 import type { AdminRegistrationView } from '../../types/api';
 
@@ -26,7 +28,7 @@ const item: AdminRegistrationView = {
     facebook_url: 'https://www.facebook.com/minh',
   },
   event: {
-    id: 'ev-1', title: 'Cloud day', status: 'published', starts_at: '2027-01-01T00:00:00Z',
+    id: 'ev-1', title: 'Cloud day', status: 'published', starts_at: new Date(Date.now() + 86_400_000).toISOString(),
     capacity: 10, registered_count: 2, seats_remaining: 8,
   },
   applicant_attendance: { checked_in_count: 0, tracked_completed_registered_count: 0, no_show_count: 0, cancelled_after_approval: 0, admin_revoked: 0 },
@@ -83,6 +85,100 @@ it('shows all statuses, clears the pending-only filter, and selects only pending
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible applications' }));
   expect(screen.getByRole('button', { name: 'Approve selected (1)' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Reject selected (1)' })).toBeEnabled();
+});
+
+it('restores a scoped page through the detail error view and focuses the nearest remaining row', async () => {
+  const next = { ...item, id: 'reg-2', applicant: { ...item.applicant, name: 'Next applicant' } };
+  const otherEvent = { ...item.event, id: 'ev-2', title: 'Community day' };
+  const requests: URL[] = [];
+  let removeFirst = false;
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(String(input), 'https://example.test');
+    if (url.pathname.endsWith('/admin/events')) return Response.json({ data: [item.event, otherEvent] });
+    if (url.pathname.endsWith('/admin/registrations/reg-1')) return Response.json({ error: 'not_found' }, { status: 404 });
+    requests.push(url);
+    return Response.json({
+      data: removeFirst ? [next] : [item, next],
+      meta: { page: 2, page_size: 20, total_items: 22, total_pages: 2 },
+    });
+  });
+  const filters = 'event_id=ev-1&status=pending&stale_hours=48&q=Tran+Minh&sort=applied_at&occupation_status=student&cloud_experience_band=1_3&has_links=true&page=2';
+  render(<MemoryRouter initialEntries={['/admin/registrations?' + filters]}>
+    <QueueLocation />
+    <Routes>
+      <Route path="/admin/registrations" element={<AdminRegistrationsQueuePage />} />
+      <Route path="/admin/registrations/:registrationId" element={<AdminRegistrationDetailPage />} />
+    </Routes>
+  </MemoryRouter>);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Review application from Tran Minh' }));
+  expect(screen.getByLabelText('Queue URL')).toBeEmptyDOMElement();
+  await screen.findByText('Could not load registration details');
+  removeFirst = true;
+  fireEvent.click(screen.getByRole('link', { name: 'Back to queue' }));
+  const review = await screen.findByRole('button', { name: 'Review application from Next applicant' });
+  await waitFor(() => expect(review).toHaveFocus());
+  expect(screen.getByLabelText('Queue URL')).toHaveTextContent('?' + filters);
+  expect(requests.at(-1)?.searchParams.get('event_id')).toBe('ev-1');
+  expect(requests.at(-1)?.searchParams.get('page')).toBe('2');
+});
+
+it.each([20, 0])('restores the queue after approval when %i applications remain', async (remaining) => {
+  setCsrfToken('csrf-admin');
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  const previousRows = Array.from({ length: remaining }, (_, index) => ({
+    ...item,
+    id: `previous-${index + 1}`,
+    applicant: { ...item.applicant, name: `Previous applicant ${index + 1}` },
+  }));
+  const startingPage = remaining ? 2 : 1;
+  const filters = new URLSearchParams({ event_id: item.event.id, status: 'pending', page: String(startingPage) });
+  const requestedPages: number[] = [];
+  let approved = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(String(input), 'https://example.test');
+    if (url.pathname.endsWith('/admin/events')) return Response.json({ data: [item.event] });
+    if (url.pathname.endsWith('/approve')) {
+      approved = true;
+      return Response.json({ ...item, status: 'registered', effective_status: 'registered' });
+    }
+    if (url.pathname.endsWith('/' + item.id)) return Response.json(item);
+    if (!url.pathname.endsWith('/admin/registrations')) return Response.json(item.event);
+    const page = Number(url.searchParams.get('page'));
+    requestedPages.push(page);
+    return Response.json({
+      data: approved ? (page === 1 ? previousRows : []) : [item],
+      meta: { page, page_size: 20, total_items: approved ? remaining : remaining + 1, total_pages: approved ? Math.ceil(remaining / 20) : startingPage },
+    });
+  });
+  try {
+    render(<MemoryRouter initialEntries={['/admin/registrations?' + filters]}>
+      <QueueLocation />
+      <Routes>
+        <Route path="/admin/registrations" element={<AdminRegistrationsQueuePage />} />
+        <Route path="/admin/registrations/:registrationId" element={<AdminRegistrationDetailPage />} />
+      </Routes>
+    </MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review application from Tran Minh' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve application' }));
+    await screen.findByText(/Attendance application approved/);
+    fireEvent.click(screen.getByRole('link', { name: 'Back to queue' }));
+
+    if (remaining) {
+      const review = await screen.findByRole('button', { name: 'Review application from Previous applicant 20' });
+      await waitFor(() => expect(review).toHaveFocus());
+      expect(requestedPages).toEqual([2, 2, 1]);
+    } else {
+      const empty = await screen.findByText('No registrations pending review');
+      await waitFor(() => expect(empty.closest('[tabindex="-1"]')).toHaveFocus());
+      expect(requestedPages).toEqual([1, 1]);
+    }
+    filters.set('page', '1');
+    expect(screen.getByLabelText('Queue URL')).toHaveTextContent('?' + filters);
+  } finally {
+    clearCsrfToken();
+  }
 });
 
 describe('admin queue batch permissions', () => {
@@ -197,7 +293,7 @@ describe('compact admin review queue', () => {
     const row = name.closest('tr')!;
     expect(row.closest('table')).toHaveClass('table-fixed');
     const actionsHeader = screen.getByRole('columnheader', { name: 'Actions' });
-    expect(actionsHeader).toHaveClass('w-44');
+    expect(actionsHeader).toHaveClass('w-26');
     expect(screen.getByRole('columnheader', { name: 'Status' })).toHaveClass('w-40');
     expect(actionsHeader).not.toHaveAttribute('style');
     expect(name).toHaveAttribute('title', item.applicant.name);
@@ -206,14 +302,14 @@ describe('compact admin review queue', () => {
     expect(within(row).getByTitle(item.event.title)).toHaveClass('truncate');
     expect(within(row).getByText('2/10 seats · 2 custom answers')).toHaveClass('truncate');
     expect(within(row).getByText('Pending review')).toHaveClass('whitespace-nowrap');
-    expect(within(row).getByRole('button', { name: 'Quick approve' })).toHaveAttribute('title', expect.stringMatching(/event has started/i));
+    expect(within(row).queryByRole('button', { name: 'Quick approve' })).toBeNull();
     const blocked = within(row).getByTestId('approval-blocked');
     expect(blocked).toHaveAttribute('title', expect.stringMatching(/^Approval blocked: .*event has started/i));
     expect(blocked.querySelector('.sr-only')).toHaveTextContent(/Approval blocked: .*event has started/i);
     expect(name.closest('div')).toContainElement(blocked);
     expect(within(row).queryByText('Approval blocked', { selector: '[data-slot="badge"]' })).not.toBeInTheDocument();
     expect(within(row).getByText('Pending review').closest('td')).not.toContainElement(blocked);
-    expect(within(row).getByRole('button', { name: 'Review' })).toBeEnabled();
+    expect(within(row).getByRole('button', { name: /Review application from/ })).toBeEnabled();
   });
 
   it('opens advanced filters, counts active filters, and keeps them visible until cleared', async () => {
@@ -265,7 +361,7 @@ describe('compact admin review queue', () => {
     expect(within(card).getByTitle(item.event.title)).toHaveClass('truncate');
     const waiting = within(card).getByText('1 hr');
     expect(waiting.parentElement).toHaveTextContent('Pending review');
-    expect(within(card).getByRole('button', { name: 'Review' })).toHaveClass('min-h-11');
+    expect(within(card).getByRole('button', { name: /Review application from/ })).toHaveClass('min-h-11');
   });
 
   it('renders applications whose answers are missing', async () => {

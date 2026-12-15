@@ -620,7 +620,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
 
   const adminCases: Array<[string, string]> = [
     ['/admin/events', 'Manage events — FCAJ Da Nang'],
-    ['/admin/events/new', 'Create event — FCAJ Da Nang'],
+    ['/admin/events/new', 'Create event draft — FCAJ Da Nang'],
     ['/admin/events/ev-admin-1', 'Manage: Workshop Kiến Trúc Loco — FCAJ Da Nang'],
     ['/admin/events/ev-admin-1/edit', 'Edit: Workshop Kiến Trúc Loco — FCAJ Da Nang'],
     ['/admin/check-in', 'Event check-in — FCAJ Da Nang'],

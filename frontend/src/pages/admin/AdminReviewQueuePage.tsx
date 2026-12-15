@@ -126,6 +126,7 @@ export function AdminReviewQueuePage() {
   };
 
   const rows = result?.data ?? [];
+  const eventTitle = rows.find((row) => row.event.id === eventId)?.event.title;
   const active = rows.find((row) => row.id === activeId) ?? null;
   const activeIndex = active ? rows.findIndex((row) => row.id === active.id) : -1;
   const canReview = useCallback((item: AdminSpeakerSubmissionSummaryView) => (item.status === 'pending' || item.status === 'revision_requested') && item.event.status === 'published', []);
@@ -201,17 +202,38 @@ export function AdminReviewQueuePage() {
           </label>
         </div>
         {eventId ? (
-          <div className="ui-mt-3 text-sm text-text-muted">
-            Filtering by event <code className="font-mono">{eventId}</code>.{' '}
+          <div className="ui-mt-3 ui-flex ui-flex-wrap ui-items-start ui-gap-2 text-sm text-text-muted">
+            <div className="min-w-0 wrap-anywhere">
+              <span>Event filter</span>{' '}
+              <strong>{eventTitle || 'Selected event'}</strong>
+              {!eventTitle && (
+                <details>
+                  <summary className="cursor-pointer">Event filter details</summary>
+                  <code className="font-mono">{eventId}</code>
+                </details>
+              )}
+            </div>
             <Button size="sm" variant="outline" onClick={() => updateParam('event_id', '')}>Clear event filter</Button>
           </div>
         ) : null}
       </Card>
-      {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
-      {loading && !result ? (
+      {errorMsg ? (
+        <Alert tone="destructive">{errorMsg}</Alert>
+      ) : loading ? (
         <LoadingState label="Loading proposals..." />
       ) : !result || rows.length === 0 ? (
-        <EmptyState title="No proposals in this queue" description="Try a different search term or switch the filter to All statuses." />
+        <EmptyState
+          title="No proposals in this queue"
+          description={status === 'can_review' ? 'Check all proposal statuses within the current event and search filters.' : 'Try changing your filters or search term.'}
+          action={status === 'can_review' ? (
+            <Button size="sm" variant="outline" onClick={() => {
+              updateParam('status', 'all');
+              headingRef.current?.focus({ preventScroll: true });
+            }}>
+              Show all statuses
+            </Button>
+          ) : undefined}
+        />
       ) : (
         <ApprovalSplitWorkbench
           hasSelection={Boolean(active)}

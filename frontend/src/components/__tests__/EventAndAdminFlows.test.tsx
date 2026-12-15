@@ -121,7 +121,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       expect(screen.getByText('Rust Conf Vietnam')).toBeInTheDocument();
     });
 
-    const registerBtn = screen.getAllByRole('button', { name: /Register to attend/i })[0];
+    const registerBtn = screen.getAllByRole('button', { name: /Apply to attend/i })[0];
     fireEvent.click(registerBtn);
 
     const reasonInput = await screen.findByLabelText(/Reason for attending/i);

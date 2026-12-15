@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { AdminEmailView } from '../../types/api';
@@ -54,4 +54,23 @@ it('renders compact mobile cards with an inline disclosure and a small Resend on
   expect(resend.parentElement).toContainElement(summary);
   expect(within(card).getByText('smtp_timeout: Timed out')).not.toBeVisible();
   vi.unstubAllGlobals();
+});
+
+it('uses the publication filter from the event link and keeps the event when clearing type', async () => {
+  const queries: URLSearchParams[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = new URL(String(input), 'http://localhost');
+    if (url.pathname.endsWith('/email-notifications')) queries.push(url.searchParams);
+    return Response.json({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+  });
+  const route = '/admin/notifications?event_id=event%20%26%20test&notification_type=event_published';
+  render(<MemoryRouter initialEntries={[route]}><AdminNotificationsPage /></MemoryRouter>);
+  const type = screen.getByRole('combobox', { name: 'Filter by notification type' });
+  expect(type).toHaveValue('event_published');
+  await waitFor(() => expect(queries[0]?.get('notification_type')).toBe('event_published'));
+  expect(queries[0]?.get('event_id')).toBe('event & test');
+  fireEvent.change(type, { target: { value: '' } });
+  await waitFor(() => expect(queries).toHaveLength(2));
+  expect(queries[1]?.get('event_id')).toBe('event & test');
+  expect(queries[1]?.has('notification_type')).toBe(false);
 });

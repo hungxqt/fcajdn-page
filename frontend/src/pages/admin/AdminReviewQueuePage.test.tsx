@@ -14,7 +14,7 @@ function row(status: AdminSpeakerSubmissionSummaryView['status'], eventStatus: '
   };
 }
 
-function renderQueue(path: string, mobile = false) {
+function renderQueue(path: string, mobile = false, empty = false) {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: mobile, media: query, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
     addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
@@ -24,7 +24,7 @@ function renderQueue(path: string, mobile = false) {
     const { searchParams } = new URL(String(input), 'http://localhost');
     queries.push(searchParams);
     const page = Number(searchParams.get('page'));
-    const data = searchParams.has('reviewable')
+    const data = empty ? [] : searchParams.has('reviewable')
       ? [row(page === 1 ? 'pending' : 'revision_requested', 'published', 'Reviewable page ' + page)]
       : [
         row('pending', 'completed', 'Unreviewed proposal'),
@@ -50,6 +50,7 @@ it('defaults to the server filter and keeps both pagers in sync', async () => {
   expect(Object.fromEntries(queries[0])).toEqual({
     reviewable: 'true', event_id: 'e1', q: 'cloud', sort: '-submitted_at', page: '1', page_size: '20',
   });
+  expect(screen.getByText('Cloud day', { selector: 'strong' })).toBeInTheDocument();
   const top = screen.getByRole('navigation', { name: 'Top pagination' });
   const bottom = screen.getByRole('navigation', { name: 'Pagination' });
   expect(within(top).getByText('Page 1/2 · 21 records')).toBeInTheDocument();
@@ -80,4 +81,16 @@ it.each([false, true])('keeps pending links and shows the history status (mobile
   fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'all' } });
   expect(await screen.findByText('Event ended · changes requested')).toBeInTheDocument();
   expect(screen.getByText('Event completed')).toBeInTheDocument();
+});
+
+it('expands an empty reviewable scope while keeping the selected event and search', async () => {
+  const queries = renderQueue('/admin/review?event_id=missing&q=cloud&sort=-submitted_at&page=2', true, true);
+  const show = await screen.findByRole('button', { name: 'Show all statuses' });
+  expect(screen.getByText('Selected event')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Clear event filter' })).toBeInTheDocument();
+  fireEvent.click(show);
+  await waitFor(() => expect(Object.fromEntries(queries.at(-1)!)).toEqual({
+    event_id: 'missing', q: 'cloud', sort: '-submitted_at', page: '1', page_size: '20',
+  }));
+  expect(screen.queryByRole('button', { name: 'Show all statuses' })).toBeNull();
 });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { APPLICATION_REVIEW_NOTICE } from '../../components/events/attendeeApplicationCopy';
 import { AuthProvider } from '../../context/AuthContext';
 import * as calendarIcs from '../../lib/calendarIcs';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
@@ -140,7 +141,7 @@ function viewerWithAttendee(registrationId: string, status: 'pending' | 'registe
   };
 }
 
-async function submitAndRefreshApplication(initialEvent: EventView, refreshedEvent: EventView, failFirstRefresh = false) {
+async function submitAndRefreshApplication(initialEvent: EventView, refreshedEvent: EventView, failFirstRefresh = false, expectSticky = true) {
   setCsrfToken('csrf-user');
   let posts = 0;
   let refreshes = 0;
@@ -173,12 +174,36 @@ async function submitAndRefreshApplication(initialEvent: EventView, refreshedEve
 
   const heading = await screen.findByRole('heading', { name: 'Join event' });
   const aside = within(heading.closest('aside')!);
-  fireEvent.click(await aside.findByRole('button', { name: initialEvent.viewer?.attendee_participation ? 'Apply again' : 'Register to attend' }));
+  fireEvent.click(await aside.findByRole('button', { name: initialEvent.viewer?.attendee_participation ? 'Apply again' : 'Apply to attend' }));
   fireEvent.change(await screen.findByLabelText(/Reason for attending/i), { target: { value: 'I want to learn more about Rust and async runtimes.' } });
   fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
   const confirmation = await screen.findByRole('region', { name: 'Application submitted' });
-  const bar = within(await screen.findByRole('region', { name: 'Participation actions' }));
+  const bar = expectSticky ? within(await screen.findByRole('region', { name: 'Participation actions' })) : aside;
   return { aside, bar, confirmation, fetchMock, postCount: () => posts };
+}
+
+function renderAttendeeEvent() {
+  const startsAt = Date.now() + 86_400_000;
+  const event = makeEvent({
+    starts_at: new Date(startsAt).toISOString(),
+    ends_at: new Date(startsAt + 3_600_000).toISOString(),
+    registration_closes_at: null,
+    registration_window: { opens_at: null, closes_at: null, is_open: true },
+  });
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = String(input);
+    if (url === '/api/v1/auth/bootstrap') return new Response('{}', { status: 404 });
+    if (url === '/api/v1/me') return Response.json(makeUser());
+    if (url === '/api/v1/events/ev-1') return Response.json(event);
+    return Response.json({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+  });
+  return render(
+    <AuthProvider>
+      <MemoryRouter initialEntries={['/events/ev-1']}>
+        <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
+      </MemoryRouter>
+    </AuthProvider>,
+  );
 }
 
 describe('EventDetailPage characterization suite', () => {
@@ -190,7 +215,53 @@ describe('EventDetailPage characterization suite', () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     clearCsrfToken();
+  });
+
+  it('shows the sticky apply action only offscreen and restores keyboard focus to the inline action', async () => {
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    let emit: (isIntersecting: boolean) => void = () => { throw new Error('Observer did not start'); };
+    vi.stubGlobal('IntersectionObserver', class {
+      observe = observe;
+      disconnect = disconnect;
+      constructor(callback: IntersectionObserverCallback) {
+        emit = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+    });
+    const view = renderAttendeeEvent();
+    const inline = await screen.findByRole('button', { name: 'Apply to attend' });
+    await waitFor(() => expect(observe).toHaveBeenCalledWith(inline));
+    act(() => emit(true));
+    expect(screen.getAllByRole('button', { name: 'Apply to attend' })).toEqual([inline]);
+
+    act(() => emit(false));
+    const bar = screen.getByRole('region', { name: 'Participation actions' });
+    expect(within(bar).getByText(APPLICATION_REVIEW_NOTICE)).toBeVisible();
+    const sticky = within(bar).getByRole('button', { name: 'Apply to attend' });
+    sticky.focus();
+    fireEvent.click(sticky);
+    const dialog = await screen.findByRole('dialog', { name: 'Register for event' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(sticky).toHaveFocus());
+
+    act(() => emit(true));
+    expect(screen.queryByRole('region', { name: 'Participation actions' })).not.toBeInTheDocument();
+    expect(inline).toHaveFocus();
+    fireEvent.click(inline);
+    expect(await screen.findByRole('dialog', { name: 'Register for event' })).toBeVisible();
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
+  });
+
+  it('keeps the inline apply action available without IntersectionObserver', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    renderAttendeeEvent();
+    const inline = await screen.findByRole('button', { name: 'Apply to attend' });
+    expect(screen.queryByRole('region', { name: 'Participation actions' })).not.toBeInTheDocument();
+    fireEvent.click(inline);
+    expect(await screen.findByRole('dialog', { name: 'Register for event' })).toBeVisible();
   });
 
   it('renders hero banner + SafeMarkdown overview, hides online_url for non-confirmed viewers, switches tabs, and triggers .ics download', async () => {
@@ -370,7 +441,7 @@ describe('EventDetailPage characterization suite', () => {
       </AuthProvider>,
     );
 
-    const applyBtn = (await screen.findAllByRole('button', { name: 'Register to attend' }))[0];
+    const applyBtn = (await screen.findAllByRole('button', { name: 'Apply to attend' }))[0];
     fireEvent.click(applyBtn);
 
     const reasonInput = await screen.findByLabelText(/Reason for attending/i);
@@ -391,7 +462,7 @@ describe('EventDetailPage characterization suite', () => {
       const retry = await screen.findByRole('button', { name: 'Retry event details' });
       expect(confirmation).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Register to attend' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Apply to attend' })).not.toBeInTheDocument();
       fireEvent.click(retry);
       await waitFor(() => expect(retry).not.toBeInTheDocument());
       expect(confirmation).toBeInTheDocument();
@@ -422,7 +493,7 @@ describe('EventDetailPage characterization suite', () => {
       for (const surface of [aside, bar]) {
         expect(surface.getByText('Pending review')).toBeInTheDocument();
         expect(surface.queryByText('Not selected')).not.toBeInTheDocument();
-        expect(surface.queryByRole('button', { name: /Apply again|Register to attend|Withdraw application/ })).not.toBeInTheDocument();
+        expect(surface.queryByRole('button', { name: /Apply again|Apply to attend|Withdraw application/ })).not.toBeInTheDocument();
       }
       expect(postCount()).toBe(1);
     };
@@ -439,13 +510,13 @@ describe('EventDetailPage characterization suite', () => {
   });
 
   it('updates the confirmation when the first refresh returns the new registration approved', async () => {
-    const { aside, bar, confirmation, postCount } = await submitAndRefreshApplication(
+    const { aside, confirmation, postCount } = await submitAndRefreshApplication(
       makeEvent(),
       makeEvent({ viewer: viewerWithAttendee('reg-new', 'registered') }),
+      false,
+      false,
     );
-    for (const surface of [aside, bar]) {
-      expect(await surface.findByRole('link', { name: 'View ticket' })).toHaveAttribute('href', '/me/events/ev-1#ticket');
-    }
+    expect(await aside.findByRole('link', { name: 'View ticket' })).toHaveAttribute('href', '/me/events/ev-1#ticket');
     expect(confirmation).toHaveTextContent('Registered');
     expect(confirmation).not.toHaveTextContent(/Pending review|don’t have a ticket yet/);
     expect(within(confirmation).getByRole('link', { name: 'View my application' })).toHaveAttribute('href', '/me/events/ev-1');

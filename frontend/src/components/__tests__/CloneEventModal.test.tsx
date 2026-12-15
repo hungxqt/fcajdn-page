@@ -192,7 +192,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('opens CloneEventModal from "Duplicate" button on AdminEventsPage', async () => {
+  it('opens CloneEventModal from the specific event actions on AdminEventsPage', async () => {
     const src = makeEvent({ id: 'ev-row-1', title: 'Sự kiện Nguồn 2026' });
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -211,8 +211,9 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       </MemoryRouter>,
     );
 
-    const cloneBtn = await screen.findByRole('button', { name: /Duplicate/i });
-    fireEvent.click(cloneBtn);
+    const more = await screen.findByRole('button', { name: /More actions for/ });
+    fireEvent.keyDown(more, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
 
     expect(await screen.findByRole('dialog', { name: /Duplicate event/i })).toBeInTheDocument();
     expect(

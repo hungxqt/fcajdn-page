@@ -88,7 +88,7 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
 
       await loginViaUi(userAPage, userAEmail, E2E_USER_PASSWORD);
       await userAPage.goto(`/events/${event1Id}`);
-      await userAPage.getByRole('button', { name: /Register to attend/i }).first().click();
+      await userAPage.getByRole('button', { name: 'Apply to attend' }).first().click();
       await userAPage
         .locator('#registration-reason')
         .fill('Joining first event to verify registration, QR ticket, and check-in.');
@@ -104,8 +104,22 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
       await adminPage.goto(`/admin/registrations?event_id=${encodeURIComponent(event1Id)}&status=pending`);
       const userARow = adminPage.locator('tr', { hasText: userAEmail });
       await expect(userARow).toBeVisible();
-      await userARow.getByRole('button', { name: 'Quick approve' }).click();
-      await expect(adminPage.getByText(/Approved the attendance application/)).toBeVisible();
+      const approvalRequests: string[] = [];
+      adminPage.on('request', (req) => {
+        const path = new URL(req.url()).pathname;
+        if (req.method() === 'POST' && /^\/api\/v1\/admin\/registrations\/[^/]+\/approve$/.test(path)) {
+          approvalRequests.push(path);
+        }
+      });
+      await userARow.getByRole('button', { name: 'Review application from E2E Attendee A' }).click();
+      const applicant = adminPage.getByRole('complementary', { name: 'Applicant E2E Attendee A', exact: true });
+      await expect(applicant.getByText(userAEmail, { exact: true })).toBeVisible();
+      await expect(adminPage.getByText('Awaiting manual review')).toBeVisible();
+      expect(approvalRequests).toHaveLength(0);
+      const registrationPath = new URL(adminPage.url()).pathname.replace('/admin/', '/api/v1/admin/');
+      await adminPage.getByRole('button', { name: 'Approve application', exact: true }).click();
+      await expect(adminPage.getByText(/Attendance application approved/)).toBeVisible();
+      expect(approvalRequests).toEqual([`${registrationPath}/approve`]);
 
       const userBEmail = uniqueEmail('e2e-user-b');
       await userBPage.goto('/register');
@@ -128,7 +142,7 @@ test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)',
 
       await loginViaUi(userBPage, userBEmail, E2E_USER_PASSWORD);
       await userBPage.goto(`/events/${event1Id}`);
-      await userBPage.getByRole('button', { name: /Register to attend/i }).first().click();
+      await userBPage.getByRole('button', { name: 'Apply to attend' }).first().click();
       await userBPage
         .locator('#registration-reason')
         .fill('Applying under curated registration review to verify pending status.');

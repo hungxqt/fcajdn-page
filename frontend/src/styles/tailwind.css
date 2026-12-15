@@ -1360,12 +1360,6 @@ html {
   padding-block-end: env(safe-area-inset-bottom);
 }
 
-.event-detail-scroll-safe {
-  padding-block-end: calc(
-    var(--layout-sticky-bar-height) + var(--spacing-ext-16) + env(safe-area-inset-bottom)
-  );
-}
-
 .sticky-register-bar-layout {
   display: flex;
   block-size: calc(
