@@ -15,28 +15,26 @@ Tài liệu này mô tả pipeline CI/CD thực tế của repository `hungxqt/f
 | Concurrency group | `deploy-dev` (`cancel-in-progress: false`) | `deploy-production` (`cancel-in-progress: false`) |
 | Compose project | `event-platform-dev` | `event-platform-prod` |
 | Thư mục triển khai | `/opt/fcajdn-page-dev` | `/opt/fcajdn-page` |
-| Compose files | `deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml` | `docker-compose.local.yml` (hoặc cấu hình `PROD_DEPLOY_COMPOSE_FILES`) |
+| Compose files | `deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml` (standalone Dev) | `docker-compose.local.yml` (hoặc cấu hình `PROD_DEPLOY_COMPOSE_FILES`) |
 | External `.env` / `env_file` | **Không sử dụng** | **Không sử dụng** |
-| Deployment state | `/opt/fcajdn-page-dev/.deploy-state/dev.json` | `/opt/fcajdn-page/.deploy-state/production.json` |
-| Release manifest (promotion) | `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json` | Tự đọc manifest của Dev khi promote |
-| Cập nhật Docker `:latest` | **Không bao giờ** (`publish_latest: false`) | **Chỉ sau khi deploy & smoke test thành công** |
+| Deployment state | `/opt/fcajdn-page-dev/.deploy-state/dev.json` (`0600`) | `/opt/fcajdn-page/.deploy-state/production.json` (`0600`) |
+| Image tag & Buildx cache | `:dev-<sha12>@sha256:...` (`scope=event-platform-dev`) | `:<sha12>@sha256:...` (`scope=event-platform-prod`) |
+| Cập nhật Docker `:latest` | **Không bao giờ** (`publish_latest: false`) | **Chỉ sau khi deploy & smoke test thành công** (`environment: production`) |
 
 ### Sơ đồ tổng thể Git Workflow & CI/CD
 
 ```mermaid
 flowchart LR
     F["Nhánh feature/*"] -->|"Pull Request + CI (.github/workflows/ci.yaml)"| D["Nhánh develop"]
-    D -->|"Push / workflow_dispatch (.github/workflows/deploy-dev.yml)"| DEV_PLAN["Plan (runner: dev)"]
-    DEV_PLAN -->|"deploy=true"| DEV_BUILD["Build & Push :<sha12> + tree-hash label (ubuntu-latest)"]
-    DEV_BUILD --> DEV_DEPLOY["Deploy Dev (runner: dev + flock lock + smoke + Mailpit)"]
-    DEV_DEPLOY --> MANIFEST[("Release Manifest .deploy-state/releases/<tree_hash>.json")]
+    D -->|"Push / workflow_dispatch (.github/workflows/deploy-dev.yml)"| DEV_PLAN["Plan (runner: dev / devci)"]
+    DEV_PLAN -->|"deploy=true"| DEV_BUILD["Build & Push :dev-<sha12> (ubuntu-latest, cache: dev)"]
+    DEV_BUILD --> DEV_DEPLOY["Deploy Dev (runner: dev / Docker rootless + env flock + smoke + Mailpit)"]
 
     D -->|"Release PR + Full CI"| M["Nhánh main"]
     M -->|"Push / workflow_dispatch (.github/workflows/deploy.yml)"| PROD_PLAN["Plan (runner: production)"]
-    MANIFEST -.->|"Tái sử dụng digest nếu deployable_hash khớp & smoke_passed=true"| PROD_PLAN
-    PROD_PLAN -->|"deploy=true"| PROD_BUILD["Promote digest hoặc Build (ubuntu-latest)"]
-    PROD_BUILD --> PROD_DEPLOY["Deploy Prod (runner: production + flock lock + smoke)"]
-    PROD_DEPLOY -->|"Chỉ khi deploy=success"| LATEST["Publish :latest tag (ubuntu-latest)"]
+    PROD_PLAN -->|"deploy=true"| PROD_BUILD["Build & Push :<sha12> (ubuntu-latest, cache: prod)"]
+    PROD_BUILD --> PROD_DEPLOY["Deploy Prod (runner: production + env flock + smoke)"]
+    PROD_DEPLOY -->|"Chỉ khi deploy=success (environment: production)"| LATEST["Publish :latest tag (ubuntu-latest)"]
 ```
 
 ---
@@ -48,7 +46,7 @@ flowchart LR
 ├── ci.yaml               # CI cho mọi Pull Request (bao gồm PR vào develop và main)
 ├── cache-warm.yml        # Làm ấm Rust/Buildx/Cargo cache trên push [main, develop] và cron hàng tuần
 ├── cache-cleanup.yml     # Dọn GitHub Actions cache khi PR đóng
-├── reusable-deploy.yml   # Workflow dùng chung: plan -> build/promote -> deploy -> publish_latest
+├── reusable-deploy.yml   # Workflow dùng chung: plan -> build -> deploy -> publish_latest
 ├── deploy-dev.yml        # Caller cho môi trường Development (branch develop)
 └── deploy.yml            # Caller cho môi trường Production (branch main)
 ```
@@ -73,47 +71,48 @@ Chia làm 4 job tách bạch đặc quyền:
    - Quy tắc bỏ qua an toàn: nếu không có file runtime (`src/*`, `migration/*`, `frontend/src/*`, `Dockerfile`, `config/production.yaml`, ...) thay đổi và `force=false`, pipeline dừng ở `plan`.
    - Phát hiện rollback (commit mục tiêu là tổ tiên của commit đang chạy hoặc không phải hậu duệ khi chạy `workflow_dispatch`), đánh dấu `is_rollback=true` và khóa `publish_latest=false`.
    - Kiểm tra thay đổi `deploy/nginx` (`update_nginx`) và `deploy/postgres` (`update_postgres`).
-   - Trên Production (`enable_promote=true`, không rollback): tự động kiểm tra `promote_digest` (tham số truyền tay) hoặc đọc release manifest của Dev tại `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json` (chỉ chấp nhận nếu `deployable_hash` khớp và `smoke_passed == true`).
+   - Đặt `tag=dev-<sha12>` cho `dev` và `tag=<sha12>` cho `production` (không đọc chéo state hay promote giữa các nhánh).
 
 2. **`build` (GitHub-hosted `ubuntu-latest`)**
    - Chỉ job này (và `publish_latest`) giữ secret push Docker Hub (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`).
-   - **Nếu có `promote_digest` hợp lệ**: pull image `@sha256:...` trên `ubuntu-latest`, đối chiếu label `dev.fcajdn.deployable-hash` (hoặc `org.opencontainers.image.revision` với image cũ), sau đó gắn thêm tag `${DOCKERHUB_REPOSITORY}:<sha12>` bằng `docker buildx imagetools create` mà **không biên dịch lại Rust/Frontend**.
-   - **Nếu không có `promote_digest`**: kiểm tra `tqhung0105/fcajdn-page:<sha12>` trên Docker Hub; nếu chưa có thì build với Buildx, gắn nhãn:
+   - Luôn build trực tiếp từ commit `needs.plan.outputs.sha` đã checkout (Cách B — không kiểm tra tái sử dụng `:tag` và không promote digest chéo nhánh).
+   - Dùng Buildx GitHub Actions cache scope tách riêng theo môi trường: `scope=event-platform-dev` cho Dev và `scope=event-platform-prod` cho Production.
+   - Gắn nhãn truy xuất:
      - `org.opencontainers.image.revision=<sha40>`
      - `org.opencontainers.image.source=<repo_url>`
      - `dev.fcajdn.deployable-hash=<sha256_tree_hash>`
-   - Chỉ đẩy tag `<sha12>`; **chưa cập nhật `:latest` ở bước này**.
+   - Xác minh digest tuyệt đối qua `steps.docker_build.outputs.digest` (`BUILT_DIGEST`), chỉ đẩy tag `dev-<sha12>` hoặc `<sha12>`; **chưa cập nhật `:latest` ở bước này**.
 
 3. **`deploy` (self-hosted runner với GitHub Environment `dev` hoặc `production`)**
-   - Thực thi [deploy/ci/run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh).
+   - Checkout đúng commit `needs.plan.outputs.sha` và thực thi [deploy/ci/run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh).
    - Chỉ nhận `DOCKERHUB_PULL_*` (tùy chọn read-only) và `DEV_*` (chỉ khi chạy trên Environment `dev`); **tuyệt đối không truyền push token `DOCKERHUB_TOKEN` xuống self-hosted runner**.
+   - Runner `dev` chạy dưới tài khoản tách biệt `devci` + **Docker Rootless**, không chia sẻ socket hay thư mục với runner `production`.
    - Chi tiết bên trong `run-deploy.sh`:
-     1. Nếu là `dev`: đồng bộ các file `deploy/` cần thiết sang `/opt/fcajdn-page-dev/deploy` và sinh `/opt/fcajdn-page-dev/docker-compose.dev.secrets.yml` (quyền `0600`) qua [deploy/ci/render-dev-secrets.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/render-dev-secrets.sh).
-     2. Chiếm khóa host-level Docker deployment bằng `flock` trên `/tmp/fcajdn-docker-deploy.lock` để Dev và Production không pull/build/recreate/cleanup chồng chéo trên cùng Docker daemon.
-     3. Pull `tqhung0105/fcajdn-page@<digest>`, xác minh `RepoDigests` + label revision/tree-hash, kiểm tra `docker compose config --format json` khớp 100% digest trên `migrate`, `doctor`, `api`, `worker`, `scheduler`.
+     1. Nếu là `dev`: đồng bộ các file `deploy/` cần thiết cho Dev (`docker-compose.dev.yml`, `nginx/`, `postgres/`, scripts) sang `/opt/fcajdn-page-dev/deploy` và sinh `/opt/fcajdn-page-dev/docker-compose.dev.secrets.yml` (quyền `0600`) qua [deploy/ci/render-dev-secrets.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/render-dev-secrets.sh).
+     2. Chiếm khóa `flock` **theo từng môi trường** tại `${DEPLOY_DIR}/.deploy-state/.deploy.lock` (`chmod 700` thư mục `.deploy-state`, `umask 077`, mode `0600`).
+     3. Pull `tqhung0105/fcajdn-page@<digest>`, xác minh `RepoDigests` + khớp chặt `org.opencontainers.image.revision == $SHA` và `dev.fcajdn.deployable-hash == $DEPLOYABLE_HASH`, kiểm tra `docker compose config --format json` khớp 100% digest trên `migrate`, `doctor`, `api`, `worker`, `scheduler`.
      4. Đảm bảo hạ tầng phụ trợ (`postgres`, `minio` + `minio-init`, `mailpit` trên Dev) sẵn sàng mà không khởi động lại khi đang khỏe; dựng lại `proxy_img` trước khi chạy idempotent `proxy-certs` trên mọi lần deploy (nếu chứng chỉ vừa gia hạn, `PROXY_CERTS_REGENERATED=true` sẽ ép tái tạo các proxy sau khi rollover app).
      5. Kiểm tra pending non-backward-compatible migration (fail-closed trừ khi `maintenance=true`), kiểm tra rollback incompatible migration, chạy M5 gate nếu cần.
      6. Backup & Drain: nếu `maintenance=true`, dừng app clean -> đợi `0` kết nối DB `app_runtime`/`app_queue`. Khi `public.events` tồn tại và (`maintenance=true` hoặc `BACKUP_BEFORE_DEPLOY` khác `false`, mặc định trên Prod là `true`), backup `pg_dump -Fc` + kiểm tra TOC + ghi bảng `public.backup_runs`.
      7. Chạy `migrate` -> khởi tạo schema `loco_queue` nếu DB mới -> `db-grants` + `harden.sql` -> `doctor`.
      8. Rollout `worker`, `scheduler`, `api`, reload/tái tạo `proxy` / `minio-proxy` (tái tạo khi `UPDATE_NGINX=true`, chứng chỉ vừa gia hạn, hoặc proxy chưa chạy).
-     9. Kiểm tra `/_readiness` nội bộ (`api` + `proxy`) và chạy [deploy/smoke.sh](file:///C:/cmd-folder/fcajdn-page/deploy/smoke.sh) (trên Dev có kiểm tra Mailpit qua `http://127.0.0.1:28025`, Production để `off`).
-     10. Ghi state file (`.deploy-state/dev.json` hoặc `.deploy-state/production.json`) và release manifest (`.deploy-state/releases/<deployable_hash>.json`).
-     11. Dọn Docker image cũ có **bảo vệ chéo hai môi trường**: đọc container đang tồn tại trên toàn daemon + `image_ref` / `previous_image_ref` / `retained_images` từ **cả state file của môi trường hiện tại lẫn peer state file** (`peer_state_file`), đồng thời luôn giữ tối thiểu 3 bản gần nhất và không bao giờ động tới Docker volumes.
+     9. Kiểm tra `/_readiness` nội bộ (`api` + `proxy`) và chạy [deploy/smoke.sh](file:///C:/cmd-folder/fcajdn-page/deploy/smoke.sh) (fail-closed nếu `DEPLOY_BASE_URL` trống trên Dev, không fallback sang `https://localhost:443`; trên Dev có kiểm tra Mailpit qua `http://127.0.0.1:28025`, Production để `off`).
+     10. Ghi state file (`.deploy-state/dev.json` hoặc `.deploy-state/production.json`, quyền `0600`).
+     11. Dọn Docker image cũ **theo namespace môi trường**: chỉ xóa tag/digest thuộc đúng namespace (`dev-*` cho Dev, `<sha12>` cho Production), luôn bảo vệ `:latest`, toàn bộ container đang tồn tại, và tối thiểu 3 bản gần nhất trong state hiện tại mà không đụng Docker volumes.
 
-4. **`publish_latest` (`ubuntu-latest`, sau khi `deploy` thành công)**
+4. **`publish_latest` (`ubuntu-latest`, gắn `environment: ${{ inputs.environment }}`, sau khi `deploy` thành công)**
    - Chỉ chạy khi `inputs.publish_latest == true`, `needs.plan.outputs.publish_latest == 'true'` (forward deploy không rollback trên `main`), và `needs.deploy.result == 'success'`.
    - Gắn `tqhung0105/fcajdn-page:latest` trỏ vào `@sha256:<digest>` vừa vượt qua smoke test Production.
 
 ---
 
-## 3. cơ chế Build Once, Deploy Many
+## 3. Tách biệt Build, Tag & Cache Scope giữa Dev và Production (Cách B)
 
-Khi squash merge hoặc rebase merge PR từ `develop` vào `main`, SHA commit trên `main` khác với SHA trên `develop`. Để tránh rebuild không cần thiết và đảm bảo chạy đúng artifact đã kiểm thử trên Dev:
+Mặc dù dùng chung repository Docker Hub `tqhung0105/fcajdn-page`, pipeline tách bạch hoàn toàn artifact và ranh giới bảo mật giữa hai nhánh:
 
-1. `deploy-paths.sh --tree-hash <sha>` tính hash SHA-256 trên toàn bộ danh sách file `is_deployable` (nội dung blob/mode/path, độc lập với commit metadata hay message).
-2. Khi Dev deploy và smoke test thành công, Dev lưu `.deploy-state/releases/<deployable_hash>.json` (chứa `image_digest`, `source_commit_sha`, `smoke_passed: true`, không chứa secrets).
-3. Khi `main` chạy `plan`, `deploy-plan.sh` tự đối chiếu `deployable_hash` của commit `main` với `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json`. Nếu khớp hoàn toàn và Dev chạy bằng cùng `DOCKER_BUILD` inputs (`src/`, `frontend/`, `Dockerfile`, `config/production.yaml`, ...), Production sẽ promote chính xác `@sha256:...` đó.
-4. Người vận hành cũng có thể chỉ định thủ công qua input `promote_digest` trên `workflow_dispatch` của [deploy.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/deploy.yml) — pipeline vẫn đối chiếu lại hash/revision an toàn trước khi promote.
+1. **Tag & cleanup theo namespace**: Dev sử dụng tag `dev-<sha12>`, Production sử dụng `<sha12>` và `:latest` (chỉ cập nhật bởi `publish_latest` sau smoke test Production). Bước cleanup chỉ được phép dọn tag trong namespace của chính môi trường đó.
+2. **Luôn build từ commit mục tiêu (không promote chéo nhánh)**: Dev runner (`devci`) không chia sẻ trạng thái hay quyền đọc file sang thư mục Production (`/opt/fcajdn-page`) và ngược lại; `main` luôn biên dịch lại image từ commit đã merge với chữ ký `org.opencontainers.image.revision` khớp chính xác 100%.
+3. **Cache Buildx tách riêng**: `scope=event-platform-dev` và `scope=event-platform-prod` tránh cache poisoning giữa `develop` và `main`.
 
 ---
 

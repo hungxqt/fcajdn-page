@@ -1,12 +1,12 @@
 # Continuous delivery to the Production environment (`https://dn.awsfcaj.tech`).
 #
-#   merge to main ──► plan (runner: production) ──► build/promote (GitHub-hosted)
+#   merge to main ──► plan (runner: production) ──► build (GitHub-hosted, :<sha12>)
 #                                                          └──► deploy (runner: production)
 #                                                                 └──► publish :latest (GitHub-hosted)
 #
 # Preserves Production configuration compatibility (`DEPLOY_DIR`, `DEPLOY_COMPOSE_FILE`, `.deploy-state/production.json`),
-# supports Build-Once-Deploy-Many image digest promotion from Dev's verified release manifests or manual
-# `promote_digest`, protects rollback images from Dev cleanup, and only moves `:latest` after Production smoke tests pass.
+# always builds immutable `:<sha12>@sha256:...` images from the checked-out `main` commit, keeps per-environment
+# isolation from Dev, and only moves `:latest` after Production smoke tests pass.
 name: Deploy
 
 on:
@@ -27,11 +27,6 @@ on:
         description: "Deploy even when no backend/frontend source changed"
         type: boolean
         default: false
-      promote_digest:
-        description: "Optional verified sha256 image digest to promote without rebuilding (auto-discovered from Dev manifest when omitted)"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -57,7 +52,6 @@ jobs:
       compose_files: ${{ vars.PROD_DEPLOY_COMPOSE_FILES || vars.DEPLOY_COMPOSE_FILE || 'docker-compose.local.yml' }}
       env_file: ${{ vars.PROD_DEPLOY_ENV_FILE || vars.DEPLOY_ENV_FILE || '' }}
       state_file: ${{ vars.PROD_DEPLOY_STATE_FILE || vars.DEPLOY_STATE_FILE || '.deploy-state/production.json' }}
-      peer_state_file: ${{ vars.DEV_DEPLOY_STATE_ABS || '/opt/fcajdn-page-dev/.deploy-state/dev.json' }}
       storage_provider: ${{ vars.PROD_DEPLOY_STORAGE_PROVIDER || vars.DEPLOY_STORAGE_PROVIDER || '' }}
       base_url: ${{ vars.PROD_DEPLOY_BASE_URL || vars.DEPLOY_BASE_URL || '' }}
       public_url: ${{ vars.PUBLIC_URL || 'https://dn.awsfcaj.tech' }}
@@ -68,11 +62,9 @@ jobs:
       backup_before_deploy: ${{ vars.PROD_BACKUP_BEFORE_DEPLOY || vars.BACKUP_BEFORE_DEPLOY || 'true' }}
       m5_gate_mode: ${{ vars.PROD_M5_GATE_MODE || vars.M5_GATE_MODE || 'auto' }}
       publish_latest: true
-      enable_promote: true
       ref: ${{ inputs.ref || '' }}
       maintenance: ${{ inputs.maintenance == true }}
       force: ${{ inputs.force == true }}
-      promote_digest: ${{ inputs.promote_digest || '' }}
       manual: ${{ github.event_name == 'workflow_dispatch' }}
       default_sha: ${{ github.sha }}
     secrets: inherit

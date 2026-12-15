@@ -13,7 +13,7 @@ set -euo pipefail
 base_url="${DEV_BASE_URL:-https://dev-page.awsfcaj.tech}"
 mailpit_url="${DEV_MAILPIT_URL:-http://127.0.0.1:28025}"
 deploy_dir="${DEPLOY_DIR:-.}"
-compose_files="${DEV_COMPOSE_FILES:-deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml}"
+compose_files="${DEV_COMPOSE_FILES:-deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml}"
 connect_to="${DEV_CURL_CONNECT_TO:-__auto__}"
 email=""
 name=""

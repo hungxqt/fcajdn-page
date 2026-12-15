@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Unified deployment execution script invoked by reusable-deploy.yml on the target
-# self-hosted runner (`dev` or `production`). Acquires a host-level Docker deployment
-# lock (flock) because Dev and Production share a single Docker daemon on the VM.
+# self-hosted runner (`dev` or `production`). Acquires a per-environment deployment
+# lock (flock) inside DEPLOY_DIR/.deploy-state so Dev and Production remain isolated.
 set -euo pipefail
 
 resolve_path() {
@@ -52,7 +52,6 @@ sync_dev_deploy_assets() {
   mkdir -p "$dst_deploy" "$dst_deploy/postgres" "$dst_deploy/nginx"
 
   for rel in \
-    docker-compose.prod.yml \
     docker-compose.dev.yml \
     docker-compose.dev.secrets.example.yml \
     smoke.sh \
@@ -102,10 +101,13 @@ main() {
   : "${SHA:?}" "${TAG:?}" "${IMAGE_DIGEST:?}" "${DEPLOYABLE_HASH:?}"
   : "${IS_ROLLBACK:?}" "${MAINTENANCE:?}" "${FORCE:?}" "${UPDATE_NGINX:?}"
   UPDATE_POSTGRES="${UPDATE_POSTGRES:-false}"
-  EXPECTED_IMAGE_REVISION="${EXPECTED_IMAGE_REVISION:-$SHA}"
 
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid target SHA: $SHA" >&2; exit 1; }
-  [[ "$TAG" =~ ^[0-9a-f]{12}$ ]] || { echo "::error::Invalid image tag: $TAG" >&2; exit 1; }
+  if [ "$ENVIRONMENT" = "dev" ]; then
+    [[ "$TAG" =~ ^dev-[0-9a-f]{12}$ ]] || { echo "::error::Invalid dev image tag (expected dev-<sha12>): $TAG" >&2; exit 1; }
+  else
+    [[ "$TAG" =~ ^[0-9a-f]{12}$ ]] || { echo "::error::Invalid image tag (expected <sha12>): $TAG" >&2; exit 1; }
+  fi
   [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid image digest: $IMAGE_DIGEST" >&2; exit 1; }
   [[ "$DEPLOYABLE_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid deployable_hash: $DEPLOYABLE_HASH" >&2; exit 1; }
   IMAGE_REF="${IMAGE_REF:-${DOCKERHUB_REPOSITORY}:${TAG}@${IMAGE_DIGEST}}"
@@ -160,11 +162,6 @@ main() {
       exit 1
       ;;
   esac
-
-  PEER_STATE_PATH=""
-  if [ -n "${PEER_STATE_FILE:-}" ]; then
-    PEER_STATE_PATH="$(resolve_path "$PEER_STATE_FILE" "$DEPLOY_DIR_ABS")"
-  fi
 
   CURRENT_RECORDED_SHA=""
   CURRENT_RECORDED_IMAGE_REF=""
@@ -234,6 +231,10 @@ main() {
     BASE_COMPOSE_ARGS+=(--profile minio)
   fi
 
+  if [ "$ENVIRONMENT" = "dev" ] && [ -z "${DEPLOY_BASE_URL:-}" ]; then
+    echo "::error::DEPLOY_BASE_URL must be configured for dev deployments (refusing localhost:443 fallback)" >&2
+    exit 1
+  fi
   if [ -n "${DEPLOY_BASE_URL:-}" ]; then
     if [[ ! "$DEPLOY_BASE_URL" =~ ^https?://[A-Za-z0-9._:-]+$ ]]; then
       echo "::error::Invalid DEPLOY_BASE_URL format: '$DEPLOY_BASE_URL'" >&2
@@ -293,20 +294,24 @@ main() {
     exit 1
   fi
 
-  # Acquire host-level Docker deployment lock across shared daemon operations (pull -> cleanup).
-  # Opening a pre-created lock file via read fd avoids Linux fs.protected_regular errors in /tmp.
-  lock_file="${DEPLOY_LOCK_FILE:-/tmp/fcajdn-docker-deploy.lock}"
+  # Acquire per-environment deployment lock inside DEPLOY_DIR/.deploy-state (pull -> cleanup).
+  state_dir="$(dirname "$STATE_FILE")"
+  mkdir -p "$state_dir"
+  chmod 700 "$state_dir"
+  lock_file="${DEPLOY_LOCK_FILE:-${state_dir}/.deploy.lock}"
   lock_timeout="${DEPLOY_LOCK_TIMEOUT_SECS:-900}"
-  if [ ! -e "$lock_file" ]; then
-    (umask 000 && : > "$lock_file") 2>/dev/null || true
-  fi
-  echo "Waiting for host Docker deployment lock ($lock_file, timeout=${lock_timeout}s)..."
+  (
+    umask 077
+    : >> "$lock_file"
+  )
+  chmod 600 "$lock_file" 2>/dev/null || true
+  echo "Waiting for environment deployment lock ($lock_file, timeout=${lock_timeout}s)..."
   exec 9<"$lock_file"
   flock -w "$lock_timeout" 9 || {
-    echo "::error::Timed out waiting for host deployment lock $lock_file" >&2
+    echo "::error::Timed out waiting for environment deployment lock $lock_file" >&2
     exit 1
   }
-  echo "Acquired host Docker deployment lock."
+  echo "Acquired environment deployment lock."
 
   echo "::group::Pull and verify application image"
   pull_ref="${DOCKERHUB_REPOSITORY}@${IMAGE_DIGEST}"
@@ -321,20 +326,13 @@ main() {
   img_rev="$(docker image inspect "$pull_ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
   img_tree="$(docker image inspect "$pull_ref" --format '{{index .Config.Labels "dev.fcajdn.deployable-hash"}}' 2>/dev/null || true)"
 
-  if [ -n "$img_tree" ] && [ "$img_tree" != "$DEPLOYABLE_HASH" ]; then
+  if [ "$img_tree" != "$DEPLOYABLE_HASH" ]; then
     echo "::error::Pulled image deployable-hash '$img_tree' does not match target '$DEPLOYABLE_HASH'" >&2
     exit 1
   fi
-  if [ -n "$img_rev" ] && [ "$img_rev" != "$EXPECTED_IMAGE_REVISION" ]; then
-    if [ -n "$img_tree" ] && [ "$img_tree" = "$DEPLOYABLE_HASH" ]; then
-      echo "Image revision '$img_rev' matches promoted deployable-hash '$DEPLOYABLE_HASH'."
-    elif git cat-file -e "${img_rev}^{commit}" 2>/dev/null \
-         && [ "$(bash "${GITHUB_WORKSPACE}/deploy/ci/deploy-paths.sh" --tree-hash "$img_rev")" = "$DEPLOYABLE_HASH" ]; then
-      echo "Image revision '$img_rev' verified equivalent via deployable tree hash '$DEPLOYABLE_HASH'."
-    else
-      echo "::error::Pulled image revision label '$img_rev' does not match expected revision '$EXPECTED_IMAGE_REVISION'" >&2
-      exit 1
-    fi
+  if [ "$img_rev" != "$SHA" ]; then
+    echo "::error::Pulled image revision label '$img_rev' does not match target SHA '$SHA'" >&2
+    exit 1
   fi
 
   docker tag "$pull_ref" "${DOCKERHUB_REPOSITORY}:${TAG}"
@@ -650,11 +648,19 @@ SQL
 
   base_url="${DEPLOY_BASE_URL:-}"
   if [ -z "$base_url" ]; then
+    if [ "$ENVIRONMENT" = "dev" ]; then
+      echo "::error::DEPLOY_BASE_URL must be configured for dev smoke check (refusing localhost:443 fallback)" >&2
+      exit 1
+    fi
     mapped_port="$(run_compose port proxy 443 2>/dev/null | head -n1 | sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' || true)"
     if [ -z "$mapped_port" ] && [ -n "$ENV_FILE_PATH" ]; then
       mapped_port="$(sed -n 's/^PROXY_HTTPS_PORT=\([0-9]*\).*/\1/p' "$ENV_FILE_PATH" | head -n1 || true)"
     fi
-    base_url="https://localhost:${mapped_port:-443}"
+    if [ -z "$mapped_port" ]; then
+      echo "::error::Unable to determine HTTPS port for $ENVIRONMENT smoke check and DEPLOY_BASE_URL is empty" >&2
+      exit 1
+    fi
+    base_url="https://localhost:${mapped_port}"
   fi
 
   smoke_compose_joined="$(IFS=','; echo "${COMPOSE_PATHS[*]}")"
@@ -673,12 +679,10 @@ SQL
   (cd "$DEPLOY_DIR_ABS" && bash "${GITHUB_WORKSPACE}/deploy/smoke.sh" "$base_url")
   echo "::endgroup::"
 
-  echo "::group::Record deployment state and release manifest"
+  echo "::group::Record deployment state"
   state_dir="$(dirname "$STATE_FILE")"
   mkdir -p "$state_dir"
-  # 0750 allows a sibling runner sharing the deploy group to read release manifests for Build-Once-Deploy-Many
-  # and protect retained rollback images during cleanup; state files contain zero secrets.
-  chmod 750 "$state_dir" 2>/dev/null || chmod 700 "$state_dir"
+  chmod 700 "$state_dir"
 
   if [ -f "$STATE_FILE" ] && [ "$IS_ROLLBACK" != "true" ] && [ "$FORCE" != "true" ]; then
     latest_sha="$(json_get "$STATE_FILE" "commit_sha" 2>/dev/null || true)"
@@ -693,13 +697,13 @@ SQL
   fi
 
   deployed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  tmp_state="$(mktemp "${state_dir}/.${ENVIRONMENT}.json.tmp.XXXXXX")"
+  tmp_state="$(umask 077 && mktemp "${state_dir}/.${ENVIRONMENT}.json.tmp.XXXXXX")"
   trap 'rm -f "$tmp_state"; cleanup_docker_config' EXIT
 
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$STATE_FILE" "$tmp_state" "$ENVIRONMENT" "$SHA" "$EXPECTED_IMAGE_REVISION" "$DEPLOYABLE_HASH" "$TAG" "$IMAGE_DIGEST" "$IMAGE_REF" "$CURRENT_RECORDED_IMAGE_REF" "$deployed_at" "$GITHUB_RUN_ID" "$KEEP_IMAGES" <<'PY'
+    python3 - "$STATE_FILE" "$tmp_state" "$ENVIRONMENT" "$SHA" "$DEPLOYABLE_HASH" "$TAG" "$IMAGE_DIGEST" "$IMAGE_REF" "$CURRENT_RECORDED_IMAGE_REF" "$deployed_at" "$GITHUB_RUN_ID" "$KEEP_IMAGES" <<'PY'
 import json, os, sys
-state_file, tmp_file, env_name, sha, src_sha, tree_hash, tag, digest, image_ref, fallback_prev, deployed_at, run_id, keep_n = sys.argv[1:]
+state_file, tmp_file, env_name, sha, tree_hash, tag, digest, image_ref, fallback_prev, deployed_at, run_id, keep_n = sys.argv[1:]
 keep_n = max(3, int(keep_n))
 old = {}
 if os.path.exists(state_file):
@@ -718,7 +722,6 @@ for item in [old.get("image_ref"), *(old.get("retained_images") or []), prev_ref
 payload = {
     "environment": env_name,
     "commit_sha": sha,
-    "source_commit_sha": src_sha,
     "deployable_hash": tree_hash,
     "image_tag": tag,
     "image_digest": digest,
@@ -742,7 +745,6 @@ PY
     jq -n \
       --arg env_name "$ENVIRONMENT" \
       --arg sha "$SHA" \
-      --arg src_sha "$EXPECTED_IMAGE_REVISION" \
       --arg tree_hash "$DEPLOYABLE_HASH" \
       --arg tag "$TAG" \
       --arg digest "$IMAGE_DIGEST" \
@@ -755,7 +757,6 @@ PY
       '{
         environment: $env_name,
         commit_sha: $sha,
-        source_commit_sha: $src_sha,
         deployable_hash: $tree_hash,
         image_tag: $tag,
         image_digest: $digest,
@@ -771,22 +772,13 @@ PY
       }' > "$tmp_state"
   fi
 
-  chmod 640 "$tmp_state" 2>/dev/null || chmod 600 "$tmp_state"
+  chmod 600 "$tmp_state"
   if command -v jq >/dev/null 2>&1; then
     jq -e '.commit_sha and .image_tag and .image_digest and .image_ref' "$tmp_state" >/dev/null
   else
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert all(d.get(k) for k in ("commit_sha","image_tag","image_digest","image_ref"))' "$tmp_state"
   fi
   mv -f "$tmp_state" "$STATE_FILE"
-
-  # Record verified release manifest for Build-Once-Deploy-Many promotion (contains no secrets).
-  releases_dir="${state_dir}/releases"
-  mkdir -p "$releases_dir"
-  chmod 750 "$releases_dir" 2>/dev/null || chmod 700 "$releases_dir"
-  manifest_tmp="$(mktemp "${releases_dir}/.${DEPLOYABLE_HASH}.tmp.XXXXXX")"
-  cp "$STATE_FILE" "$manifest_tmp"
-  chmod 640 "$manifest_tmp" 2>/dev/null || chmod 600 "$manifest_tmp"
-  mv -f "$manifest_tmp" "${releases_dir}/${DEPLOYABLE_HASH}.json"
 
   # Update Dev secrets compose fallback image ref only after smoke tests & state succeed.
   if [ "$ENVIRONMENT" = "dev" ]; then
@@ -796,7 +788,6 @@ PY
   {
     echo "### $ENVIRONMENT deploy succeeded"
     echo "- commit: \`$SHA\`"
-    echo "- source revision: \`$EXPECTED_IMAGE_REVISION\`"
     echo "- deployable hash: \`$DEPLOYABLE_HASH\`"
     echo "- image: \`$IMAGE_REF\`"
     echo "- maintenance: \`$MAINTENANCE\` | rollback: \`$IS_ROLLBACK\`"
@@ -805,7 +796,7 @@ PY
   echo "Recorded deployment state to $STATE_FILE"
   echo "::endgroup::"
 
-  echo "::group::Clean up old images (cross-state protected)"
+  echo "::group::Clean up old ${ENVIRONMENT} images (namespace-isolated)"
   declare -A protected_ids=()
 
   protect_ref() {
@@ -830,21 +821,44 @@ PY
     fi
   }
 
+  tag_in_env_namespace() {
+    local t="$1"
+    if [ "$ENVIRONMENT" = "dev" ]; then
+      [[ "$t" == dev-* ]]
+    else
+      [[ "$t" != dev-* ]] && [ "$t" != "latest" ]
+    fi
+  }
+
   protect_ref "${DOCKERHUB_REPOSITORY}@${IMAGE_DIGEST}"
   protect_ref "${DOCKERHUB_REPOSITORY}:latest"
 
-  # Protect all images referenced by any container across ALL projects on the shared Docker daemon.
+  # Protect all images referenced by any container visible to the current Docker context.
   while IFS= read -r cimg; do
     [ -n "$cimg" ] && protect_ref "$cimg"
   done < <(docker ps -a --format '{{.Image}}' 2>/dev/null || true)
 
-  # Protect retained rollback images from BOTH this environment AND its sibling environment.
+  # Protect retained rollback images from this environment's state file.
   protect_state_file "$STATE_FILE"
-  [ -n "$PEER_STATE_PATH" ] && protect_state_file "$PEER_STATE_PATH"
+
+  # Collect image IDs belonging to this environment's tag namespace while protecting any image
+  # carrying a tag from another environment or :latest.
+  env_image_ids=()
+  declare -A seen_env_ids=()
+  while IFS=$'\t' read -r itag img_id; do
+    [ -n "$img_id" ] || continue
+    if [ "$itag" != "<none>" ] && ! tag_in_env_namespace "$itag"; then
+      protected_ids["$img_id"]=1
+      continue
+    fi
+    if [ -z "${seen_env_ids[$img_id]+x}" ]; then
+      seen_env_ids["$img_id"]=1
+      env_image_ids+=("$img_id")
+    fi
+  done < <(docker images --no-trunc --format '{{.Tag}}\t{{.ID}}' "$DOCKERHUB_REPOSITORY" 2>/dev/null || true)
 
   protected_app_count=0
-  while IFS= read -r img_id; do
-    [ -n "$img_id" ] || continue
+  for img_id in "${env_image_ids[@]}"; do
     if [ -n "${protected_ids[$img_id]+x}" ]; then
       protected_app_count=$((protected_app_count + 1))
       continue
@@ -853,12 +867,15 @@ PY
       protected_ids["$img_id"]=1
       protected_app_count=$((protected_app_count + 1))
     fi
-  done < <(docker images --no-trunc --format '{{.ID}}' "$DOCKERHUB_REPOSITORY" 2>/dev/null | awk '!seen[$0]++' || true)
+  done
 
   removed=0
   while IFS=$'\t' read -r tag digest id; do
     [ -n "$id" ] || continue
     if [ -n "${protected_ids[$id]+x}" ]; then
+      continue
+    fi
+    if [ -n "$tag" ] && [ "$tag" != "<none>" ] && ! tag_in_env_namespace "$tag"; then
       continue
     fi
     if [ -n "$tag" ] && [ "$tag" != "<none>" ]; then
