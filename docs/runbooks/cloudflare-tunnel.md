@@ -56,7 +56,7 @@ they reconnect, so also force-disconnect them from the tunnel's Connectors list)
 5. Self-signed origin certificate: `PROXY_TLS_DAYS` sets the lifetime of a new pair (default 30),
    `PROXY_TLS_RENEW_BEFORE_DAYS` when `proxy-certs` replaces it (default 7). Give `proxy-certs`, `proxy`
    and `minio-proxy` the same `PROXY_TLS_SAN`, otherwise the read-only proxies try to regenerate and exit.
-   CD runs `proxy-certs` on every deploy and restarts the proxies when it renews. Renewal creates a new CA,
+   CD builds the updated proxy image (when `deploy/nginx` changed), runs `proxy-certs` on every deploy, and recreates the proxies after `api`, `worker` and `scheduler` when it renews. Renewal creates a new CA,
    so after a manual run restart `proxy minio-proxy api worker scheduler`. Check the expiry:
    ```sh
    docker compose -f <compose> exec -T proxy openssl x509 -in /etc/nginx/certs/tls.crt -noout -enddate

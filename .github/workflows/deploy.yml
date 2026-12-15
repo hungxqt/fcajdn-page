@@ -748,6 +748,7 @@ jobs:
       - name: Check pending migrations
         shell: bash
         env:
+          UPDATE_NGINX: ${{ needs.plan.outputs.update_nginx }}
           SHA: ${{ needs.plan.outputs.sha }}
           TAG: ${{ needs.build.outputs.image_tag }}
           IS_ROLLBACK: ${{ needs.plan.outputs.is_rollback }}
@@ -774,20 +775,32 @@ jobs:
               docker compose "${compose_args[@]}" run --rm --no-deps minio-init
             fi
           fi
+          # proxy-certs runs from the proxy image, and `compose run` never builds. Build the updated image first
+          # so this deploy already uses the new cert script; "Reload reverse proxy" recreates the proxies from it.
+          if [ "$UPDATE_NGINX" = "true" ] && [ -d "${GITHUB_WORKSPACE}/deploy/nginx" ]; then
+            cfg_json="$(docker compose "${compose_args[@]}" config --format json)"
+            if command -v jq >/dev/null 2>&1; then
+              proxy_img="$(printf '%s' "$cfg_json" | jq -r '.services.proxy.image // "event-platform-proxy:1"')"
+            else
+              proxy_img="$(printf '%s' "$cfg_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("services",{}).get("proxy",{}).get("image","event-platform-proxy:1"))')"
+            fi
+            echo "Building updated proxy image $proxy_img from deploy/nginx"
+            docker build -t "$proxy_img" "${GITHUB_WORKSPACE}/deploy/nginx"
+            echo "PROXY_IMAGE_BUILT=true" >> "$GITHUB_ENV"
+          fi
+
           # Run on every deploy, not only when no proxy-certs container exists: an exited one-shot from an
           # earlier `up` would otherwise skip renewal forever. The script is idempotent (reuses a valid pair).
           certs_out="$(docker compose "${compose_args[@]}" run --rm --no-deps proxy-certs 2>&1)" \
             || { printf '%s\n' "$certs_out"; exit 1; }
           printf '%s\n' "$certs_out"
           if printf '%s' "$certs_out" | grep -q 'generated a '; then
-            # New CA + leaf: switch the running proxies to the new leaf now. The app services that trust the
-            # exported CA are force-recreated later in this job, so the mismatch window is this job only.
-            echo "::warning::proxy certificate regenerated; restarting running proxies"
-            for p in proxy minio-proxy; do
-              if [ -n "$(docker compose "${compose_args[@]}" ps -q --status running "$p" 2>/dev/null | head -n1 || true)" ]; then
-                docker compose "${compose_args[@]}" restart "$p"
-              fi
-            done
+            # New CA + leaf on disk. Running proxies keep serving the old leaf from memory, which still matches
+            # the CA the running app processes trust. They are recreated in "Reload reverse proxy", after
+            # api/worker/scheduler have been recreated with the new CA, so a job that stops earlier never
+            # leaves the apps and proxies on different CAs.
+            echo "::warning::proxy certificate regenerated; proxies will be recreated after the app services"
+            echo "PROXY_CERTS_REGENERATED=true" >> "$GITHUB_ENV"
           fi
 
           psql_owner() {
@@ -1121,8 +1134,13 @@ jobs:
             else
               proxy_img="$(printf '%s' "$cfg_json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("services",{}).get("proxy",{}).get("image","event-platform-proxy:1"))')"
             fi
-            echo "Building updated proxy image $proxy_img from deploy/nginx"
-            docker build -t "$proxy_img" "${GITHUB_WORKSPACE}/deploy/nginx"
+            if [ "${PROXY_IMAGE_BUILT:-false}" != "true" ]; then
+              echo "Building updated proxy image $proxy_img from deploy/nginx"
+              docker build -t "$proxy_img" "${GITHUB_WORKSPACE}/deploy/nginx"
+            fi
+            docker compose "${compose_args[@]}" up -d --no-deps --no-build --force-recreate --wait "${proxies[@]}"
+          elif [ "${PROXY_CERTS_REGENERATED:-false}" = "true" ]; then
+            # App services already run with the new CA; switch the proxies to the new leaf now.
             docker compose "${compose_args[@]}" up -d --no-deps --no-build --force-recreate --wait "${proxies[@]}"
           elif [ -z "$proxy_running" ]; then
             docker compose "${compose_args[@]}" up -d --no-deps --no-build --wait "${proxies[@]}"
