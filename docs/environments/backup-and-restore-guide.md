@@ -25,7 +25,7 @@ cd /opt/fcajdn-page-dev
 bash deploy/backup.sh \
   --project-directory /opt/fcajdn-page-dev \
   --project-name event-platform-dev \
-  --compose-file deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml \
+  --compose-file deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml \
   --env-file "" \
   --out-dir deploy/backups \
   --kind manual
@@ -34,7 +34,7 @@ bash deploy/backup.sh \
 bash deploy/backup-app.sh \
   --project-directory /opt/fcajdn-page-dev \
   --project-name event-platform-dev \
-  --compose-file deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml \
+  --compose-file deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml \
   --env-file "" \
   --with-sql \
   --out-dir deploy/backups
@@ -81,7 +81,7 @@ cd /opt/fcajdn-page-dev
 bash deploy/restore.sh deploy/backups/event_platform_dev_YYYYMMDDTHHMMSSZ.dump \
   --project-directory /opt/fcajdn-page-dev \
   --project-name event-platform-dev \
-  --compose-file deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml \
+  --compose-file deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml \
   --env-file "" \
   --target-db event_platform_dev_restore
 ```
