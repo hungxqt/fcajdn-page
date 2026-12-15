@@ -434,7 +434,10 @@ export function AfterThisEventSection({
       data-slot="after-this-event"
       className="ui-flex ui-flex-col ui-gap-5 rounded-md border border-solid border-border-hairline bg-surface-base p-5 sm:p-7"
     >
-      <div className="ui-flex ui-flex-col ui-gap-3 border-b border-solid border-border-hairline pb-4">
+      <div
+        data-slot="after-event-header"
+        className="ui-flex ui-flex-col ui-gap-3 border-0 border-b border-solid border-border-hairline pb-4"
+      >
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <StatusPill tone={isCompleted ? 'done' : 'info'}>
@@ -460,7 +463,8 @@ export function AfterThisEventSection({
         <nav aria-label="After this event sections" className="ui-flex ui-flex-wrap ui-gap-2">
           <a
             href="#materials"
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
+            data-slot="after-event-pill"
+            className="ui-inline-flex min-h-control-sm ui-items-center ui-gap-2 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-2 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
           >
             <BookOpen size={14} aria-hidden="true" />
             Event Materials
@@ -468,7 +472,8 @@ export function AfterThisEventSection({
           {photosAvailable ? (
             <a
               href="#photos"
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
+              data-slot="after-event-pill"
+              className="ui-inline-flex min-h-control-sm ui-items-center ui-gap-2 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-2 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
             >
               <Camera size={14} aria-hidden="true" />
               Photos
@@ -476,21 +481,24 @@ export function AfterThisEventSection({
           ) : null}
           <a
             href="#feedback"
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
+            data-slot="after-event-pill"
+            className="ui-inline-flex min-h-control-sm ui-items-center ui-gap-2 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-2 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
           >
             <MessageSquare size={14} aria-hidden="true" />
             Feedback
           </a>
           <a
             href="#certificate"
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
+            data-slot="after-event-pill"
+            className="ui-inline-flex min-h-control-sm ui-items-center ui-gap-2 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-2 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
           >
             <Award size={14} aria-hidden="true" />
             Certificate
           </a>
           <a
             href="#personal-recap"
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
+            data-slot="after-event-pill"
+            className="ui-inline-flex min-h-control-sm ui-items-center ui-gap-2 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-2 text-xs font-medium text-text-default no-underline transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus"
           >
             <Sparkles size={14} aria-hidden="true" />
             Personal Recap
@@ -662,24 +670,32 @@ export function AfterThisEventSection({
                 </ul>
               </Card>
             ) : null}
+            <div className="ui-flex justify-end">
+              <Link
+                to={`/resources?event_id=${encodeURIComponent(event.id)}`}
+                className="text-xs font-medium text-text-strong underline underline-offset-4 hover:text-text-default"
+              >
+                Explore more in the Resource Library &rarr;
+              </Link>
+            </div>
           </div>
         ) : !programLoading && !programError ? (
-          <Card compact className="bg-surface-muted">
+          <div
+            data-slot="after-event-materials-empty"
+            className="ui-flex flex-wrap ui-items-center ui-justify-between ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-4"
+          >
             <p className="ui-m-0 ui-text-sm text-text-muted">
               Materials unavailable: The organizer and speakers have not published slides,
               recordings, repository links, or an event recap yet.
             </p>
-          </Card>
+            <Link
+              to={`/resources?event_id=${encodeURIComponent(event.id)}`}
+              className="shrink-0 text-xs font-medium text-text-strong underline underline-offset-4 hover:text-text-default"
+            >
+              Explore more in the Resource Library &rarr;
+            </Link>
+          </div>
         ) : null}
-
-        <div className="ui-flex justify-end">
-          <Link
-            to={`/resources?event_id=${encodeURIComponent(event.id)}`}
-            className="text-xs font-medium text-text-strong underline underline-offset-4 hover:text-text-default"
-          >
-            Explore more in the Resource Library &rarr;
-          </Link>
-        </div>
       </article>
 
       <EventPhotoGallerySection
@@ -688,149 +704,12 @@ export function AfterThisEventSection({
         onAvailabilityChange={setPhotosAvailable}
       />
 
-      {/* 2. Feedback */}
-      {canAccessFeedback ? (
-        <div className="ui-flex ui-flex-col ui-gap-3" data-slot="after-event-feedback">
-          <EventFeedbackPanel
-            eventId={event.id}
-            programItems={program?.data}
-            currentUserId={user?.id ?? null}
-          />
-        </div>
-      ) : (
-        <article
-          id="feedback"
-          aria-labelledby="after-event-feedback-heading"
-          data-slot="after-event-feedback"
-          className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5"
-        >
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-            <h3
-              id="after-event-feedback-heading"
-              className="ui-m-0 text-base font-semibold text-text-strong"
-            >
-              Feedback
-            </h3>
-            {feedbackClosesIso ? (
-              feedbackDeadlineExpired ? (
-                <StatusPill tone="done">Feedback window closed</StatusPill>
-              ) : (
-                <Badge tone="outline" className="tabular-nums">
-                  Feedback deadline: {formatEventDateTime(feedbackClosesIso)}
-                </Badge>
-              )
-            ) : null}
-          </div>
-
-          {!user ? (
-            <div className="ui-flex ui-flex-col ui-items-start ui-gap-3">
-              <p className="ui-m-0 ui-text-sm text-text-muted">
-                {feedbackDeadlineExpired
-                  ? `The 30-day feedback window closed on ${formatEventDateTime(feedbackClosesIso)}. Sign in to view any feedback you submitted. Ratings are never displayed publicly.`
-                  : 'Sign in to check your feedback eligibility or review submitted event and session ratings. Ratings are never displayed publicly.'}
-              </p>
-              <Button asChild size="sm">
-                <Link to={loginPath(eventPath)}>Sign in to review feedback</Link>
-              </Button>
-            </div>
-          ) : isApprovedSpeakerOrCoSpeaker ? (
-            <div className="ui-flex ui-flex-col ui-items-start ui-gap-3">
-              <p className="ui-m-0 ui-text-sm text-text-muted">
-                As a speaker, you cannot rate your own talk. You can inspect anonymous aggregate
-                feedback once enough attendee responses are collected.
-              </p>
-              {primarySpeakerSubmissionId ? (
-                <Button asChild size="sm" variant="outline">
-                  <Link to={`/me/submissions/${encodeURIComponent(primarySpeakerSubmissionId)}`}>
-                    View anonymous talk feedback
-                  </Link>
-                </Button>
-              ) : null}
-            </div>
-          ) : (
-            <p className="ui-m-0 ui-text-sm text-text-muted">
-              {feedbackDeadlineExpired
-                ? `The 30-day feedback window closed on ${formatEventDateTime(feedbackClosesIso)}. Event and session ratings are open only to confirmed attendees.`
-                : 'Event and session ratings are open only to confirmed attendees on this event.'}
-            </p>
-          )}
-        </article>
-      )}
-
-      {/* 3. Certificate + 4. Personal Recap responsive two-column grid on wide screens */}
-      <div className="grid grid-cols-1 ui-gap-4 lg:grid-cols-2">
-        {/* 3. Certificate */}
-        <article
-          id="certificate"
-          aria-labelledby="after-event-certificate-heading"
-          data-slot="after-event-certificate"
-          className="min-w-0 ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-5"
-        >
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-            <h3
-              id="after-event-certificate-heading"
-              className="ui-m-0 text-base font-semibold text-text-strong"
-            >
-              Certificate
-            </h3>
-            <Award size={18} className="text-text-subtle" aria-hidden="true" />
-          </div>
-
-          {!user ? (
-            <div className="ui-flex ui-flex-col ui-items-start ui-gap-3">
-              <StatusPill tone="warning">Sign in required</StatusPill>
-              <p className="ui-m-0 ui-text-sm text-text-muted">
-                Sign in to access and download your Attendance Certificate or Speaker Certificate.
-              </p>
-              <Button asChild size="sm">
-                <Link to={loginPath(eventPath)}>Sign in for certificate</Link>
-              </Button>
-            </div>
-          ) : eligibleAttendanceCert || eligibleSpeakerCert ? (
-            <div className="ui-flex ui-flex-col ui-gap-3">
-              {eligibleAttendanceCert ? (
-                <CertificateRoleCard
-                  title="Attendance Certificate"
-                  participation={eligibleAttendanceCert}
-                  eventCompleted={isCompleted}
-                  issued={issuedCerts[eligibleAttendanceCert.participation_id] ?? null}
-                  issuing={issuingCertId === eligibleAttendanceCert.participation_id}
-                  issueError={certIssueErrors[eligibleAttendanceCert.participation_id] ?? null}
-                  onIssue={(partId) => void handleIssueCertificate(partId)}
-                  onShare={() =>
-                    void handleShareCertificate(eligibleAttendanceCert.participation_id)
-                  }
-                />
-              ) : null}
-              {eligibleSpeakerCert ? (
-                <CertificateRoleCard
-                  title="Speaker Certificate"
-                  participation={eligibleSpeakerCert}
-                  eventCompleted={isCompleted}
-                  issued={issuedCerts[eligibleSpeakerCert.participation_id] ?? null}
-                  issuing={issuingCertId === eligibleSpeakerCert.participation_id}
-                  issueError={certIssueErrors[eligibleSpeakerCert.participation_id] ?? null}
-                  onIssue={(partId) => void handleIssueCertificate(partId)}
-                  onShare={() => void handleShareCertificate(eligibleSpeakerCert.participation_id)}
-                />
-              ) : null}
-            </div>
-          ) : (
-            <div className="ui-flex ui-flex-col ui-items-start ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
-              <StatusPill tone="neutral">Certificate ineligible</StatusPill>
-              <p className="ui-m-0 ui-text-sm text-text-muted">
-                {isRestricted
-                  ? 'Your participation on this event is restricted, so certificates are unavailable.'
-                  : attendeeParticipation?.status === 'registered' && !attendeeParticipation.checked_in
-                    ? 'Attendance certificates require a recorded check-in at the event.'
-                    : 'Only checked-in attendees and approved speakers receive a certificate for completed events.'}
-              </p>
-            </div>
-          )}
-
+      {(() => {
+        const verifyForm = (withTopDivider: boolean) => (
           <form
             onSubmit={handleVerifyLookup}
-            className="ui-flex ui-flex-col ui-gap-2 border-t border-solid border-border-hairline pt-3"
+            data-slot="verify-cert-form"
+            className={`ui-flex ui-flex-col ui-gap-2 ${withTopDivider ? 'border-0 border-t border-solid border-border-hairline pt-4' : ''}`}
             noValidate
           >
             <Label htmlFor={`verify-cert-code-${event.id}`}>Verify a certificate code</Label>
@@ -865,219 +744,398 @@ export function AfterThisEventSection({
               </span>
             ) : null}
           </form>
-        </article>
+        );
 
-        {/* 4. Personal Recap */}
-        <article
-          id="personal-recap"
-          aria-labelledby="after-event-personal-recap-heading"
-          data-slot="after-event-personal-recap"
-          className="min-w-0 ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-5"
-        >
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-            <h3
-              id="after-event-personal-recap-heading"
-              className="ui-m-0 text-base font-semibold text-text-strong"
-            >
-              Personal Recap
-            </h3>
-            <Sparkles size={18} className="text-text-subtle" aria-hidden="true" />
-          </div>
-
-          {!user ? (
-            <div className="ui-flex ui-flex-col ui-items-start ui-gap-3">
-              <StatusPill tone="warning">Sign in required</StatusPill>
-              <p className="ui-m-0 ui-text-sm text-text-muted">
-                Sign in to generate and view your Personal Recap covering attendance, talks, Q&amp;A
-                questions, and earned badges.
-              </p>
-              <Button asChild size="sm">
-                <Link to={loginPath(eventPath)}>Sign in for personal recap</Link>
-              </Button>
-            </div>
-          ) : !hasRecapParticipation ? (
-            <div className="ui-flex ui-flex-col ui-items-start ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
-              <StatusPill tone="neutral">Personal Recap unavailable</StatusPill>
-              <p className="ui-m-0 ui-text-sm text-text-muted">
-                {isRestricted
-                  ? 'Personal Recap is unavailable while your participation on this event is restricted.'
-                  : 'Personal Recap is available to confirmed attendees and approved speakers after the event completes.'}
-              </p>
-            </div>
-          ) : recapLoading && !recap ? (
-            <LoadingState label="Loading personal recap…" />
-          ) : recapError ? (
-            <Alert
-              tone="destructive"
-              title="Could not load Personal Recap"
-              action={
-                <Button size="sm" variant="secondary" onClick={() => void loadPersonalRecap()}>
-                  Retry
-                </Button>
-              }
-            >
-              {recapError}
-            </Alert>
-          ) : recapUnavailable || !recap ? (
-            <div className="ui-flex ui-flex-col ui-items-start ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
-              <StatusPill tone="info">Personal Recap unavailable</StatusPill>
-              <p className="ui-m-0 ui-text-sm text-text-muted">
-                Your Personal Recap has not been generated yet. Generate it now to summarize your
-                attendance, sessions, Q&amp;A activity, and badges.
-              </p>
-              <Button
-                type="button"
-                size="sm"
-                loading={recapGenerating}
-                disabled={recapGenerating}
-                onClick={() => void handleGeneratePersonalRecap()}
-              >
-                <Sparkles size={14} aria-hidden="true" />
-                Generate personal recap
-              </Button>
-            </div>
+        const feedbackDeadlineBadge = feedbackClosesIso ? (
+          feedbackDeadlineExpired ? (
+            <StatusPill tone="done">Feedback window closed</StatusPill>
           ) : (
-            <div className="ui-flex ui-flex-col ui-gap-3">
-              <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-                <Badge tone="outline">{recap.summary.role_summary}</Badge>
-                <span className="ui-text-xs text-text-subtle">
-                  Updated {formatEventDateTime(recap.generated_at)}
-                </span>
-              </div>
+            <Badge tone="outline" className="tabular-nums">
+              Feedback deadline: {formatEventDateTime(feedbackClosesIso)}
+            </Badge>
+          )
+        ) : null;
 
-              <dl className="ui-m-0 grid grid-cols-1 gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-3 text-xs sm:grid-cols-2">
-                <div className="ui-flex ui-items-center ui-gap-1.5">
-                  <CalendarCheck size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                  <dt className="font-medium text-text-muted">Attendance:</dt>
-                  <dd className="ui-m-0 font-semibold text-text-strong">
-                    {recap.summary.checked_in
-                      ? recap.summary.checked_in_at
-                        ? `Checked in (${formatEventDateTime(recap.summary.checked_in_at)})`
-                        : 'Checked in'
-                      : 'Not checked in'}
-                  </dd>
-                </div>
-
-                <div className="ui-flex ui-items-center ui-gap-1.5">
-                  <HelpCircle size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                  <dt className="font-medium text-text-muted">Q&amp;A activity:</dt>
-                  <dd className="ui-m-0 font-semibold text-text-strong">
-                    {recap.summary.questions_asked_count}{' '}
-                    {recap.summary.questions_asked_count === 1 ? 'question' : 'questions'} asked
-                  </dd>
-                </div>
-
-                <div className="ui-flex ui-items-center ui-gap-1.5">
-                  <CheckCircle2 size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                  <dt className="font-medium text-text-muted">Feedback:</dt>
-                  <dd className="ui-m-0 font-semibold text-text-strong">
-                    {recap.summary.feedback_submitted ? 'Submitted' : 'Not yet submitted'}
-                  </dd>
-                </div>
-
-                {recap.summary.certificate_code ? (
-                  <div className="ui-flex ui-items-center ui-gap-1.5">
-                    <Award size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
-                    <dt className="font-medium text-text-muted">Certificate:</dt>
-                    <dd className="ui-m-0">
-                      <Link
-                        to={`/certificates/${encodeURIComponent(recap.summary.certificate_code)}`}
-                        className="font-mono font-semibold text-text-strong underline underline-offset-4"
-                      >
-                        {recap.summary.certificate_code}
-                      </Link>
-                    </dd>
+        if (!user) {
+          return (
+            <div className="grid grid-cols-1 ui-gap-4 lg:grid-cols-2">
+              <article
+                id="feedback"
+                aria-labelledby="after-event-feedback-heading"
+                data-slot="after-event-feedback"
+                className="min-w-0 ui-flex ui-flex-col justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-muted p-5"
+              >
+                <div className="ui-flex ui-flex-col ui-gap-3">
+                  <span
+                    id="personal-recap"
+                    aria-hidden="true"
+                    className="sr-only scroll-mt-[calc(var(--layout-header-height)+var(--spacing-4))]"
+                  />
+                  <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+                    <h3
+                      id="after-event-feedback-heading"
+                      className="ui-m-0 text-base font-semibold text-text-strong"
+                    >
+                      Participant feedback, certificate &amp; recap
+                    </h3>
+                    {feedbackDeadlineBadge}
                   </div>
-                ) : null}
-              </dl>
-
-              {recap.summary.talks.length > 0 ? (
-                <div className="ui-flex ui-flex-col ui-gap-1.5">
-                  <div className="ui-text-xs ui-font-semibold text-text-muted">Your sessions</div>
-                  <ul className="ui-m-0 list-none p-0 ui-flex ui-flex-col ui-gap-1">
-                    {recap.summary.talks.map((talk) => (
-                      <li
-                        key={talk.id}
-                        className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 rounded-sm border border-solid border-border-hairline px-3 py-1.5 text-xs"
-                      >
-                        <span className="ui-font-medium text-text-strong">{talk.topic_title}</span>
-                        <Badge tone="neutral">{talk.role}</Badge>
-                      </li>
-                    ))}
-                  </ul>
+                  <p className="ui-m-0 ui-text-sm text-text-muted">
+                    {feedbackDeadlineExpired
+                      ? `The 30-day feedback window closed on ${formatEventDateTime(feedbackClosesIso)}. Sign in to view submitted feedback, download your certificate, or generate your Personal Recap.`
+                      : 'Sign in to submit feedback, download your Attendance or Speaker Certificate, and generate your Personal Recap covering talks, Q&A, and badges. Ratings are never displayed publicly.'}
+                  </p>
                 </div>
-              ) : null}
-
-              {recap.summary.badges_earned.length > 0 ? (
-                <div className="ui-flex ui-flex-col ui-gap-1.5">
-                  <div className="ui-text-xs ui-font-semibold text-text-muted">
-                    Badges &amp; achievements
-                  </div>
-                  <div className="ui-flex ui-flex-wrap ui-gap-2">
-                    {recap.summary.badges_earned.map((badge) => (
-                      <Badge key={badge.slug} tone="ink">
-                        <Award size={12} aria-hidden="true" />
-                        <span>{badge.name}</span>
-                      </Badge>
-                    ))}
-                  </div>
+                <div>
+                  <Button asChild size="sm">
+                    <Link to={loginPath(eventPath)}>Sign in for feedback, certificate &amp; recap</Link>
+                  </Button>
                 </div>
-              ) : null}
+              </article>
 
-              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3 pt-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    setShareCardPayload({
-                      type: 'event_recap',
-                      eventId: event.id,
-                      eventTitle: recap.event_title || event.title,
-                      eventStartsAt: event.starts_at,
-                      eventEndsAt: event.ends_at,
-                      recipientName: user?.name ?? null,
-                      roleSummary: recap.summary.role_summary,
-                      checkedIn: recap.summary.checked_in,
-                      questionsAskedCount: recap.summary.questions_asked_count,
-                      talks: recap.summary.talks.map((t) => ({
-                        topicTitle: t.topic_title,
-                        role: t.role,
-                      })),
-                      badgesEarnedCount: recap.summary.badges_earned.length,
-                      eventUrl: `/events/${encodeURIComponent(event.id)}`,
-                      certificateCode: recap.summary.certificate_code,
-                      certificateVerifyUrl: recap.summary.certificate_code
-                        ? `/certificates/${encodeURIComponent(recap.summary.certificate_code)}`
-                        : null,
-                    })
-                  }
-                >
-                  <Share2 size={14} aria-hidden="true" />
-                  Share recap card
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  loading={recapGenerating}
-                  disabled={recapGenerating}
-                  onClick={() => void handleGeneratePersonalRecap()}
-                >
-                  <RefreshCw size={14} aria-hidden="true" />
-                  Refresh recap
-                </Button>
-                <Link
-                  to={`/me/events/${encodeURIComponent(event.id)}`}
-                  className="ui-text-xs ui-font-medium text-text-strong underline underline-offset-4"
-                >
-                  Open full participation view
-                </Link>
-              </div>
+              <article
+                id="certificate"
+                aria-labelledby="after-event-certificate-heading"
+                data-slot="after-event-certificate"
+                className="min-w-0 ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-5"
+              >
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+                  <h3
+                    id="after-event-certificate-heading"
+                    className="ui-m-0 text-base font-semibold text-text-strong"
+                  >
+                    Verify a certificate
+                  </h3>
+                  <Award size={18} className="text-text-subtle" aria-hidden="true" />
+                </div>
+                <p className="ui-m-0 ui-text-sm text-text-muted">
+                  Anyone can verify an attendance or speaker certificate code without signing in.
+                </p>
+                {verifyForm(false)}
+              </article>
             </div>
-          )}
-        </article>
-      </div>
+          );
+        }
+
+        return (
+          <>
+            {/* 2. Feedback */}
+            {canAccessFeedback ? (
+              <div className="ui-flex ui-flex-col ui-gap-3" data-slot="after-event-feedback">
+                <EventFeedbackPanel
+                  eventId={event.id}
+                  programItems={program?.data}
+                  currentUserId={user?.id ?? null}
+                />
+              </div>
+            ) : (
+              <article
+                id="feedback"
+                aria-labelledby="after-event-feedback-heading"
+                data-slot="after-event-feedback"
+                className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5"
+              >
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+                  <h3
+                    id="after-event-feedback-heading"
+                    className="ui-m-0 text-base font-semibold text-text-strong"
+                  >
+                    Feedback
+                  </h3>
+                  {feedbackDeadlineBadge}
+                </div>
+
+                {isApprovedSpeakerOrCoSpeaker ? (
+                  <div className="ui-flex ui-flex-col ui-items-start ui-gap-3">
+                    <p className="ui-m-0 ui-text-sm text-text-muted">
+                      As a speaker, you cannot rate your own talk. You can inspect anonymous aggregate
+                      feedback once enough attendee responses are collected.
+                    </p>
+                    {primarySpeakerSubmissionId ? (
+                      <Button asChild size="sm" variant="outline">
+                        <Link to={`/me/submissions/${encodeURIComponent(primarySpeakerSubmissionId)}`}>
+                          View anonymous talk feedback
+                        </Link>
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="ui-m-0 ui-text-sm text-text-muted">
+                    {feedbackDeadlineExpired
+                      ? `The 30-day feedback window closed on ${formatEventDateTime(feedbackClosesIso)}. Event and session ratings are open only to confirmed attendees.`
+                      : 'Event and session ratings are open only to confirmed attendees on this event.'}
+                  </p>
+                )}
+              </article>
+            )}
+
+            {/* 3. Certificate + 4. Personal Recap responsive two-column grid on wide screens */}
+            <div className="grid grid-cols-1 ui-gap-4 lg:grid-cols-2">
+              {/* 3. Certificate */}
+              <article
+                id="certificate"
+                aria-labelledby="after-event-certificate-heading"
+                data-slot="after-event-certificate"
+                className="min-w-0 ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-5"
+              >
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+                  <h3
+                    id="after-event-certificate-heading"
+                    className="ui-m-0 text-base font-semibold text-text-strong"
+                  >
+                    Certificate
+                  </h3>
+                  <Award size={18} className="text-text-subtle" aria-hidden="true" />
+                </div>
+
+                {eligibleAttendanceCert || eligibleSpeakerCert ? (
+                  <div className="ui-flex ui-flex-col ui-gap-3">
+                    {eligibleAttendanceCert ? (
+                      <CertificateRoleCard
+                        title="Attendance Certificate"
+                        participation={eligibleAttendanceCert}
+                        eventCompleted={isCompleted}
+                        issued={issuedCerts[eligibleAttendanceCert.participation_id] ?? null}
+                        issuing={issuingCertId === eligibleAttendanceCert.participation_id}
+                        issueError={certIssueErrors[eligibleAttendanceCert.participation_id] ?? null}
+                        onIssue={(partId) => void handleIssueCertificate(partId)}
+                        onShare={() =>
+                          void handleShareCertificate(eligibleAttendanceCert.participation_id)
+                        }
+                      />
+                    ) : null}
+                    {eligibleSpeakerCert ? (
+                      <CertificateRoleCard
+                        title="Speaker Certificate"
+                        participation={eligibleSpeakerCert}
+                        eventCompleted={isCompleted}
+                        issued={issuedCerts[eligibleSpeakerCert.participation_id] ?? null}
+                        issuing={issuingCertId === eligibleSpeakerCert.participation_id}
+                        issueError={certIssueErrors[eligibleSpeakerCert.participation_id] ?? null}
+                        onIssue={(partId) => void handleIssueCertificate(partId)}
+                        onShare={() => void handleShareCertificate(eligibleSpeakerCert.participation_id)}
+                      />
+                    ) : null}
+                  </div>
+                ) : (
+                  <div className="ui-flex ui-flex-col ui-items-start ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+                    <StatusPill tone="neutral">Certificate ineligible</StatusPill>
+                    <p className="ui-m-0 ui-text-sm text-text-muted">
+                      {isRestricted
+                        ? 'Your participation on this event is restricted, so certificates are unavailable.'
+                        : attendeeParticipation?.status === 'registered' && !attendeeParticipation.checked_in
+                          ? 'Attendance certificates require a recorded check-in at the event.'
+                          : 'Only checked-in attendees and approved speakers receive a certificate for completed events.'}
+                    </p>
+                  </div>
+                )}
+
+                {verifyForm(true)}
+              </article>
+
+              {/* 4. Personal Recap */}
+              <article
+                id="personal-recap"
+                aria-labelledby="after-event-personal-recap-heading"
+                data-slot="after-event-personal-recap"
+                className="min-w-0 ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-5"
+              >
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+                  <h3
+                    id="after-event-personal-recap-heading"
+                    className="ui-m-0 text-base font-semibold text-text-strong"
+                  >
+                    Personal Recap
+                  </h3>
+                  <Sparkles size={18} className="text-text-subtle" aria-hidden="true" />
+                </div>
+
+                {!hasRecapParticipation ? (
+                  <div className="ui-flex ui-flex-col ui-items-start ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+                    <StatusPill tone="neutral">Personal Recap unavailable</StatusPill>
+                    <p className="ui-m-0 ui-text-sm text-text-muted">
+                      {isRestricted
+                        ? 'Personal Recap is unavailable while your participation on this event is restricted.'
+                        : 'Personal Recap is available to confirmed attendees and approved speakers after the event completes.'}
+                    </p>
+                  </div>
+                ) : recapLoading && !recap ? (
+                  <LoadingState label="Loading personal recap…" />
+                ) : recapError ? (
+                  <Alert
+                    tone="destructive"
+                    title="Could not load Personal Recap"
+                    action={
+                      <Button size="sm" variant="secondary" onClick={() => void loadPersonalRecap()}>
+                        Retry
+                      </Button>
+                    }
+                  >
+                    {recapError}
+                  </Alert>
+                ) : recapUnavailable || !recap ? (
+                  <div className="ui-flex ui-flex-col ui-items-start ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
+                    <StatusPill tone="info">Personal Recap unavailable</StatusPill>
+                    <p className="ui-m-0 ui-text-sm text-text-muted">
+                      Your Personal Recap has not been generated yet. Generate it now to summarize your
+                      attendance, sessions, Q&amp;A activity, and badges.
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      loading={recapGenerating}
+                      disabled={recapGenerating}
+                      onClick={() => void handleGeneratePersonalRecap()}
+                    >
+                      <Sparkles size={14} aria-hidden="true" />
+                      Generate personal recap
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="ui-flex ui-flex-col ui-gap-3">
+                    <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+                      <Badge tone="outline">{recap.summary.role_summary}</Badge>
+                      <span className="ui-text-xs text-text-subtle">
+                        Updated {formatEventDateTime(recap.generated_at)}
+                      </span>
+                    </div>
+
+                    <dl className="ui-m-0 grid grid-cols-1 gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-3 text-xs sm:grid-cols-2">
+                      <div className="ui-flex ui-items-center ui-gap-1.5">
+                        <CalendarCheck size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                        <dt className="font-medium text-text-muted">Attendance:</dt>
+                        <dd className="ui-m-0 font-semibold text-text-strong">
+                          {recap.summary.checked_in
+                            ? recap.summary.checked_in_at
+                              ? `Checked in (${formatEventDateTime(recap.summary.checked_in_at)})`
+                              : 'Checked in'
+                            : 'Not checked in'}
+                        </dd>
+                      </div>
+
+                      <div className="ui-flex ui-items-center ui-gap-1.5">
+                        <HelpCircle size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                        <dt className="font-medium text-text-muted">Q&amp;A activity:</dt>
+                        <dd className="ui-m-0 font-semibold text-text-strong">
+                          {recap.summary.questions_asked_count}{' '}
+                          {recap.summary.questions_asked_count === 1 ? 'question' : 'questions'} asked
+                        </dd>
+                      </div>
+
+                      <div className="ui-flex ui-items-center ui-gap-1.5">
+                        <CheckCircle2 size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                        <dt className="font-medium text-text-muted">Feedback:</dt>
+                        <dd className="ui-m-0 font-semibold text-text-strong">
+                          {recap.summary.feedback_submitted ? 'Submitted' : 'Not yet submitted'}
+                        </dd>
+                      </div>
+
+                      {recap.summary.certificate_code ? (
+                        <div className="ui-flex ui-items-center ui-gap-1.5">
+                          <Award size={14} className="shrink-0 text-text-muted" aria-hidden="true" />
+                          <dt className="font-medium text-text-muted">Certificate:</dt>
+                          <dd className="ui-m-0">
+                            <Link
+                              to={`/certificates/${encodeURIComponent(recap.summary.certificate_code)}`}
+                              className="font-mono font-semibold text-text-strong underline underline-offset-4"
+                            >
+                              {recap.summary.certificate_code}
+                            </Link>
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+
+                    {recap.summary.talks.length > 0 ? (
+                      <div className="ui-flex ui-flex-col ui-gap-1.5">
+                        <div className="ui-text-xs ui-font-semibold text-text-muted">Your sessions</div>
+                        <ul className="ui-m-0 list-none p-0 ui-flex ui-flex-col ui-gap-1">
+                          {recap.summary.talks.map((talk) => (
+                            <li
+                              key={talk.id}
+                              className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 rounded-sm border border-solid border-border-hairline px-3 py-1.5 text-xs"
+                            >
+                              <span className="ui-font-medium text-text-strong">{talk.topic_title}</span>
+                              <Badge tone="neutral">{talk.role}</Badge>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+
+                    {recap.summary.badges_earned.length > 0 ? (
+                      <div className="ui-flex ui-flex-col ui-gap-1.5">
+                        <div className="ui-text-xs ui-font-semibold text-text-muted">
+                          Badges &amp; achievements
+                        </div>
+                        <div className="ui-flex ui-flex-wrap ui-gap-2">
+                          {recap.summary.badges_earned.map((badge) => (
+                            <Badge key={badge.slug} tone="ink">
+                              <Award size={12} aria-hidden="true" />
+                              <span>{badge.name}</span>
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3 pt-1">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() =>
+                          setShareCardPayload({
+                            type: 'event_recap',
+                            eventId: event.id,
+                            eventTitle: recap.event_title || event.title,
+                            eventStartsAt: event.starts_at,
+                            eventEndsAt: event.ends_at,
+                            recipientName: user?.name ?? null,
+                            roleSummary: recap.summary.role_summary,
+                            checkedIn: recap.summary.checked_in,
+                            questionsAskedCount: recap.summary.questions_asked_count,
+                            talks: recap.summary.talks.map((t) => ({
+                              topicTitle: t.topic_title,
+                              role: t.role,
+                            })),
+                            badgesEarnedCount: recap.summary.badges_earned.length,
+                            eventUrl: `/events/${encodeURIComponent(event.id)}`,
+                            certificateCode: recap.summary.certificate_code,
+                            certificateVerifyUrl: recap.summary.certificate_code
+                              ? `/certificates/${encodeURIComponent(recap.summary.certificate_code)}`
+                              : null,
+                          })
+                        }
+                      >
+                        <Share2 size={14} aria-hidden="true" />
+                        Share recap card
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        loading={recapGenerating}
+                        disabled={recapGenerating}
+                        onClick={() => void handleGeneratePersonalRecap()}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                        Refresh recap
+                      </Button>
+                      <Link
+                        to={`/me/events/${encodeURIComponent(event.id)}`}
+                        className="ui-text-xs ui-font-medium text-text-strong underline underline-offset-4"
+                      >
+                        Open full participation view
+                      </Link>
+                    </div>
+                  </div>
+                )}
+              </article>
+            </div>
+          </>
+        );
+      })()}
 
       <ShareCardDialog
         open={shareCardPayload !== null}

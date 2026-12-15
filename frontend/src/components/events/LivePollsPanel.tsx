@@ -26,6 +26,7 @@ export function LivePollsPanel({
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   const enabled = eventStatus !== 'draft' && eventStatus !== 'cancelled';
+  const isCompleted = eventStatus === 'completed';
 
   const fetcher = useCallback(
     ({ etag, signal }: { etag: string | null; signal: AbortSignal }) =>
@@ -75,7 +76,7 @@ export function LivePollsPanel({
     getIntervalMs,
     jitterMs: 500,
     elementRef: panelRef,
-    externalVisible,
+    externalVisible: isCompleted ? true : externalVisible,
     resetKey: eventId,
     onData: handlePollSnapshot,
   });
@@ -96,6 +97,13 @@ export function LivePollsPanel({
   const polls = data?.polls ?? [];
   const openCount = polls.filter((p) => p.status === 'open').length;
 
+  if (isCompleted && loading && !data && !error) {
+    return <section ref={panelRef} hidden aria-hidden="true" />;
+  }
+  if (isCompleted && !loading && !error && polls.length === 0) {
+    return null;
+  }
+
   return (
     <section ref={panelRef} aria-labelledby="event-live-polls-heading" data-slot="live-polls-panel">
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -109,20 +117,22 @@ export function LivePollsPanel({
             className="ui-m-0 ui-flex ui-items-center ui-gap-2 text-lg font-semibold tracking-heading text-text-strong"
           >
             <BarChart3 className="size-5" aria-hidden="true" />
-            Live polls &amp; quizzes ({polls.length})
+            {isCompleted ? `Event polls & quizzes (${polls.length})` : `Live polls & quizzes (${polls.length})`}
           </h2>
           {openCount > 0 ? <Badge tone="ink">{openCount} open now</Badge> : null}
         </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={loading}
-          onClick={() => void refresh()}
-        >
-          <RefreshCw className="size-4" aria-hidden="true" />
-          Refresh
-        </Button>
+        {!isCompleted ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw className="size-4" aria-hidden="true" />
+            Refresh
+          </Button>
+        ) : null}
       </div>
 
       {isOffline || isReconnecting ? (

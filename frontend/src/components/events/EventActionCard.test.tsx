@@ -74,4 +74,27 @@ describe('EventActionCard venue actions (Vòng 2 #2, 3.1·5)', () => {
     expect(screen.getByText('Location to be announced')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Open in Maps/ })).toBeNull();
   });
+
+  it('uses "Event details" and hides registration window, capacity target, and venue buttons on completed events', () => {
+    render(
+      <EventActionCard
+        event={{
+          ...makeEvent({ type: 'in_person', venue_name: 'Da Nang', venue_address: '14 - 16 Nguyen Huu Thong', online_url: null }),
+          status: 'completed',
+          registration_opens_at: '2026-11-23T09:50:00Z',
+          registration_closes_at: '2026-11-27T10:00:00Z',
+        }}
+      >
+        {null}
+      </EventActionCard>,
+    );
+    const card = document.querySelector('[data-slot="event-action-card"]') as HTMLElement;
+    expect(within(card).getByRole('heading', { name: 'Event details' })).toBeInTheDocument();
+    expect(within(card).queryByRole('heading', { name: 'Join event' })).toBeNull();
+    expect(within(card).getByText('Da Nang · 14 - 16 Nguyen Huu Thong')).toBeInTheDocument();
+    expect(within(card).queryByRole('link', { name: /Open in Maps/ })).toBeNull();
+    expect(within(card).queryByRole('button', { name: /Copy address/ })).toBeNull();
+    expect(card.querySelector('[data-slot="registration-window"]')).toBeNull();
+    expect(card.querySelector('[data-slot="capacity-target"]')).toBeNull();
+  });
 });

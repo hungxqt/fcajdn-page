@@ -80,12 +80,13 @@ interface EventActionCardProps {
 }
 
 export function EventActionCard({ event, children }: EventActionCardProps) {
+  const isCompleted = event.status === 'completed';
   const multiDay = eventDateKey(event.starts_at) !== eventDateKey(event.ends_at);
   return (
     <Card className="ui-flex ui-flex-col ui-gap-6 p-6" data-slot="event-action-card">
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
         <h2 className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
-          Join event
+          {isCompleted ? 'Event details' : 'Join event'}
         </h2>
         <span
           className={`rounded-lg border border-solid px-3 py-1 text-xs font-medium ${isPastEvent(event) ? pastToneClass : formatToneClass[event.location.type]}`}
@@ -113,12 +114,12 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
             <span className="ui-flex ui-items-center ui-justify-between ui-gap-3">
               <span className="ui-flex ui-flex-col ui-gap-1">
                 <span className="text-xs text-text-muted">Starts</span>
-                <span className="font-mono text-lg font-semibold tabular-nums">{formatEventTime(event.starts_at)}</span>
+                <span className="font-mono text-lg font-semibold whitespace-nowrap tabular-nums">{formatEventTime(event.starts_at)}</span>
               </span>
               <ArrowRight className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
               <span className="ui-flex ui-flex-col ui-gap-1 text-right">
                 <span className="text-xs text-text-muted">Ends</span>
-                <span className="font-mono text-lg font-semibold tabular-nums">{formatEventTime(event.ends_at)}</span>
+                <span className="font-mono text-lg font-semibold whitespace-nowrap tabular-nums">{formatEventTime(event.ends_at)}</span>
               </span>
             </span>
           </dd>
@@ -128,7 +129,7 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
           <div>
             <dt className="sr-only">Location</dt>
             <dd className="ui-m-0 break-words text-base font-medium text-text-strong">{eventLocationLabelForViewer(event)}</dd>
-            <VenueActions event={event} />
+            {!isCompleted ? <VenueActions event={event} /> : null}
             {event.location.online_url && canViewOnlineUrl(event) ? (
               <a
                 className="ui-mt-2 ui-flex min-h-8 ui-items-center rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"
@@ -143,41 +144,45 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
         </div>
       </dl>
 
-      {(event.registration_opens_at || event.registration_closes_at) ? (
+      {!isCompleted && (event.registration_opens_at || event.registration_closes_at) ? (
         <div className="event-time-range ui-flex ui-flex-col ui-gap-2" data-slot="registration-window">
           <span className="text-xs font-medium uppercase tracking-heading text-text-muted">Registration</span>
           <div className="ui-flex ui-items-center ui-justify-between ui-gap-3">
             <div className="ui-flex ui-flex-col ui-gap-1 min-w-0">
               <span className="text-xs text-text-muted">Opens</span>
-              <span className="font-mono text-sm font-semibold tabular-nums text-text-strong">
+              <span className="font-mono text-sm font-semibold whitespace-nowrap tabular-nums text-text-strong">
                 {event.registration_opens_at ? formatEventDateTime(event.registration_opens_at) : 'Now'}
               </span>
             </div>
             <ArrowRight className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
             <div className="ui-flex ui-flex-col ui-gap-1 min-w-0 text-right">
               <span className="text-xs text-text-muted">Closes</span>
-              <span className="font-mono text-sm font-semibold tabular-nums text-text-strong">
+              <span className="font-mono text-sm font-semibold whitespace-nowrap tabular-nums text-text-strong">
                 {event.registration_closes_at ? formatEventDateTime(event.registration_closes_at) : 'At start'}
               </span>
             </div>
           </div>
         </div>
       ) : null}
-      {event.seats_remaining !== null && event.seats_remaining !== undefined ? (
-        <CapacityMeter capacity={event.capacity} seatsRemaining={event.seats_remaining} />
-      ) : (
-        <div className="ui-flex ui-flex-col ui-gap-2" data-slot="capacity-target">
-          <div className="ui-flex ui-items-end ui-justify-between ui-gap-4 text-sm text-text-muted">
-            <span>Target capacity</span>
-            <strong className="ui-flex ui-items-baseline ui-gap-1 text-status-success-text">
-              <span className="font-mono text-2xl font-semibold leading-heading tabular-nums">{event.capacity}</span>
-              <span className="text-sm font-medium">spots</span>
-            </strong>
+      {!isCompleted ? (
+        event.seats_remaining !== null && event.seats_remaining !== undefined ? (
+          <CapacityMeter capacity={event.capacity} seatsRemaining={event.seats_remaining} />
+        ) : (
+          <div className="ui-flex ui-flex-col ui-gap-2" data-slot="capacity-target">
+            <div className="ui-flex ui-items-end ui-justify-between ui-gap-4 text-sm text-text-muted">
+              <span>Target capacity</span>
+              <strong className="ui-flex ui-items-baseline ui-gap-1 text-status-success-text">
+                <span className="font-mono text-2xl font-semibold leading-heading tabular-nums">{event.capacity}</span>
+                <span className="text-sm font-medium">spots</span>
+              </strong>
+            </div>
+            <progress className="capacity-meter-bar" aria-label={`Target capacity ${event.capacity} spots`} max={1} value={0} />
           </div>
-          <progress className="capacity-meter-bar" aria-label={`Target capacity ${event.capacity} spots`} max={1} value={0} />
-        </div>
-      )}
-      <div className="ui-flex ui-flex-col ui-gap-3 border-t border-border-hairline pt-6">{children}</div>
+        )
+      ) : null}
+      {children ? (
+        <div className="ui-flex ui-flex-col ui-gap-3 border-0 border-t border-solid border-border-hairline pt-6">{children}</div>
+      ) : null}
     </Card>
   );
 }

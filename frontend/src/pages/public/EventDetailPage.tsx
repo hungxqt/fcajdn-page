@@ -449,108 +449,23 @@ function EventDetail({ eventId }: { eventId?: string }) {
             : !user && canSpeak
               ? <Button asChild size="lg"><Link to={loginPath(eventPath)}>Sign in to participate</Link></Button>
               : null;
-  const showMobileBar = Boolean(mobileAction || attendeeStatus || speakerParticipation || isRestricted);
+  const isCompleted = event.status === 'completed';
+  const showMobileBar = !isCompleted && Boolean(mobileAction || attendeeStatus || speakerParticipation || isRestricted);
 
-  return (
-    <div
-      data-slot="event-detail-page"
-      className={`mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-4 pt-7 md:grid-cols-8 lg:grid-cols-12 ${showMobileBar ? 'event-detail-scroll-safe' : ''}`}
-    >
-      <header className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
-        {event.viewer?.can_manage && user?.role === 'admin' ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
-        <div className="wave5-parallax-wrapper rounded-md">
-          <div className="wave5-parallax-layer">
-            <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
-          </div>
-        </div>
-        {event.status !== 'published' ? <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge></div> : null}
-        <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
-        {event.series || event.topic_tags?.length ? (
-          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            {event.series ? (
-              <Link
-                to={`/series/${encodeURIComponent(event.series.slug)}`}
-                className="no-underline"
-              >
-                <Badge tone="ink">Series: {event.series.title}</Badge>
-              </Link>
-            ) : null}
-            {(event.topic_tags ?? []).map((tag) => (
-              <Link
-                key={tag}
-                to={`/events?tag=${encodeURIComponent(tag)}`}
-                className="no-underline"
-              >
-                <Badge tone="outline">#{tag}</Badge>
-              </Link>
-            ))}
-          </div>
-        ) : null}
-        {confirmation && attendeeStatus ? (
-          <section aria-labelledby="application-confirmation-title">
-            <Card className="ui-flex ui-flex-col ui-gap-3">
-              <h2
-                id="application-confirmation-title"
-                ref={confirmationRef}
-                tabIndex={-1}
-                aria-describedby="application-confirmation-details"
-                className="ui-m-0 scroll-mt-[calc(var(--layout-header-height)+var(--spacing-4))] text-lg font-semibold text-text-strong focus-visible:shadow-focus"
-              >
-                Application submitted
-              </h2>
-              <p id="application-confirmation-details" className="ui-m-0 wrap-anywhere text-sm text-text-muted">
-                <strong className="text-text-strong">{confirmation.event.title}</strong>
-                {' · '}{attendeeLabel(attendeeStatus)}.
-                {attendeeStatus === 'pending' ? ' You don’t have a ticket yet.' : null}
-                {attendeeStatus === 'registered' ? ' View your ticket in My events.' : null}
-                {attendeeStatus === 'expired' ? ` ${attendeeDescription(attendeeStatus)}` : null}
-              </p>
-              <div>
-                <Button asChild>
-                  <Link to={`/me/events/${encodeURIComponent(confirmation.event.id)}`}>View my application</Link>
-                </Button>
-              </div>
-            </Card>
-          </section>
-        ) : null}
-        {loadError || awaitingApplicationRefresh ? (
-          <Alert
-            tone={loadError ? 'destructive' : 'info'}
-            action={
-              <Button variant="outline" loading={loading} onClick={() => void loadEvent(true)}>
-                Retry event details
-              </Button>
-            }
-          >
-            {loadError ? 'Could not refresh event details.' : loading ? 'Refreshing event details…' : 'Your application hasn’t appeared in the event details yet.'}
-          </Alert>
-        ) : null}
-      </header>
+  const aboutSection = (
+    <section aria-labelledby="event-description">
+      <h2 id="event-description" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">About this event</h2>
+      <SafeMarkdown content={event.description} />
+    </section>
+  );
 
-      <div className="col-span-4 md:col-span-3 md:col-start-6 md:row-span-6 md:row-start-1 lg:col-span-5 lg:col-start-8">
-        <EventParticipationSidebar
-          event={event} user={user} locationPathWithSearch={eventPath}
-          canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
-          canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
-          attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
-          isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
-          reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
-          canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
-          reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
-          onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
-          onCancelAttendee={() => setCancelConfirmOpen(true)}
-          onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
-          onReleaseSeat={() => setReleaseConfirmOpen(true)}
-        />
-      </div>
-
-      <div className="col-span-4 ui-flex ui-flex-col ui-gap-6 md:col-span-5 lg:col-span-7">
-        {event.status === 'cancelled' ? <Alert tone="destructive" title="Event canceled">{event.cancellation_reason || 'The organizers canceled this event.'}</Alert> : null}
-        {event.status === 'completed' ? <Alert tone="info">This event has ended.</Alert> : null}
-        {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
-        {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
-        {!feedbackOnly && !announcementsOnly ? <>
-          {event.status === 'completed' ? (
+  const secondarySections = (
+    <>
+      {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
+      {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
+      {!feedbackOnly && !announcementsOnly ? (
+        <>
+          {isCompleted ? (
             <AfterThisEventSection
               event={event}
               program={program}
@@ -562,11 +477,13 @@ function EventDetail({ eventId }: { eventId?: string }) {
               eventPath={eventPath}
             />
           ) : null}
-          {event.selection_criteria_note ? <section aria-labelledby="selection-criteria"><h2 id="selection-criteria" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">How applications are reviewed</h2><SafeMarkdown content={event.selection_criteria_note} /></section> : null}
-          <section aria-labelledby="event-description"><h2 id="event-description" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">About this event</h2><SafeMarkdown content={event.description} /></section>
+          {!isCompleted && event.selection_criteria_note ? <section aria-labelledby="selection-criteria"><h2 id="selection-criteria" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">How applications are reviewed</h2><SafeMarkdown content={event.selection_criteria_note} /></section> : null}
+          {!isCompleted ? aboutSection : null}
           <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} agendaItems={agendaItems} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
-          <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The speakers will be announced soon.</p>}</section>
-          <EventSponsorsSection eventId={event.id} variant="full" />
+          {!isCompleted || programLoading || uniqueSpeakers.length > 0 ? (
+            <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The speakers will be announced soon.</p>}</section>
+          ) : null}
+          {!isCompleted ? <EventSponsorsSection eventId={event.id} variant="full" /> : null}
           <EventVolunteerSection
             eventId={event.id}
             eventStatus={event.status}
@@ -682,30 +599,131 @@ function EventDetail({ eventId }: { eventId?: string }) {
             programItems={program?.data}
             locationPathWithSearch={`${location.pathname}${location.search}`}
           />
-        </> : null}
-        {canAccessAnnouncements && !feedbackOnly ? (
-          <section aria-labelledby="event-announcements">
-            <div className="ui-mb-4 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-              <h2 id="event-announcements" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
-                Event announcements{announcements ? ` (${announcements.meta.total_items})` : ''}
+        </>
+      ) : null}
+      {canAccessAnnouncements && !feedbackOnly ? (
+        <section aria-labelledby="event-announcements">
+          <div className="ui-mb-4 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+            <h2 id="event-announcements" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
+              Event announcements{announcements ? ` (${announcements.meta.total_items})` : ''}
+            </h2>
+            {announcementsOnly ? (
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/events/${encodeURIComponent(event.id)}`}>Overview</Link>
+              </Button>
+            ) : null}
+          </div>
+          <EventAnnouncementsTab
+            items={announcements?.data ?? []}
+            meta={announcements?.meta ?? { page: announcementsPage, page_size: 20, total_items: 0, total_pages: 1 }}
+            loading={announcementsLoading}
+            error={announcementsError}
+            onPageChange={setAnnouncementsPage}
+            onRetry={() => setAnnouncementsReloadNonce((n) => n + 1)}
+          />
+        </section>
+      ) : null}
+      {canAccessFeedback && (!isCompleted || feedbackOnly) && (!feedbackOnly || program) && !announcementsOnly ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Event and session feedback</h2><div role="tablist" aria-label="Event feedback"><Button role="tab" aria-selected="true" variant="secondary">Event feedback</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
+    </>
+  );
+
+  return (
+    <div
+      data-slot="event-detail-page"
+      className={`mx-auto grid w-full max-w-(--layout-container-max) grid-cols-1 ui-gap-6 pt-7 lg:grid-cols-12 ${showMobileBar ? 'event-detail-scroll-safe' : ''}`}
+    >
+      <header className="min-w-0 ui-flex ui-flex-col ui-gap-4 lg:col-span-7">
+        {event.viewer?.can_manage && user?.role === 'admin' ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
+        <div className="wave5-parallax-wrapper rounded-md">
+          <div className="wave5-parallax-layer">
+            <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
+          </div>
+        </div>
+        {event.status !== 'published' ? <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge></div> : null}
+        <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
+        {event.series || event.topic_tags?.length ? (
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            {event.series ? (
+              <Link
+                to={`/series/${encodeURIComponent(event.series.slug)}`}
+                className="no-underline"
+              >
+                <Badge tone="ink">Series: {event.series.title}</Badge>
+              </Link>
+            ) : null}
+            {(event.topic_tags ?? []).map((tag) => (
+              <Link
+                key={tag}
+                to={`/events?tag=${encodeURIComponent(tag)}`}
+                className="no-underline"
+              >
+                <Badge tone="outline">#{tag}</Badge>
+              </Link>
+            ))}
+          </div>
+        ) : null}
+        {confirmation && attendeeStatus ? (
+          <section aria-labelledby="application-confirmation-title">
+            <Card className="ui-flex ui-flex-col ui-gap-3">
+              <h2
+                id="application-confirmation-title"
+                ref={confirmationRef}
+                tabIndex={-1}
+                aria-describedby="application-confirmation-details"
+                className="ui-m-0 scroll-mt-[calc(var(--layout-header-height)+var(--spacing-4))] text-lg font-semibold text-text-strong focus-visible:shadow-focus"
+              >
+                Application submitted
               </h2>
-              {announcementsOnly ? (
-                <Button asChild variant="outline" size="sm">
-                  <Link to={`/events/${encodeURIComponent(event.id)}`}>Overview</Link>
+              <p id="application-confirmation-details" className="ui-m-0 wrap-anywhere text-sm text-text-muted">
+                <strong className="text-text-strong">{confirmation.event.title}</strong>
+                {' · '}{attendeeLabel(attendeeStatus)}.
+                {attendeeStatus === 'pending' ? ' You don’t have a ticket yet.' : null}
+                {attendeeStatus === 'registered' ? ' View your ticket in My events.' : null}
+                {attendeeStatus === 'expired' ? ` ${attendeeDescription(attendeeStatus)}` : null}
+              </p>
+              <div>
+                <Button asChild>
+                  <Link to={`/me/events/${encodeURIComponent(confirmation.event.id)}`}>View my application</Link>
                 </Button>
-              ) : null}
-            </div>
-            <EventAnnouncementsTab
-              items={announcements?.data ?? []}
-              meta={announcements?.meta ?? { page: announcementsPage, page_size: 20, total_items: 0, total_pages: 1 }}
-              loading={announcementsLoading}
-              error={announcementsError}
-              onPageChange={setAnnouncementsPage}
-              onRetry={() => setAnnouncementsReloadNonce((n) => n + 1)}
-            />
+              </div>
+            </Card>
           </section>
         ) : null}
-        {canAccessFeedback && (event.status !== 'completed' || feedbackOnly) && (!feedbackOnly || program) && !announcementsOnly ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Event and session feedback</h2><div role="tablist" aria-label="Event feedback"><Button role="tab" aria-selected="true" variant="secondary">Event feedback</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
+        {loadError || awaitingApplicationRefresh ? (
+          <Alert
+            tone={loadError ? 'destructive' : 'info'}
+            action={
+              <Button variant="outline" loading={loading} onClick={() => void loadEvent(true)}>
+                Retry event details
+              </Button>
+            }
+          >
+            {loadError ? 'Could not refresh event details.' : loading ? 'Refreshing event details…' : 'Your application hasn’t appeared in the event details yet.'}
+          </Alert>
+        ) : null}
+        {isCompleted && !feedbackOnly && !announcementsOnly ? aboutSection : null}
+      </header>
+
+      <div className={isCompleted ? 'min-w-0 lg:col-span-5 lg:col-start-8 lg:row-start-1' : 'min-w-0 lg:col-span-5 lg:col-start-8 lg:row-span-6 lg:row-start-1'}>
+        <EventParticipationSidebar
+          event={event} user={user} locationPathWithSearch={eventPath}
+          canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
+          canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
+          attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
+          isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
+          reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
+          canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
+          reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
+          onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
+          onCancelAttendee={() => setCancelConfirmOpen(true)}
+          onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
+          onReleaseSeat={() => setReleaseConfirmOpen(true)}
+        />
+      </div>
+
+      <div className={isCompleted ? 'min-w-0 ui-flex ui-flex-col ui-gap-6 lg:col-span-12' : 'min-w-0 ui-flex ui-flex-col ui-gap-6 lg:col-span-7'}>
+        {event.status === 'cancelled' ? <Alert tone="destructive" title="Event canceled">{event.cancellation_reason || 'The organizers canceled this event.'}</Alert> : null}
+        {secondarySections}
       </div>
 
       {showMobileBar && mobileStatus ? (

@@ -244,8 +244,15 @@ export function EventLiveInteractionSection({
     (reactions?.counts ?? []).map((item) => [item.reaction_kind, item.count]),
   );
 
+  const isCompleted = eventStatus === 'completed';
+  const showQaSection = !isCompleted || Boolean(qaError) || questions.length > 0;
+
   return (
-    <div ref={containerRef} className="ui-flex ui-flex-col ui-gap-6 wave5-deferred-card" data-slot="event-live-interaction">
+    <div
+      ref={containerRef}
+      className={`ui-flex ui-flex-col ui-gap-6 empty:hidden ${eventStatus === 'published' ? 'wave5-deferred-card' : ''}`}
+      data-slot="event-live-interaction"
+    >
       {/* Live Polls & Mini-Quizzes */}
       <LivePollsPanel
         eventId={eventId}
@@ -255,7 +262,7 @@ export function EventLiveInteractionSection({
       />
 
       {/* Live Reactions & Ephemeral Presence */}
-      {eventStatus !== 'cancelled' && eventStatus !== 'draft' ? (
+      {eventStatus === 'published' ? (
         <Card compact>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
             <div>
@@ -310,20 +317,23 @@ export function EventLiveInteractionSection({
       ) : null}
 
       {/* Live Q&A */}
-      <section aria-labelledby="event-qa-heading">
-        <div className="ui-mb-4 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-          <h2 id="event-qa-heading" className="ui-m-0 flex items-center gap-2 text-lg font-semibold tracking-heading text-text-strong">
-            <MessageSquare className="size-5" aria-hidden="true" />
-            Live Q&amp;A ({questions.length})
-          </h2>
-          {qaRequireCheckIn ? <Badge tone="outline">Check-in required to post</Badge> : null}
-        </div>
+      {showQaSection ? (
+        <section aria-labelledby="event-qa-heading">
+          <div className="ui-mb-4 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+            <h2 id="event-qa-heading" className="ui-m-0 flex items-center gap-2 text-lg font-semibold tracking-heading text-text-strong">
+              <MessageSquare className="size-5" aria-hidden="true" />
+              {isCompleted ? `Event Q&A (${questions.length})` : `Live Q&A (${questions.length})`}
+            </h2>
+            {qaRequireCheckIn ? <Badge tone="outline">Check-in required to post</Badge> : null}
+          </div>
 
-        <ContextHintBanner
-          hintKey="qa.first_visit_hint"
-          title="Tip: Ask concise questions & upvote helpful ones"
-          description="Questions can target the general event or a specific speaker session. Upvote existing questions to bring them to the speakers' attention."
-        />
+          {!isCompleted ? (
+            <ContextHintBanner
+              hintKey="qa.first_visit_hint"
+              title="Tip: Ask concise questions & upvote helpful ones"
+              description="Questions can target the general event or a specific speaker session. Upvote existing questions to bring them to the speakers' attention."
+            />
+          ) : null}
 
         {qaError ? (
           <Alert tone="destructive" className="mt-3">
@@ -456,7 +466,8 @@ export function EventLiveInteractionSection({
             ))
           )}
         </div>
-      </section>
+        </section>
+      ) : null}
     </div>
   );
 }

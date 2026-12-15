@@ -640,9 +640,12 @@ describe('After this event & Post-event engagement UI', () => {
     );
 
     expect(await screen.findByRole('link', { name: 'Sign in to download slides' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Sign in to review feedback' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Sign in for certificate' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Sign in for personal recap' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Sign in for feedback, certificate & recap' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'After this event sections' })).toBeInTheDocument();
+    expect(document.querySelector('#materials')).not.toBeNull();
+    expect(document.querySelector('#feedback')).not.toBeNull();
+    expect(document.querySelector('#certificate')).not.toBeNull();
+    expect(document.querySelector('#personal-recap')).not.toBeNull();
     expect(unauthorizedCalls).toHaveLength(0);
 
     // Certificate code lookup validation + navigation
