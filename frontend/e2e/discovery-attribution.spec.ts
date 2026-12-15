@@ -114,7 +114,18 @@ test.describe('P2-F05 Discovery & Referral Attribution E2E', () => {
     await visitorPage
       .getByLabel(/How did you hear about this event/i)
       .selectOption('university_club');
-    await visitorPage.getByRole('button', { name: 'Submit registration' }).click();
+    // Wait for the registration POST itself: /Pending|Application/ also matches the pre-submit
+    // application copy, so it cannot prove the submission finished before the cookie check.
+    const [registrationResponse] = await Promise.all([
+      visitorPage.waitForResponse(
+        (res) =>
+          res.request().method() === 'POST' &&
+          new URL(res.url()).pathname === `/api/v1/events/${eventId}/registrations`,
+      ),
+      visitorPage.getByRole('button', { name: 'Submit registration' }).click(),
+    ]);
+    expect(registrationResponse.ok()).toBe(true);
+    await expect(visitorPage.getByRole('button', { name: 'Submit registration' })).toBeHidden();
     await expect(visitorPage.getByText(/Pending|Application/i).first()).toBeVisible();
 
     // Stored attribution draft cleared after successful submission.
