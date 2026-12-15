@@ -189,7 +189,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       await expect(coOrgPage.getByRole('link', { name: /Manage templates/i })).toHaveCount(0);
 
       await coOrgPage
-        .getByRole('checkbox', { name: `Mark ${firstSeededTitle} done` })
+        .getByRole('checkbox', { name: `Mark '${firstSeededTitle}' as done` })
         .click();
       await expect(coOrgPage.getByText(/1 of 15 done/i)).toBeVisible();
 
