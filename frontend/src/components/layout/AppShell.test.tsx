@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { StickyRegisterBar } from '@/components/events/StickyRegisterBar';
 import { AuthProvider } from '@/context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '@/lib/csrf';
 import { AppShell } from './AppShell';
 
-function renderShell(pathname = '/events') {
+function renderShell(pathname = '/events', content: ReactNode = <button type="button">Content</button>) {
   return render(
     <MemoryRouter initialEntries={[pathname]}>
       <AuthProvider>
-        <AppShell>
-          <button type="button">Content</button>
-        </AppShell>
+        <AppShell>{content}</AppShell>
       </AuthProvider>
     </MemoryRouter>,
   );
@@ -271,6 +271,22 @@ describe('Phase 3 application shell', () => {
     expect(seriesLink).toHaveAttribute('aria-current', 'page');
     expect(seriesLink).toHaveAttribute('data-slot', 'topnav-link');
     expect(topicBankLink).not.toHaveAttribute('aria-current');
+  });
+
+  it('puts the mobile participation bar after the footer and outside main content', async () => {
+    const onApply = vi.fn();
+    renderShell('/events/event-1', (
+      <StickyRegisterBar reviewNotice="Your application is subject to review.">
+        <button type="button" onClick={onApply}>Apply to attend</button>
+      </StickyRegisterBar>
+    ));
+
+    const footer = screen.getByRole('contentinfo');
+    const bar = screen.getByRole('region', { name: 'Participation actions' });
+    expect(footer.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('main')).not.toContainElement(bar);
+    await userEvent.click(within(bar).getByRole('button', { name: 'Apply to attend' }));
+    expect(onApply).toHaveBeenCalledTimes(1);
   });
 
   it('renders public Privacy Policy and Terms of Service links in the footer', () => {

@@ -65,8 +65,8 @@ jobs:
       smoke_run_storage_probe: ${{ vars.PROD_SMOKE_RUN_STORAGE_PROBE || vars.SMOKE_RUN_STORAGE_PROBE || '0' }}
       smoke_mailpit_url: "off"
       smoke_curl_opts: ${{ vars.PROD_SMOKE_CURL_OPTS || '-k' }}
-      backup_before_deploy: ${{ vars.PROD_BACKUP_BEFORE_DEPLOY || 'false' }}
-      m5_gate_mode: ${{ vars.PROD_M5_GATE_MODE || 'auto' }}
+      backup_before_deploy: ${{ vars.PROD_BACKUP_BEFORE_DEPLOY || vars.BACKUP_BEFORE_DEPLOY || 'true' }}
+      m5_gate_mode: ${{ vars.PROD_M5_GATE_MODE || vars.M5_GATE_MODE || 'auto' }}
       publish_latest: true
       enable_promote: true
       ref: ${{ inputs.ref || '' }}

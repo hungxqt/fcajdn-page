@@ -91,11 +91,11 @@ Chia làm 4 job tách bạch đặc quyền:
      1. Nếu là `dev`: đồng bộ các file `deploy/` cần thiết sang `/opt/fcajdn-page-dev/deploy` và sinh `/opt/fcajdn-page-dev/docker-compose.dev.secrets.yml` (quyền `0600`) qua [deploy/ci/render-dev-secrets.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/render-dev-secrets.sh).
      2. Chiếm khóa host-level Docker deployment bằng `flock` trên `/tmp/fcajdn-docker-deploy.lock` để Dev và Production không pull/build/recreate/cleanup chồng chéo trên cùng Docker daemon.
      3. Pull `tqhung0105/fcajdn-page@<digest>`, xác minh `RepoDigests` + label revision/tree-hash, kiểm tra `docker compose config --format json` khớp 100% digest trên `migrate`, `doctor`, `api`, `worker`, `scheduler`.
-     4. Đảm bảo hạ tầng phụ trợ (`postgres`, `minio` + `minio-init`, `mailpit` trên Dev, `proxy-certs`) sẵn sàng mà không khởi động lại khi đang khỏe.
+     4. Đảm bảo hạ tầng phụ trợ (`postgres`, `minio` + `minio-init`, `mailpit` trên Dev) sẵn sàng mà không khởi động lại khi đang khỏe; dựng lại `proxy_img` trước khi chạy idempotent `proxy-certs` trên mọi lần deploy (nếu chứng chỉ vừa gia hạn, `PROXY_CERTS_REGENERATED=true` sẽ ép tái tạo các proxy sau khi rollover app).
      5. Kiểm tra pending non-backward-compatible migration (fail-closed trừ khi `maintenance=true`), kiểm tra rollback incompatible migration, chạy M5 gate nếu cần.
-     6. Nếu `maintenance=true`: dừng app clean -> đợi `0` kết nối DB `app_runtime`/`app_queue` -> backup `pg_dump -Fc` + kiểm tra TOC + ghi bảng `public.backup_runs`.
+     6. Backup & Drain: nếu `maintenance=true`, dừng app clean -> đợi `0` kết nối DB `app_runtime`/`app_queue`. Khi `public.events` tồn tại và (`maintenance=true` hoặc `BACKUP_BEFORE_DEPLOY` khác `false`, mặc định trên Prod là `true`), backup `pg_dump -Fc` + kiểm tra TOC + ghi bảng `public.backup_runs`.
      7. Chạy `migrate` -> khởi tạo schema `loco_queue` nếu DB mới -> `db-grants` + `harden.sql` -> `doctor`.
-     8. Rollout `worker`, `scheduler`, `api`, reload `proxy` / `minio-proxy`.
+     8. Rollout `worker`, `scheduler`, `api`, reload/tái tạo `proxy` / `minio-proxy` (tái tạo khi `UPDATE_NGINX=true`, chứng chỉ vừa gia hạn, hoặc proxy chưa chạy).
      9. Kiểm tra `/_readiness` nội bộ (`api` + `proxy`) và chạy [deploy/smoke.sh](file:///C:/cmd-folder/fcajdn-page/deploy/smoke.sh) (trên Dev có kiểm tra Mailpit qua `http://127.0.0.1:28025`, Production để `off`).
      10. Ghi state file (`.deploy-state/dev.json` hoặc `.deploy-state/production.json`) và release manifest (`.deploy-state/releases/<deployable_hash>.json`).
      11. Dọn Docker image cũ có **bảo vệ chéo hai môi trường**: đọc container đang tồn tại trên toàn daemon + `image_ref` / `previous_image_ref` / `retained_images` từ **cả state file của môi trường hiện tại lẫn peer state file** (`peer_state_file`), đồng thời luôn giữ tối thiểu 3 bản gần nhất và không bao giờ động tới Docker volumes.

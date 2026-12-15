@@ -70,14 +70,14 @@ export function AdminEventNotificationsTab({
         </p>
       )}
       <div className="ui-flex ui-flex-wrap ui-gap-2">
-        <Button size="sm" onClick={onOpenManualEmail}>
-          <MailPlus size={14} aria-hidden="true" />
-          Send email manually
-        </Button>
-        <Button asChild variant="outline" size="sm">
-          <Link to={`/admin/notifications?event_id=${event.id}`}>
+        <Button asChild size="sm">
+          <Link to={`/admin/notifications?event_id=${encodeURIComponent(event.id)}&notification_type=event_published`}>
             View email log details
           </Link>
+        </Button>
+        <Button size="sm" variant="outline" onClick={onOpenManualEmail}>
+          <MailPlus size={14} aria-hidden="true" />
+          Send email manually
         </Button>
       </div>
     </Card>

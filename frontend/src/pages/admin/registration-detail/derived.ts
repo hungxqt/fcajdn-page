@@ -4,6 +4,14 @@ import { countChars } from '../../../lib/validation';
 import type { AdminRegistrationView } from '../../../types/api';
 import type { RegistrationDetailController } from './useRegistrationDetailPage';
 
+export function canApproveRegistration(registration: AdminRegistrationView, nowMs: number, busy: boolean) {
+  return !busy &&
+    registration.review.can_approve &&
+    registration.status === 'pending' &&
+    registration.event.status === 'published' &&
+    Date.parse(registration.event.starts_at) > nowMs;
+}
+
 export function getRegistrationDetailDerived(c: RegistrationDetailController, registration: AdminRegistrationView) {
   const effectiveStatus = computeEffectiveRegistrationStatus(
     registration.status,

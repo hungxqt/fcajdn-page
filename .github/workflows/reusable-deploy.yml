@@ -90,9 +90,9 @@ on:
         default: "-k"
         type: string
       backup_before_deploy:
-        description: "Set to 'true' to force pre-migration pg_dump even when maintenance=false"
+        description: "Pre-migration pg_dump before deploy (set exactly 'false' to skip on non-maintenance deploys)"
         required: false
-        default: "false"
+        default: "true"
         type: string
       m5_gate_mode:
         description: "M5 gate mode (auto or always)"

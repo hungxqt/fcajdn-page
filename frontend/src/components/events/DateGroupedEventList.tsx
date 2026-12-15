@@ -1,5 +1,5 @@
 import { createElement, useMemo, useState } from 'react';
-import type { EventSummaryView } from '@/types/api';
+import type { EventSummaryView, RecommendedEventItemView } from '@/types/api';
 import { eventDateKey, formatEventDateHeading } from '@/lib/eventFormat';
 import { isPastEvent } from '@/lib/eventPhase';
 import { compareUpcomingThenPast } from '@/lib/monthFilter';
@@ -18,10 +18,14 @@ export function DateGroupedEventList({
   events,
   headingLevel = 2,
   sortDirection = 'ascending',
+  discovery = false,
+  recommendationReasons,
 }: {
   events: EventSummaryView[];
   headingLevel?: HeadingLevel;
   sortDirection?: SortDirection;
+  discovery?: boolean;
+  recommendationReasons?: ReadonlyMap<string, RecommendedEventItemView['reasons']>;
 }) {
   const [nowMs] = useState(() => Date.now());
   const groups = useMemo(() => {
@@ -88,6 +92,8 @@ export function DateGroupedEventList({
                     event={event}
                     headingLevel={eventHeadingLevel}
                     deferred={group !== groups[0] || index >= 3}
+                    discovery={discovery}
+                    recommendationReasons={recommendationReasons?.get(event.id)}
                   />
                 ))}
               </ul>

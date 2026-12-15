@@ -123,7 +123,6 @@ export function HomePage() {
 
             {signedIn ? (
               <RecommendedEventsSection
-                variant="home"
                 authReady={authReady}
                 user={user}
                 limit={3}

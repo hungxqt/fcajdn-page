@@ -46,4 +46,4 @@ Vào GitHub **Actions -> Deploy -> Run workflow** (trên nhánh `main`):
 
 `run-deploy.sh` luôn kiểm tra trước danh sách non-backward-compatible migrations trong DB:
 - Nếu `maintenance=false` mà còn migration breaking chưa chạy, deployment **tự động hủy trước khi chạm container đang chạy** và báo lỗi yêu cầu bật `maintenance=true`.
-- Khi `maintenance=true` hoặc `PROD_BACKUP_BEFORE_DEPLOY=true`, script tự dump `pg_dump -Fc` vào `/opt/fcajdn-page/deploy/backups/pre-migrate-<ts>-<sha12>.dump`, kiểm tra TOC có `TABLE public events`, tính `.sha256`, và ghi log vào bảng `public.backup_runs`.
+- Khi `maintenance=true` hoặc `PROD_BACKUP_BEFORE_DEPLOY` (hoặc `BACKUP_BEFORE_DEPLOY`) khác `false` (mặc định bật `true` trên Production; đặt chính xác `false` để bỏ qua khi deploy thường), script tự dump `pg_dump -Fc` vào `/opt/fcajdn-page/deploy/backups/pre-migrate-<ts>-<sha12>.dump`, kiểm tra TOC có `TABLE public events`, tính `.sha256`, và ghi log vào bảng `public.backup_runs`.

@@ -151,6 +151,8 @@ services:
     environment:
       PROXY_EXPORT_PUBLIC_CERT: "true"
       PROXY_TLS_SAN: ${PROXY_TLS_SAN:-DNS:localhost,IP:127.0.0.1}
+      PROXY_TLS_DAYS: ${PROXY_TLS_DAYS:-30}
+      PROXY_TLS_RENEW_BEFORE_DAYS: ${PROXY_TLS_RENEW_BEFORE_DAYS:-7}
     volumes:
       - proxy_certs:/etc/nginx/certs
       - proxy_public_certs:/etc/nginx/public-certs
@@ -409,6 +411,12 @@ services:
       PROXY_MINIO_SERVER_NAME: ${PROXY_MINIO_SERVER_NAME:-}
       PROXY_MINIO_PATH_BUCKET: ${PROXY_MINIO_PATH_BUCKET:-}
       PROXY_TLS_SAN: ${PROXY_TLS_SAN:-DNS:localhost,IP:127.0.0.1}
+      PROXY_TLS_DAYS: ${PROXY_TLS_DAYS:-30}
+      PROXY_TLS_RENEW_BEFORE_DAYS: ${PROXY_TLS_RENEW_BEFORE_DAYS:-7}
+      # Empty = off. Behind a host-side cloudflared: the Docker gateway IPs only (see
+      # docs/runbooks/cloudflare-tunnel.md), never a whole subnet.
+      PROXY_REAL_IP_FROM: ${PROXY_REAL_IP_FROM:-}
+      PROXY_REAL_IP_HEADER: ${PROXY_REAL_IP_HEADER:-CF-Connecting-IP}
     ports:
       - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTPS_PORT:-8443}:443"
       - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTP_PORT:-8080}:80"

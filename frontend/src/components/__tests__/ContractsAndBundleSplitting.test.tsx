@@ -253,7 +253,7 @@ describe('Finding 16 contracts, drift fixes, lazy routes, and ChunkErrorBoundary
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('4 pending review')).toBeInTheDocument();
+    expect(await screen.findByText('4 attendee applications pending')).toBeInTheDocument();
   });
 
   it('renders AdminEventDetailPage filter counts, null-safe attendee email, and speaker proposals', async () => {

@@ -63,6 +63,8 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 | `PROXY_ROLE` / `PROXY_HTTPS_PORT` | `app` / `"443"` | `app` / `"443"` |
 | `PROXY_MINIO_PATH_BUCKET` / `PROXY_MINIO_SERVER_NAME` | `event-platform-dev-slides` / `""` | `event-platform-slides` / theo Compose Prod |
 | `PROXY_TLS_SAN` | `DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1` | SAN Production |
+| `PROXY_TLS_DAYS` / `PROXY_TLS_RENEW_BEFORE_DAYS` | `30` / `7` | `30` / `7` (tái sinh khi còn <= 7 ngày) |
+| `PROXY_REAL_IP_FROM` / `PROXY_REAL_IP_HEADER` | `""` / `CF-Connecting-IP` | Cấu hình tin cậy IP proxy tunnel (xem `docs/runbooks/cloudflare-tunnel.md`) |
 | `DEV_INFRA_TAG` | `dev` (tách image `event-platform-postgres:dev`, `event-platform-proxy:dev`) | Không dùng (`:1`) |
 
 ---

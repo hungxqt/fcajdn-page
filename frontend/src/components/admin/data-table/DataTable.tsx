@@ -258,7 +258,7 @@ export function DataTable<TData extends RowData>({
                   onRowOpen?.(row.original);
                 }}
                 onKeyDown={(event) => {
-                  if (onRowOpen && (event.key === 'Enter' || event.key === ' ')) {
+                  if (event.target === event.currentTarget && onRowOpen && (event.key === 'Enter' || event.key === ' ')) {
                     event.preventDefault();
                     onRowOpen(row.original);
                   }

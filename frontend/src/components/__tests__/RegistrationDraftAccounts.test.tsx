@@ -92,7 +92,7 @@ describe('round 2 · registration draft between accounts', () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('user-a'));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Register to attend' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
     fireEvent.change(await screen.findByLabelText(/Reason for attending/i), { target: { value: 'A private reason for attending' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -102,7 +102,7 @@ describe('round 2 · registration draft between accounts', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'LoginB' }));
     await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('user-b'));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Register to attend' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
     expect(await screen.findByLabelText(/Reason for attending/i)).toHaveValue('');
   });
 });

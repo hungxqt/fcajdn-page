@@ -83,10 +83,17 @@ psql_owner() {
 }
 
 cleanup_docker_config() {
-  if [ -n "${DOCKER_CONFIG:-}" ] && [ -d "${DOCKER_CONFIG:-}" ]; then
-    docker --config "$DOCKER_CONFIG" logout >/dev/null 2>&1 || true
-    rm -rf "$DOCKER_CONFIG"
-  fi
+  local cfg="${DEPLOY_DOCKER_CONFIG_TMP:-}"
+  case "$cfg" in
+    "${RUNNER_TEMP:-/tmp}"/deploy-docker-config.*)
+      if [ -d "$cfg" ]; then
+        docker --config "$cfg" logout >/dev/null 2>&1 || true
+        rm -rf "$cfg"
+      fi
+      ;;
+    "") ;;
+    *) echo "::warning::Refusing to delete unexpected docker config path: $cfg" ;;
+  esac
 }
 
 main() {
@@ -269,8 +276,11 @@ main() {
 
   if [ -n "${DOCKERHUB_PULL_USERNAME:-}" ] && [ -n "${DOCKERHUB_PULL_TOKEN:-}" ]; then
     echo "::group::Authenticate to Docker Hub"
-    docker_cfg="$(mktemp -d)"
+    # Script-owned config dir: cleanup deletes only this path, never an ambient DOCKER_CONFIG
+    # that the runner service may export for the deploy user.
+    docker_cfg="$(mktemp -d "${RUNNER_TEMP:-/tmp}/deploy-docker-config.XXXXXX")"
     chmod 700 "$docker_cfg"
+    DEPLOY_DOCKER_CONFIG_TMP="$docker_cfg"
     printf '%s\n' "$DOCKERHUB_PULL_TOKEN" \
       | docker --config "$docker_cfg" login --username "$DOCKERHUB_PULL_USERNAME" --password-stdin >/dev/null
     export DOCKER_CONFIG="$docker_cfg"
@@ -388,8 +398,18 @@ main() {
       run_compose run --rm --no-deps minio-init
     fi
   fi
-  if [ -z "$(run_compose ps -a -q proxy-certs 2>/dev/null | head -n1 || true)" ]; then
-    run_compose run --rm --no-deps proxy-certs
+  # Run on every deploy, not only when no proxy-certs container exists: an exited one-shot from an
+  # earlier `up` would otherwise skip renewal forever. The script is idempotent (reuses a valid pair).
+  PROXY_CERTS_REGENERATED="false"
+  certs_out="$(run_compose run --rm --no-deps proxy-certs 2>&1)" \
+    || { printf '%s\n' "$certs_out"; exit 1; }
+  printf '%s\n' "$certs_out"
+  if printf '%s' "$certs_out" | grep -q 'generated a '; then
+    # New CA + leaf on disk. Running proxies keep serving the old leaf from memory, which still matches
+    # the CA the running app processes trust. They are recreated below after api/worker/scheduler
+    # have been recreated with the new CA, so an earlier failure never leaves mismatched CAs.
+    echo "::warning::proxy certificate regenerated; proxies will be recreated after the app services"
+    PROXY_CERTS_REGENERATED="true"
   fi
   echo "::endgroup::"
 
@@ -488,7 +508,9 @@ main() {
   PRE_RELEASE_BACKUP_SHA=""
   PRE_RELEASE_BACKUP_SIZE=""
   PRE_RELEASE_BACKUP_AT=""
-  if [ "$events_exists" = "t" ] && { [ "$MAINTENANCE" = "true" ] || [ "${BACKUP_BEFORE_DEPLOY:-false}" = "true" ]; }; then
+  # Back up by default: an online deploy can still run migrations. Set BACKUP_BEFORE_DEPLOY=false
+  # to skip on non-maintenance deployments (maintenance deployments always back up).
+  if [ "$events_exists" = "t" ] && { [ "$MAINTENANCE" = "true" ] || [ "${BACKUP_BEFORE_DEPLOY:-true}" != "false" ]; }; then
     (
       umask 077
       mkdir -p "$BACKUP_DIR"
@@ -597,7 +619,7 @@ SQL
   fi
 
   proxy_running="$(run_compose ps -q --status running proxy 2>/dev/null | head -n1 || true)"
-  if [ "$UPDATE_NGINX" = "true" ] || [ -z "$proxy_running" ]; then
+  if [ "$UPDATE_NGINX" = "true" ] || [ "${PROXY_CERTS_REGENERATED:-false}" = "true" ] || [ -z "$proxy_running" ]; then
     run_compose up -d --no-deps --no-build --force-recreate --wait "${proxies[@]}"
   else
     for p in "${proxies[@]}"; do
