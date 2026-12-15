@@ -160,7 +160,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       expect(dueLabelFor).toBeTruthy();
       await fillDateTime(adminPage, dueLabelFor!, new Date(Date.now() - 2 * 24 * 60 * 60_000));
       await addDialog.getByRole('button', { name: /^Add task$/i }).click();
-      await expect(adminPage.getByText(customOverdueTitle)).toBeVisible();
+      await expect(adminPage.getByText(customOverdueTitle, { exact: true })).toBeVisible();
 
       // Switch layout to flat checklist order and test reorder + reload persistence.
       await adminPage.getByLabel(/Layout & ordering/i).selectOption('order');
@@ -217,8 +217,8 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
 
       await adminPage.goto(`/admin/events/${clonedEventId}?tab=prep-checklist`);
       await expect(adminPage.getByText(/0 of 16 done \(0%\)/i)).toBeVisible();
-      await expect(adminPage.getByText(firstSeededTitle)).toBeVisible();
-      await expect(adminPage.getByText(customOverdueTitle)).toBeVisible();
+      await expect(adminPage.getByText(firstSeededTitle, { exact: true })).toBeVisible();
+      await expect(adminPage.getByText(customOverdueTitle, { exact: true })).toBeVisible();
 
       // 6. Global admin manages reusable prep templates page (create, archive, show archived, restore).
       await adminPage.goto('/admin/events');

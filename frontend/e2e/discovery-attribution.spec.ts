@@ -142,7 +142,7 @@ test.describe('P2-F05 Discovery & Referral Attribution E2E', () => {
 
     await adminPage.goto('/admin/analytics');
     await expect(adminPage.getByRole('heading', { name: 'Discovery & referral attribution' })).toBeVisible();
-    await adminPage.getByRole('button', { name: /Referral codes/i }).click();
+    await adminPage.getByRole('button', { name: 'Referral codes', exact: true }).click();
     await expect(adminPage.getByRole('dialog')).toBeVisible();
     await expect(adminPage.getByRole('heading', { name: 'Share link & UTM builder' })).toBeVisible();
     await adminPage.getByRole('button', { name: 'Close', exact: true }).click();
