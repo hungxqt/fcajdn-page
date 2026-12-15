@@ -406,6 +406,20 @@ describe('EventParticipationView', () => {
     expect(await within(venue).findByText('Address copied.')).toBeInTheDocument();
   });
 
+  it.each(['Da Nang', null])('shows an unavailable address for an in-person ticket (%j)', async (name) => {
+    mockMyEventsApi({
+      registrations: [registeredRow()],
+      tickets: { reg1: ticketFor('reg1', ev) },
+      events: { ev1: { location: { type: 'in_person', venue_name: name, venue_address: null, online_url: null } } },
+    });
+    renderView();
+    const ticketCard = within(await screen.findByLabelText('Event ticket'));
+    expect(await ticketCard.findByText('Address unavailable.')).toBeInTheDocument();
+    if (name) expect(ticketCard.getByText(name)).toBeInTheDocument();
+    expect(ticketCard.queryByRole('link', { name: 'Open in Maps' })).not.toBeInTheDocument();
+    expect(ticketCard.queryByRole('button', { name: 'Copy address' })).not.toBeInTheDocument();
+  });
+
   it('3.1·5: an online event shows no venue on the ticket', async () => {
     mockMyEventsApi({
       registrations: [registeredRow()],

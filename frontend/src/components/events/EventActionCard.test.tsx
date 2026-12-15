@@ -48,13 +48,16 @@ describe('EventActionCard venue actions (Vòng 2 #2, 3.1·5)', () => {
     expect(card.querySelector('[data-slot="capacity-target"]')).not.toBeNull();
   });
 
-  it('offers the venue actions for a hybrid event too', () => {
+  it.each([null, '  '])('shows a venue-name-only hybrid location without address actions (%j)', (address) => {
     render(
-      <EventActionCard event={makeEvent({ type: 'hybrid', venue_name: 'Hall B', venue_address: null, online_url: null })}>
+      <EventActionCard event={makeEvent({ type: 'hybrid', venue_name: 'Da Nang', venue_address: address, online_url: null })}>
         <span>actions</span>
       </EventActionCard>,
     );
-    expect(screen.getByRole('link', { name: /Open in Maps/ })).toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=Hall%20B');
+    expect(screen.getByText('Da Nang')).toBeInTheDocument();
+    expect(screen.getByText('Address unavailable.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open in Maps' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copy address' })).not.toBeInTheDocument();
   });
 
   it('shows no venue actions for an online event or an event without a venue', () => {
@@ -65,13 +68,14 @@ describe('EventActionCard venue actions (Vòng 2 #2, 3.1·5)', () => {
     );
     expect(screen.queryByRole('link', { name: /Open in Maps/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Copy address/ })).toBeNull();
+    expect(screen.getByText('Meeting link available to approved participants when provided.')).toBeInTheDocument();
     online.unmount();
     render(
       <EventActionCard event={makeEvent({ type: 'in_person', venue_name: null, venue_address: null, online_url: null })}>
         <span>actions</span>
       </EventActionCard>,
     );
-    expect(screen.getByText('Location to be announced')).toBeInTheDocument();
+    expect(screen.getByText('Address unavailable.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Open in Maps/ })).toBeNull();
   });
 

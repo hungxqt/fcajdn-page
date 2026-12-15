@@ -46,6 +46,12 @@ export function MyEventsPage() {
   const { entries, loading, error, truncated, loadedAt, reload } = useMyEvents();
   const { upcoming, past } = useMemo(() => splitMyEvents(entries, loadedAt), [entries, loadedAt]);
   const pinned = useMemo(() => pinTodayEvents(upcoming, loadedAt), [upcoming, loadedAt]);
+  const currentTabEmpty = !(loading && entries.length === 0) && !error && (tab === 'past' ? past : upcoming).length === 0;
+  const browseEvents = (
+    <Button asChild className="min-h-ext-48">
+      <Link to="/events">Browse events</Link>
+    </Button>
+  );
 
   const selectTab = (next: string) => {
     const params = new URLSearchParams(searchParams);
@@ -63,9 +69,7 @@ export function MyEventsPage() {
             <Button asChild variant="outline" className="min-h-ext-48">
               <Link to="/me/engagement">Badges &amp; calendar feed</Link>
             </Button>
-            <Button asChild className="min-h-ext-48">
-              <Link to="/events">Browse events</Link>
-            </Button>
+            {!currentTabEmpty ? browseEvents : null}
           </div>
         </header>
 
@@ -110,11 +114,7 @@ export function MyEventsPage() {
                         ? 'Events you attended or applied to earlier are in the Past tab.'
                         : 'Find an event you are interested in and apply to attend.'
                     }
-                    action={
-                      <Button asChild>
-                        <Link to="/events">Browse events</Link>
-                      </Button>
-                    }
+                    action={currentTabEmpty ? browseEvents : undefined}
                   />
                 ) : (
                   <EventList entries={pinned.later} today={pinned.today} past={false} label="Upcoming events" />
@@ -122,7 +122,11 @@ export function MyEventsPage() {
               </TabsContent>
               <TabsContent value="past">
                 {past.length === 0 ? (
-                  <EmptyState title="No past events yet" description="Events that have ended will appear here." />
+                  <EmptyState
+                    title="No past events yet"
+                    description="Events you applied to or joined will appear here after they end."
+                    action={currentTabEmpty ? browseEvents : undefined}
+                  />
                 ) : (
                   <EventList entries={past} past label="Past events" />
                 )}
