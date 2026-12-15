@@ -98,8 +98,8 @@ cleanup_docker_config() {
 
 main() {
   echo "::group::Validate deployment environment"
-  : "${ENVIRONMENT:?}" "${COMPOSE_PROJECT_NAME:?}" "${DEPLOY_DIR:?}"
-  : "${SHA:?}" "${TAG:?}" "${IMAGE_DIGEST:?}" "${IMAGE_REF:?}" "${DEPLOYABLE_HASH:?}"
+  : "${ENVIRONMENT:?}" "${COMPOSE_PROJECT_NAME:?}" "${DEPLOY_DIR:?}" "${DOCKERHUB_REPOSITORY:?}"
+  : "${SHA:?}" "${TAG:?}" "${IMAGE_DIGEST:?}" "${DEPLOYABLE_HASH:?}"
   : "${IS_ROLLBACK:?}" "${MAINTENANCE:?}" "${FORCE:?}" "${UPDATE_NGINX:?}"
   UPDATE_POSTGRES="${UPDATE_POSTGRES:-false}"
   EXPECTED_IMAGE_REVISION="${EXPECTED_IMAGE_REVISION:-$SHA}"
@@ -108,6 +108,8 @@ main() {
   [[ "$TAG" =~ ^[0-9a-f]{12}$ ]] || { echo "::error::Invalid image tag: $TAG" >&2; exit 1; }
   [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid image digest: $IMAGE_DIGEST" >&2; exit 1; }
   [[ "$DEPLOYABLE_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid deployable_hash: $DEPLOYABLE_HASH" >&2; exit 1; }
+  IMAGE_REF="${IMAGE_REF:-${DOCKERHUB_REPOSITORY}:${TAG}@${IMAGE_DIGEST}}"
+  : "${IMAGE_REF:?}"
   case "$MAINTENANCE" in true|false) ;; *) echo "::error::Invalid maintenance flag: $MAINTENANCE" >&2; exit 1 ;; esac
   case "$FORCE" in true|false) ;; *) echo "::error::Invalid force flag: $FORCE" >&2; exit 1 ;; esac
   case "$IS_ROLLBACK" in true|false) ;; *) echo "::error::Invalid is_rollback flag: $IS_ROLLBACK" >&2; exit 1 ;; esac

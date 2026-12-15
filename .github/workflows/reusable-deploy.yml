@@ -206,7 +206,6 @@ jobs:
     outputs:
       image_tag: ${{ steps.finalize.outputs.image_tag }}
       image_digest: ${{ steps.finalize.outputs.image_digest }}
-      image_ref: ${{ steps.finalize.outputs.image_ref }}
       reused: ${{ steps.inspect.outputs.exists }}
       promoted: ${{ steps.inspect.outputs.promoted }}
     steps:
@@ -348,10 +347,11 @@ jobs:
           docker buildx imagetools inspect "${DOCKERHUB_REPOSITORY}@${digest}" >/dev/null
           image_ref="${DOCKERHUB_REPOSITORY}:${TAG}@${digest}"
 
+          # Never emit image_ref via GITHUB_OUTPUT: when DOCKERHUB_REPOSITORY begins with
+          # secrets.DOCKERHUB_USERNAME, GitHub Actions skips the output as containing a secret.
           {
             echo "image_tag=$TAG"
             echo "image_digest=$digest"
-            echo "image_ref=$image_ref"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -402,7 +402,7 @@ jobs:
           SHA: ${{ needs.plan.outputs.sha }}
           TAG: ${{ needs.build.outputs.image_tag }}
           IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
-          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
+          IMAGE_REF: ${{ inputs.dockerhub_repository }}:${{ needs.build.outputs.image_tag }}@${{ needs.build.outputs.image_digest }}
           DEPLOYABLE_HASH: ${{ needs.plan.outputs.deployable_hash }}
           EXPECTED_IMAGE_REVISION: ${{ needs.plan.outputs.expected_image_revision }}
           PLAN_LAST_SHA: ${{ needs.plan.outputs.last_sha }}
