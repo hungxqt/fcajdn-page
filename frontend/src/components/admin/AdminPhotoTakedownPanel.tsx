@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, XCircle } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -52,11 +53,18 @@ export function AdminPhotoTakedownPanel({
   const [resolvingId, setResolvingId] = useState<string | null>(null);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [resolveNotice, setResolveNotice] = useState<string | null>(null);
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const loadTakedowns = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && dataRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const res = await listAdminPhotoTakedowns(
           eventId,
@@ -65,12 +73,13 @@ export function AdminPhotoTakedownPanel({
         );
         if (signal?.aborted) return;
         setData(res);
+        setError(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (signal?.aborted) return;
-        setError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -87,6 +96,13 @@ export function AdminPhotoTakedownPanel({
     });
     return () => controller.abort();
   }, [loadTakedowns, refreshKey]);
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: [`event:${eventId}:photos`],
+    onEvent: () => void loadTakedowns(undefined, true),
+    onResync: () => void loadTakedowns(undefined, true),
+  });
 
   const handleResolve = async (requestId: string, decision: PhotoTakedownDecision) => {
     if (resolvingId) return;

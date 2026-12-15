@@ -16,8 +16,11 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { ContextHintBanner } from '../ui/ContextHintBanner';
 import { TextareaField } from '../ui/FormFields';
+import { LiveStatusBadge } from '../ui/LiveStatusBadge';
 import { NativeSelect } from '../ui/NativeSelect';
 import { useAuth } from '../../context/AuthContext';
+import { useRealtime } from '../../context/RealtimeContext';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   createEventQuestion,
   getEventPresence,
@@ -65,6 +68,8 @@ export function EventLiveInteractionSection({
   locationPathWithSearch,
 }: EventLiveInteractionSectionProps) {
   const { user } = useAuth();
+  const { status: sseStatus, isModuleEnabled } = useRealtime();
+  const liveQaModuleEnabled = isModuleEnabled('realtime.live_qa');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [isRenderedOnScreen, setIsRenderedOnScreen] = useState(true);
 
@@ -155,11 +160,25 @@ export function EventLiveInteractionSection({
     return () => controller.abort();
   }, [loadSnapshot]);
 
+  useEventStream({
+    module: 'realtime.live_qa',
+    topics: [`event:${eventId}:qa`, `event:${eventId}:live`],
+    enabled: Boolean(eventId) && eventStatus !== 'draft' && eventStatus !== 'cancelled',
+    onEvent: () => {
+      void loadSnapshot();
+    },
+    onResync: () => {
+      void loadSnapshot();
+    },
+  });
+
   useEffect(() => {
     if (!isRenderedOnScreen || eventStatus !== 'published') return;
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      void loadSnapshot();
+      if (liveQaModuleEnabled && sseStatus !== 'live') {
+        void loadSnapshot();
+      }
       if (user) {
         void heartbeatEventPresence(eventId, { surface: 'qa', is_typing: isTyping })
           .then(setPresence)
@@ -167,7 +186,16 @@ export function EventLiveInteractionSection({
       }
     }, 20_000);
     return () => window.clearInterval(intervalId);
-  }, [eventId, eventStatus, isRenderedOnScreen, isTyping, loadSnapshot, user]);
+  }, [
+    eventId,
+    eventStatus,
+    isRenderedOnScreen,
+    isTyping,
+    liveQaModuleEnabled,
+    loadSnapshot,
+    sseStatus,
+    user,
+  ]);
 
   useEffect(() => {
     if (!user || !isTyping || !isRenderedOnScreen) return;
@@ -323,6 +351,7 @@ export function EventLiveInteractionSection({
             <h2 id="event-qa-heading" className="ui-m-0 flex items-center gap-2 text-lg font-semibold tracking-heading text-text-strong">
               <MessageSquare className="size-5" aria-hidden="true" />
               {isCompleted ? `Event Q&A (${questions.length})` : `Live Q&A (${questions.length})`}
+              <LiveStatusBadge module="realtime.live_qa" showWhenPaused={false} />
             </h2>
             {qaRequireCheckIn ? <Badge tone="outline">Check-in required to post</Badge> : null}
           </div>

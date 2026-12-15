@@ -20,7 +20,10 @@ use crate::{
         },
         events::{self, EventStatus},
     },
-    services::{begin_locking_tx, outbox},
+    services::{
+        begin_locking_tx, outbox,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     settings::AnnouncementSettings,
     views::{
         announcements::{AdminAnnouncementView, ParticipantAnnouncementView},
@@ -186,6 +189,25 @@ pub async fn create(
     if let Some(outbox_id) = outbox_id_opt {
         outbox::enqueue_after_commit(ctx, outbox_id).await;
     }
+
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Announcements,
+        event.pid,
+        format!("event:{}:announcements", event.pid),
+        EventAudience::EventParticipants {
+            event_pid: event.pid,
+        },
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:detail", event.pid),
+        EventAudience::EventParticipants {
+            event_pid: event.pid,
+        },
+    );
 
     let counts = if ann.email_dispatched {
         let map = event_announcements::Model::status_counts_for_announcements(

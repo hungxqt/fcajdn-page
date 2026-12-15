@@ -35,7 +35,10 @@ use crate::{
         },
         users,
     },
-    services::{begin_locking_tx, event_staff, fetch_page},
+    services::{
+        begin_locking_tx, event_staff, fetch_page,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
 };
 
 pub const MAX_EVENT_SPONSORS_PER_EVENT: usize = 50;
@@ -493,6 +496,13 @@ pub async fn create_sponsor(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:sponsors",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(HydratedSponsor {
         sponsor: model,
         active_logo: None,
@@ -669,6 +679,14 @@ pub async fn update_sponsor(
     let attached_events_count = counts.get(&updated.id).copied().unwrap_or(0);
     tx.commit().await?;
 
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:sponsors",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
+
     Ok(HydratedSponsor {
         sponsor: updated,
         active_logo,
@@ -817,6 +835,23 @@ pub async fn attach_event_sponsor(
     let active_logo = sponsor_logos::find_active_for_sponsor(&tx, sponsor.id).await?;
     tx.commit().await?;
 
+    let audience = if ev_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:sponsors", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
+
     let effective_promo_url = inserted
         .override_promo_url
         .clone()
@@ -934,6 +969,23 @@ pub async fn update_event_sponsor(
     let active_logo = sponsor_logos::find_active_for_sponsor(&tx, sponsor.id).await?;
     tx.commit().await?;
 
+    let audience = if ev_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:sponsors", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
+
     let effective_promo_url = updated
         .override_promo_url
         .clone()
@@ -1033,6 +1085,22 @@ pub async fn reorder_event_sponsors(
 
     let reloaded = event_sponsors::load_for_event(&tx, event.id, false).await?;
     tx.commit().await?;
+    let audience = if ev_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:sponsors", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(reloaded)
 }
 
@@ -1087,6 +1155,22 @@ pub async fn detach_event_sponsor(
     .await?;
 
     tx.commit().await?;
+    let audience = if ev_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:sponsors", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(())
 }
 

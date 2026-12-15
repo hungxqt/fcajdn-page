@@ -19,7 +19,10 @@ use crate::{
         },
         events::{EventStatus, PUBLIC_STATUSES},
     },
-    services::begin_locking_tx,
+    services::{
+        begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -164,6 +167,20 @@ pub async fn create_admin(
     .await?;
     tx.commit().await?;
 
+    realtime::publish(
+        ctx,
+        RealtimeModule::PublicEvents,
+        "public:series",
+        EventAudience::Public,
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::PublicEvents,
+        "public:events",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
+
     Ok(SeriesWithCountsRow {
         id: created.id,
         pid: created.pid,
@@ -226,6 +243,20 @@ pub async fn update_admin(
     )
     .await?;
     tx.commit().await?;
+
+    realtime::publish(
+        ctx,
+        RealtimeModule::PublicEvents,
+        "public:series",
+        EventAudience::Public,
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::PublicEvents,
+        "public:events",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
 
     let counts = series_model::Model::list_with_counts(&ctx.db, true).await?;
     counts

@@ -11,7 +11,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{self, policies, AccountStatus, Actor},
+    authz::{self, policies, AccountStatus, Actor, EventStaffRole},
     errors::AppError,
     models::{
         _entities::{
@@ -28,7 +28,10 @@ use crate::{
             MAX_LAB_CHECKLIST_ITEMS,
         },
     },
-    services::event_staff,
+    services::{
+        event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     views::{
         common::rfc3339,
         lab_checklists::{
@@ -465,6 +468,23 @@ pub async fn toggle_participant_progress(
 
     let view = build_public_event_checklist_view(&tx, &event, Some(actor)).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:lab", event.pid),
+        EventAudience::User(actor.id),
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:lab", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
     Ok(view)
 }
 
@@ -517,6 +537,22 @@ pub async fn replace_event_lab_checklist(
 
     let view = build_admin_event_view(&tx, &event).await?;
     tx.commit().await?;
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:lab", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -565,6 +601,22 @@ pub async fn apply_template_to_event(
 
     let view = build_admin_event_view(&tx, &event).await?;
     tx.commit().await?;
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:lab", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -734,6 +786,13 @@ pub async fn create_template(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:prep_templates",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(LabChecklistTemplateView::from_models(
         &template,
         &stored_items,
@@ -814,6 +873,13 @@ pub async fn update_template(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:prep_templates",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(LabChecklistTemplateView::from_models(
         &updated_tpl,
         &stored_items,
@@ -846,6 +912,7 @@ pub async fn archive_template(
         .await?
         .ok_or(AppError::LabChecklistTemplateNotFound)?;
 
+    let archived_changed = template.status != LabChecklistStatus::Archived.as_str();
     let updated = if template.status == LabChecklistStatus::Archived.as_str() {
         template
     } else {
@@ -869,5 +936,14 @@ pub async fn archive_template(
 
     let items = load_template_items(&tx, updated.id).await?;
     tx.commit().await?;
+    if archived_changed {
+        realtime::publish(
+            ctx,
+            RealtimeModule::AdminDashboard,
+            "admin:prep_templates",
+            EventAudience::AdminOnly,
+        );
+        realtime::notify_audit_logged(ctx);
+    }
     Ok(LabChecklistTemplateView::from_models(&updated, &items))
 }

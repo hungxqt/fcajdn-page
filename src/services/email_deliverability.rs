@@ -33,7 +33,10 @@ use crate::{
             SuppressionStatusFilter, LIFT_REASON_MAX, LIFT_REASON_MIN, SEARCH_QUERY_MAX,
         },
     },
-    services::begin_locking_tx,
+    services::{
+        begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     settings::AppSettings,
     views::email_suppressions::{
         EmailSuppressionListResponse, EmailSuppressionSummaryView, EmailSuppressionView,
@@ -540,6 +543,19 @@ pub async fn ingest_webhook_events(
     }
     tx.commit().await?;
 
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:health",
+        EventAudience::AdminOnly,
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::Announcements,
+        "admin:notifications",
+        EventAudience::AdminOnly,
+    );
+
     Ok(WebhookIngestResultView {
         received,
         recorded,
@@ -720,6 +736,13 @@ pub async fn lift_suppression(
         .await?
         .map(|u| (u.pid, u.name));
     tx.commit().await?;
+
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:health",
+        EventAudience::AdminOnly,
+    );
 
     Ok(EmailSuppressionView::new(&updated, lifted_actor))
 }

@@ -46,6 +46,7 @@ use crate::{
     },
     services::{
         begin_locking_tx, csrf, email_ownership_policies, participation,
+        realtime::{self, ControlSignal, EventAudience, RealtimeModule},
         step_up::{self, StepUpAction},
         tokens,
     },
@@ -1028,8 +1029,15 @@ pub async fn login_with_device_and_attempt(
 pub async fn logout(ctx: &AppContext, raw_session_token: Option<&str>) -> Result<(), AppError> {
     if let Some(raw) = raw_session_token.filter(|s| !s.is_empty()) {
         let token_hash = tokens::hash(raw);
-        user_sessions::revoke_by_token_hash(&ctx.db, &token_hash, user_sessions::REASON_LOGOUT)
-            .await?;
+        if let Some(sid) = user_sessions::revoke_by_token_hash_returning_id(
+            &ctx.db,
+            &token_hash,
+            user_sessions::REASON_LOGOUT,
+        )
+        .await?
+        {
+            realtime::publish_control(ctx, ControlSignal::InvalidateSession(sid));
+        }
     }
     Ok(())
 }
@@ -1110,6 +1118,7 @@ pub async fn reset_password(
     am.update(&tx).await?;
     user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_PASSWORD_RESET).await?;
     tx.commit().await?;
+    realtime::publish_control(ctx, ControlSignal::InvalidateUser(user_id));
     Ok(())
 }
 
@@ -1410,6 +1419,7 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
     am.update(&tx).await?;
     user_sessions::revoke_all_for_user(&tx, actor.id, user_sessions::REASON_LOGOUT_ALL).await?;
     tx.commit().await?;
+    realtime::publish_control(ctx, ControlSignal::InvalidateUser(actor.id));
     Ok(())
 }
 
@@ -1519,6 +1529,18 @@ pub async fn update_profile(
 
     let updated = am.update(&tx).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "me:profile",
+        EventAudience::User(updated.id),
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        format!("member:{}", updated.pid),
+        EventAudience::Public,
+    );
     Ok(updated)
 }
 
@@ -2439,6 +2461,7 @@ pub async fn deactivate_account(
         crate::models::user_calendar_feeds::Model::delete_for_user(&tx, actor.id).await?;
 
         tx.commit().await?;
+        realtime::publish_control(ctx, ControlSignal::InvalidateUser(actor.id));
         return Ok(());
     }
 

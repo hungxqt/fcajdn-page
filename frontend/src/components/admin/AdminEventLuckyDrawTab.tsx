@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   CheckCircle2,
   Gift,
@@ -367,8 +368,13 @@ export function AdminEventLuckyDrawTab({
   const [forfeitTarget, setForfeitTarget] = useState<LuckyDrawWinnerView | null>(null);
   const [forfeitBusy, setForfeitBusy] = useState(false);
   const [forfeitError, setForfeitError] = useState<string | null>(null);
+  const overviewRef = useRef(overview);
+  useEffect(() => {
+    overviewRef.current = overview;
+  }, [overview]);
 
-  const refreshData = useCallback(async (signal?: AbortSignal) => {
+  const refreshData = useCallback(async (signal?: AbortSignal, silent = false) => {
+    const skipSpinner = silent && overviewRef.current !== null;
     try {
       const [ov, offline] = await Promise.all([
         getLuckyDrawOverview(eventId, signal),
@@ -380,13 +386,27 @@ export function AdminEventLuckyDrawTab({
       setOfflineSummary(offline);
     } catch (err) {
       if (signal?.aborted) return;
-      setLoadError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && !skipSpinner) {
         setLoading(false);
       }
     }
   }, [eventId]);
+
+  useEventStream({
+    module: 'realtime.live_qa',
+    topics: [`event:${eventId}:lucky_draw`],
+    onEvent: () => void refreshData(undefined, true),
+    onResync: () => void refreshData(undefined, true),
+  });
+
+  useEventStream({
+    module: 'realtime.checkin',
+    topics: [`event:${eventId}:checkins`],
+    onEvent: () => void refreshData(undefined, true),
+    onResync: () => void refreshData(undefined, true),
+  });
 
   useEffect(() => {
     const controller = new AbortController();

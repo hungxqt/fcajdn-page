@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Archive, Layers } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -26,21 +27,29 @@ export function AdminSeriesPage() {
   const [region, setRegion] = useState('');
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
+  const hasLoadedRef = useRef(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const load = useCallback(async (signal?: AbortSignal, silent = false) => {
     await Promise.resolve();
     if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await listAdminSeries(signal);
-      setSeries(Array.isArray(res?.data) ? res.data : []);
+      if (!signal?.aborted) {
+        setSeries(Array.isArray(res?.data) ? res.data : []);
+        setError(null);
+        hasLoadedRef.current = true;
+      }
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, []);
 
@@ -53,6 +62,13 @@ export function AdminSeriesPage() {
     });
     return () => controller.abort();
   }, [load]);
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:series'],
+    onEvent: () => void load(undefined, true),
+    onResync: () => void load(undefined, true),
+  });
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();

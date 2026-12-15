@@ -50,6 +50,7 @@ pub mod outbox;
 pub mod participation;
 pub mod participation_tracking;
 pub mod rate_limiter;
+pub mod realtime;
 pub mod recaps;
 pub mod recommendations;
 pub mod registrations;

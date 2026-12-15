@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   Award,
   BookOpen,
@@ -32,6 +32,7 @@ import { ShareCardDialog } from '../share/ShareCardDialog';
 import { EventPhotoGallerySection } from './EventPhotoGallerySection';
 import { EventSponsorsSection } from '../sponsors/EventSponsorsSection';
 import { useAuth } from '../../context/AuthContext';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   ApiError,
   generateMyEventRecap,
@@ -366,9 +367,13 @@ export function AfterThisEventSection({
   const [recapUnavailable, setRecapUnavailable] = useState(false);
   const [recapError, setRecapError] = useState<string | null>(null);
   const [recapGenerating, setRecapGenerating] = useState(false);
+  const recapRef = useRef(recap);
+  useEffect(() => {
+    recapRef.current = recap;
+  }, [recap]);
 
   const loadPersonalRecap = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       if (!hasRecapParticipation || !isCompleted) {
         setRecap(null);
         setRecapUnavailable(false);
@@ -376,31 +381,52 @@ export function AfterThisEventSection({
         setRecapLoading(false);
         return;
       }
-      setRecapLoading(true);
-      setRecapError(null);
-      setRecapUnavailable(false);
+      const skipSpinner = silent && recapRef.current !== null;
+      if (!skipSpinner) {
+        setRecapLoading(true);
+        setRecapError(null);
+        setRecapUnavailable(false);
+      }
       try {
         const res = await getMyEventRecap(event.id, signal);
         if (signal?.aborted) return;
         setRecap(res);
+        setRecapUnavailable(false);
+        setRecapError(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (signal?.aborted) return;
         if (err instanceof ApiError && (err.status === 404 || err.code === 'recap_not_found')) {
           setRecap(null);
           setRecapUnavailable(true);
-        } else {
+        } else if (!skipSpinner) {
           setRecap(null);
           setRecapError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setRecapLoading(false);
         }
       }
     },
     [event.id, hasRecapParticipation, isCompleted],
   );
+
+  useEventStream({
+    module: 'realtime.attendee_registration',
+    topics: ['me:tickets'],
+    enabled: Boolean(hasRecapParticipation && isCompleted),
+    onEvent: () => void loadPersonalRecap(undefined, true),
+    onResync: () => void loadPersonalRecap(undefined, true),
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: [`event:${event.id}:detail`],
+    enabled: Boolean(hasRecapParticipation && isCompleted),
+    onEvent: () => void loadPersonalRecap(undefined, true),
+    onResync: () => void loadPersonalRecap(undefined, true),
+  });
 
   useEffect(() => {
     if (!hasRecapParticipation || !isCompleted) return;

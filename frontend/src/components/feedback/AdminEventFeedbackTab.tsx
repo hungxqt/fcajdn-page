@@ -1,6 +1,7 @@
 import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Star } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -42,16 +43,27 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
 
   const summaryReqRef = useRef(0);
   const listReqRef = useRef(0);
+  const summaryRef = useRef(summary);
+  const feedbackListRef = useRef(feedbackList);
+  useEffect(() => {
+    summaryRef.current = summary;
+  }, [summary]);
+  useEffect(() => {
+    feedbackListRef.current = feedbackList;
+  }, [feedbackList]);
 
   const loadSummary = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       if (eventStatus === 'draft') {
         setSummaryLoading(false);
         return;
       }
       const reqId = ++summaryReqRef.current;
-      setSummaryLoading(true);
-      setSummaryError(null);
+      const skipSpinner = silent && summaryRef.current !== null;
+      if (!skipSpinner) {
+        setSummaryLoading(true);
+        setSummaryError(null);
+      }
       try {
         const res = await apiFetch<AdminEventFeedbackSummaryView>(
           `/api/v1/admin/events/${encodeURIComponent(eventId)}/feedback-summary`,
@@ -59,12 +71,13 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
         );
         if (signal?.aborted || reqId !== summaryReqRef.current) return;
         setSummary(res);
+        setSummaryError(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (signal?.aborted || reqId !== summaryReqRef.current) return;
-        setSummaryError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setSummaryError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted && reqId === summaryReqRef.current) {
+        if (!signal?.aborted && reqId === summaryReqRef.current && !skipSpinner) {
           setSummaryLoading(false);
         }
       }
@@ -73,14 +86,17 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
   );
 
   const loadFeedbackList = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       if (eventStatus === 'draft') {
         setListLoading(false);
         return;
       }
       const reqId = ++listReqRef.current;
-      setListLoading(true);
-      setListError(null);
+      const skipSpinner = silent && feedbackListRef.current !== null;
+      if (!skipSpinner) {
+        setListLoading(true);
+        setListError(null);
+      }
       try {
         const res = await apiFetch<AdminFeedbackListResponse>(
           `/api/v1/admin/events/${encodeURIComponent(eventId)}/feedback`,
@@ -99,18 +115,33 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
         );
         if (signal?.aborted || reqId !== listReqRef.current) return;
         setFeedbackList(res);
+        setListError(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (signal?.aborted || reqId !== listReqRef.current) return;
-        setListError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setListError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted && reqId === listReqRef.current) {
+        if (!signal?.aborted && reqId === listReqRef.current && !skipSpinner) {
           setListLoading(false);
         }
       }
     },
     [eventId, eventStatus, scope, selectedSubmissionId, selectedRating, page],
   );
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:feedback`],
+    enabled: Boolean(eventId) && eventStatus !== 'draft',
+    onEvent: () => {
+      void loadSummary(undefined, true);
+      void loadFeedbackList(undefined, true);
+    },
+    onResync: () => {
+      void loadSummary(undefined, true);
+      void loadFeedbackList(undefined, true);
+    },
+  });
 
   useEffect(() => {
     const controller = new AbortController();

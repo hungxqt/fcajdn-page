@@ -426,6 +426,26 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Server-Sent Events (SSE) invalidation stream: disable proxy buffering, caching, and gzip,
+    # preserve HTTP/1.1 keep-alive to upstream, and allow long-lived read timeouts.
+    location = /api/v1/events/stream {
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_no_cache 1;
+        proxy_cache_bypass 1;
+        gzip off;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 60s;
+        add_header Strict-Transport-Security "max-age=15552000; includeSubDomains" always;
+        add_header Cache-Control "no-cache, no-store, no-transform" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        proxy_pass http://api_upstream;
+    }
+
     # Keep gzip off on /api/*: while /auth/csrf and /auth/login randomize csrf_token per response
     # (16-byte OsRng salt + HMAC), authenticated GET /api/* routes accept SameSite=Lax cookies and
     # may reflect query parameters alongside private user/event data (BREACH-class side channel).

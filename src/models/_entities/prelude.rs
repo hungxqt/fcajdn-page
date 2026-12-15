@@ -73,6 +73,7 @@ pub use super::speaker_submission_files::Entity as SpeakerSubmissionFiles;
 pub use super::speaker_submissions::Entity as SpeakerSubmissions;
 pub use super::sponsor_logos::Entity as SponsorLogos;
 pub use super::sponsors::Entity as Sponsors;
+pub use super::system_feature_flags::Entity as SystemFeatureFlags;
 pub use super::user_avatars::Entity as UserAvatars;
 pub use super::user_badges::Entity as UserBadges;
 pub use super::user_calendar_feeds::Entity as UserCalendarFeeds;

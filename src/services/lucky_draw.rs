@@ -34,7 +34,10 @@ use crate::{
         events::{self, EventStatus},
         users,
     },
-    services::{begin_locking_tx, event_staff},
+    services::{
+        begin_locking_tx, event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     views::{
         common::rfc3339,
         lucky_draw::{
@@ -612,6 +615,17 @@ pub async fn create_prize(
     .len();
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:lucky_draw", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(build_prize_view(&inserted, 0, eligible_count, 0))
 }
 
@@ -707,6 +721,17 @@ pub async fn update_prize(
     .len();
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:lucky_draw", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(build_prize_view(
         &updated,
         active_winner_count,
@@ -759,6 +784,17 @@ pub async fn archive_prize(
     .await?;
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:lucky_draw", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(())
 }
 
@@ -947,6 +983,17 @@ pub async fn execute_draw(
     let winners = query_hydrated_winners_by_request(&tx, event.id, input.draw_request_id).await?;
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:lucky_draw", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(LuckyDrawRoundResultView {
         prize: prize_view,
         winners,
@@ -1017,6 +1064,17 @@ pub async fn mark_winner_claimed(
 
     let view = query_hydrated_winner_by_pid(&tx, winner_pid).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:lucky_draw", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1205,6 +1263,17 @@ pub async fn forfeit_winner(
     );
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:lucky_draw", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(ForfeitAndRedrawResultView {
         forfeited_winner,
         replacement_winner,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '@/hooks/useEventStream';
 import { SponsorLogoImage } from '@/components/sponsors/SponsorLogoImage';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
@@ -107,24 +108,30 @@ export function AdminEventSponsorsTab({
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const isCancelled = event.status === 'cancelled';
+  const hasLoadedRef = useRef(false);
 
   const loadAttachments = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       await Promise.resolve();
       if (signal?.aborted) return;
-      setLoading(true);
-      setLoadError(null);
+      const skipSpinner = silent && hasLoadedRef.current;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await listAdminEventSponsors(event.id, signal);
         if (!signal?.aborted) {
           setAttachments(sortAttachmentsForAdmin(res));
+          setLoadError(null);
+          hasLoadedRef.current = true;
         }
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError') && !signal?.aborted) {
+        if (!(err instanceof DOMException && err.name === 'AbortError') && !signal?.aborted && !skipSpinner) {
           setLoadError(getSponsorFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -141,6 +148,13 @@ export function AdminEventSponsorsTab({
     });
     return () => controller.abort();
   }, [loadAttachments]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: [`event:${event.id}:sponsors`],
+    onEvent: () => void loadAttachments(undefined, true),
+    onResync: () => void loadAttachments(undefined, true),
+  });
 
   const loadCatalogChoices = useCallback(async (q: string) => {
     setCatalogLoading(true);

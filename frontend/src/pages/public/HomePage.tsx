@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, RotateCcw } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import type { EventSummaryView, EventView, ListResponse } from '@/types/api';
 import { useAuth } from '@/context/AuthContext';
+import { useEventStream } from '@/hooks/useEventStream';
 import { EventGridCard } from '@/components/events/EventGridCard';
 import { FeaturedMeetingCard } from '@/components/events/FeaturedMeetingCard';
 import { RecommendedEventsSection } from '@/components/events/RecommendedEventsSection';
@@ -42,38 +43,84 @@ export function HomePage() {
   const [viewerState, setViewerState] = useState<{ id: string; viewer: EventView['viewer'] } | null>(null);
   const [retry, setRetry] = useState(0);
 
+  const upcomingRef = useRef(upcoming);
   useEffect(() => {
-    const controller = new AbortController();
+    upcomingRef.current = upcoming;
+  }, [upcoming]);
+
+  const loadUpcoming = useCallback((signal?: AbortSignal, silent = false) => {
     Promise.resolve()
       .then(() =>
         apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
           query: { status: 'published', page: 1, page_size: MEETING_CARDS + 1, sort: 'starts_at' },
-          signal: controller.signal,
+          signal,
         }),
       )
       .then((result) => {
-        setError(false);
-        setUpcoming(result.data.slice(0, MEETING_CARDS + 1));
+        if (!signal?.aborted) {
+          setError(false);
+          setUpcoming(result.data.slice(0, MEETING_CARDS + 1));
+        }
       })
       .catch((reason: unknown) => {
-        if (!(reason instanceof DOMException && reason.name === 'AbortError')) setError(true);
+        if (!(reason instanceof DOMException && reason.name === 'AbortError') && !silent) {
+          if (upcomingRef.current === null) setError(true);
+        }
       });
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadUpcoming(controller.signal, false);
     return () => controller.abort();
-  }, [retry]);
+  }, [loadUpcoming, retry]);
 
   const featured = upcoming?.[0];
   const featuredId = featured?.id;
   const signedIn = Boolean(user);
   const authReady = status !== 'loading';
 
+  const loadFeaturedViewer = useCallback(
+    (signal?: AbortSignal) => {
+      if (!signedIn || !featuredId) return;
+      apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(featuredId)}`, { signal })
+        .then((detail) => {
+          if (!signal?.aborted) {
+            setViewerState({ id: featuredId, viewer: detail.viewer ?? null });
+          }
+        })
+        .catch(() => undefined);
+    },
+    [signedIn, featuredId],
+  );
+
   useEffect(() => {
     if (!signedIn || !featuredId) return undefined;
     const controller = new AbortController();
-    apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(featuredId)}`, { signal: controller.signal })
-      .then((detail) => setViewerState({ id: featuredId, viewer: detail.viewer ?? null }))
-      .catch(() => undefined);
+    loadFeaturedViewer(controller.signal);
     return () => controller.abort();
-  }, [signedIn, featuredId]);
+  }, [loadFeaturedViewer, signedIn, featuredId]);
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:events'],
+    onEvent: () => {
+      loadUpcoming(undefined, true);
+      if (signedIn && featuredId) loadFeaturedViewer();
+    },
+    onResync: () => {
+      loadUpcoming(undefined, true);
+      if (signedIn && featuredId) loadFeaturedViewer();
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.attendee_registration',
+    topics: ['me:registrations'],
+    enabled: signedIn && Boolean(featuredId),
+    onEvent: () => loadFeaturedViewer(),
+    onResync: () => loadFeaturedViewer(),
+  });
   const featuredViewer = signedIn && viewerState && viewerState.id === featuredId ? viewerState.viewer : null;
   const meetings = upcoming?.slice(1) ?? [];
   const cfpEvent = upcoming?.find((event) => event.speaker_application_window.is_open);

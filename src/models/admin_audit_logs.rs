@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use loco_rs::prelude::*;
 use sea_orm::{ActiveValue::Set, DatabaseTransaction};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -15,6 +16,8 @@ pub type AdminAuditLogs = Entity;
 
 /// Deterministic UUID target for the `email_ownership_policies (id = 1)` singleton (`SMALLINT` PK).
 pub const EMAIL_OWNERSHIP_POLICY_TARGET_PID: Uuid = Uuid::from_u128(1);
+/// Deterministic UUID target for centralized realtime feature flags (`system_feature_flags`).
+pub const REALTIME_FEATURE_FLAGS_TARGET_PID: Uuid = Uuid::from_u128(2);
 
 const FORBIDDEN_METADATA_KEYS: &[&str] = &[
     "email",
@@ -147,6 +150,7 @@ pub enum AuditAction {
     EventRsvpReconfirmationPolicyUpdated,
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
+    PolicyRealtimeFeatureFlagsUpdated,
     EventFinalized,
     AttendeeManuallyAdded,
     AttendeeRejected,
@@ -223,7 +227,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 86] = [
+    pub const ALL: [&'static str; 87] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -237,6 +241,7 @@ impl AuditAction {
         "event.rsvp_reconfirmation_policy_updated",
         "waitlist.promoted",
         "policy.email_ownership_updated",
+        "policy.realtime_feature_flags_updated",
         "event.finalized",
         "attendee.manually_added",
         "attendee.rejected",
@@ -330,6 +335,7 @@ impl AuditAction {
             }
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
+            Self::PolicyRealtimeFeatureFlagsUpdated => "policy.realtime_feature_flags_updated",
             Self::EventFinalized => "event.finalized",
             Self::AttendeeManuallyAdded => "attendee.manually_added",
             Self::AttendeeRejected => "attendee.rejected",
@@ -444,7 +450,9 @@ impl AuditAction {
             Self::SpeakerRejected | Self::SpeakerRevoked | Self::SlidePublicAccessUpdated => {
                 AuditTargetType::SpeakerSubmission
             }
-            Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
+            Self::PolicyEmailOwnershipUpdated | Self::PolicyRealtimeFeatureFlagsUpdated => {
+                AuditTargetType::Policy
+            }
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
             Self::TopicRequestModerated | Self::TopicRequestMerged => AuditTargetType::TopicRequest,
             Self::LuckyDrawPrizeCreated
@@ -528,6 +536,7 @@ impl FromStr for AuditAction {
             }
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
+            "policy.realtime_feature_flags_updated" => Ok(Self::PolicyRealtimeFeatureFlagsUpdated),
             "event.finalized" => Ok(Self::EventFinalized),
             "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
             "attendee.rejected" => Ok(Self::AttendeeRejected),
@@ -604,6 +613,14 @@ impl FromStr for AuditAction {
             _ => Err("unknown admin audit action"),
         }
     }
+}
+
+/// Single flag transition recorded inside `PolicyRealtimeFeatureFlagsUpdated`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RealtimeFlagAuditChange {
+    pub key: String,
+    pub old_value: bool,
+    pub new_value: bool,
 }
 
 /// Strongly typed zero-PII/zero-secret metadata payloads for audited Admin mutations.
@@ -712,6 +729,9 @@ pub enum AuditPayload {
         reset_change: Option<(bool, bool)>,
         event_change: Option<(bool, bool)>,
         mfa_change: Option<(bool, bool)>,
+    },
+    PolicyRealtimeFeatureFlagsUpdated {
+        changes: Vec<RealtimeFlagAuditChange>,
     },
     EventSeriesCreated {
         slug: String,
@@ -1146,6 +1166,9 @@ impl AuditPayload {
             Self::EventStaffRevoked { .. } => AuditAction::EventStaffRevoked,
             Self::WaitlistPromoted { .. } => AuditAction::WaitlistPromoted,
             Self::PolicyEmailOwnershipUpdated { .. } => AuditAction::PolicyEmailOwnershipUpdated,
+            Self::PolicyRealtimeFeatureFlagsUpdated { .. } => {
+                AuditAction::PolicyRealtimeFeatureFlagsUpdated
+            }
             Self::EventFinalized { .. } => AuditAction::EventFinalized,
             Self::AttendeeManuallyAdded { .. } => AuditAction::AttendeeManuallyAdded,
             Self::AttendeeRejected { .. } => AuditAction::AttendeeRejected,
@@ -1482,6 +1505,19 @@ impl AuditPayload {
                     );
                 }
                 json!({ "changes": Value::Object(changes) })
+            }
+            Self::PolicyRealtimeFeatureFlagsUpdated { changes } => {
+                let items: Vec<Value> = changes
+                    .into_iter()
+                    .map(|c| {
+                        json!({
+                            "key": c.key,
+                            "old_value": c.old_value,
+                            "new_value": c.new_value,
+                        })
+                    })
+                    .collect();
+                json!({ "changes": items })
             }
             Self::EventSeriesCreated { slug, title } => json!({
                 "slug": slug,
@@ -2339,6 +2375,13 @@ mod tests {
                 event_change: None,
                 mfa_change: Some((false, true)),
             },
+            AuditPayload::PolicyRealtimeFeatureFlagsUpdated {
+                changes: vec![RealtimeFlagAuditChange {
+                    key: "realtime.enabled".to_string(),
+                    old_value: true,
+                    new_value: false,
+                }],
+            },
             AuditPayload::EventFinalized {
                 reject_all_pending: true,
                 rejected_count: 4,
@@ -2907,6 +2950,10 @@ mod tests {
                 "community_resource.report_resolved",
                 AuditTargetType::CommunityResource,
             ),
+            (
+                "policy.realtime_feature_flags_updated",
+                AuditTargetType::Policy,
+            ),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -2927,7 +2974,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 86);
+        assert_eq!(AuditAction::ALL.len(), 87);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

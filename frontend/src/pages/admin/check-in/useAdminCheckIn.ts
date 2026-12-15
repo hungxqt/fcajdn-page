@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import { useEventStream } from '../../../hooks/useEventStream';
 import {
   apiFetch,
   getEventCheckInPack,
@@ -140,6 +141,10 @@ export function useAdminCheckIn() {
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const historyAbortRef = useRef<AbortController | null>(null);
   const historyReqSeqRef = useRef(0);
+  const historyRef = useRef(history);
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -287,7 +292,12 @@ export function useAdminCheckIn() {
   }, [eventsResult, selectedEventId]);
 
   const fetchHistory = useCallback(
-    async (targetEventId: string, pageArg: number, roleArg: 'all' | ViewerParticipationType) => {
+    async (
+      targetEventId: string,
+      pageArg: number,
+      roleArg: 'all' | ViewerParticipationType,
+      silent = false,
+    ) => {
       if (!targetEventId) {
         historyAbortRef.current?.abort();
         historyAbortRef.current = null;
@@ -301,9 +311,12 @@ export function useAdminCheckIn() {
       const controller = new AbortController();
       historyAbortRef.current = controller;
       const seq = ++historyReqSeqRef.current;
+      const skipSpinner = silent && historyRef.current !== null;
 
-      setHistoryLoading(true);
-      setHistoryError(null);
+      if (!skipSpinner) {
+        setHistoryLoading(true);
+        setHistoryError(null);
+      }
 
       try {
         const res = await apiFetch<CheckInHistoryResponse>(
@@ -325,6 +338,7 @@ export function useAdminCheckIn() {
           return;
         }
         setHistory(res);
+        setHistoryError(null);
       } catch (err) {
         if (
           (err instanceof DOMException && err.name === 'AbortError') ||
@@ -334,18 +348,36 @@ export function useAdminCheckIn() {
         ) {
           return;
         }
-        setHistoryError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setHistoryError(getFriendlyErrorMessage(err));
       } finally {
         if (activeSameController(historyAbortRef.current, controller)) {
           historyAbortRef.current = null;
         }
-        if (seq === historyReqSeqRef.current && selectedEventIdRef.current === targetEventId) {
+        if (seq === historyReqSeqRef.current && selectedEventIdRef.current === targetEventId && !skipSpinner) {
           setHistoryLoading(false);
         }
       }
     },
     [],
   );
+
+  useEventStream({
+    module: 'realtime.checkin',
+    topics: selectedEventId ? [`event:${selectedEventId}:checkins`] : [],
+    enabled: Boolean(selectedEventId),
+    onEvent: () => {
+      setProgressRevision((r) => r + 1);
+      if (selectedEventId) {
+        void fetchHistory(selectedEventId, historyPage, historyRoleFilter, true);
+      }
+    },
+    onResync: () => {
+      setProgressRevision((r) => r + 1);
+      if (selectedEventId) {
+        void fetchHistory(selectedEventId, historyPage, historyRoleFilter, true);
+      }
+    },
+  });
 
   // A confirmed receipt refreshes both views if its event is still selected.
   const refreshAfterOnlineReceipt = useCallback((eventId: string) => {

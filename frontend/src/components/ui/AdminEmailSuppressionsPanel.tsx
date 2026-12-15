@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ShieldOff } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from './Alert';
 import { AdminFilterBar, AdminFilterField, AdminMobileCard, AdminTableRegion } from '../admin/AdminPage';
 import { useAdminMobileLayout } from '../admin/useAdminMobileLayout';
@@ -69,6 +70,10 @@ export function AdminEmailSuppressionsPanel({
   const [liftReasonError, setLiftReasonError] = useState<string | null>(null);
   const [liftSubmitError, setLiftSubmitError] = useState<string | null>(null);
   const [lifting, setLifting] = useState(false);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -80,9 +85,12 @@ export function AdminEmailSuppressionsPanel({
   }, [searchInput]);
 
   const loadSuppressions = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && resultRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await listAdminEmailSuppressions({
           status,
@@ -94,15 +102,16 @@ export function AdminEmailSuppressionsPanel({
         });
         if (!signal?.aborted) {
           setResult(res);
+          setLoadError(null);
           onSummaryChange?.(res.summary.active_total);
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoadError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -119,6 +128,13 @@ export function AdminEmailSuppressionsPanel({
     });
     return () => controller.abort();
   }, [loadSuppressions]);
+
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: ['admin:notifications'],
+    onEvent: () => void loadSuppressions(undefined, true),
+    onResync: () => void loadSuppressions(undefined, true),
+  });
 
   const openLiftDialog = (row: EmailSuppressionView) => {
     setLiftTarget(row);

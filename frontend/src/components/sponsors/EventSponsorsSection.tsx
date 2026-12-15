@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Sparkles } from 'lucide-react';
 import { Badge, Card } from '@/components/ui/Card';
+import { useEventStream } from '@/hooks/useEventStream';
 import { listEventSponsors } from '@/lib/sponsorsApi';
 import { EVENT_SPONSOR_TIER_META, groupEventSponsorsByTier } from '@/lib/sponsors';
 import { toSafeHttpsHref } from '@/lib/validation';
@@ -27,26 +28,44 @@ export function EventSponsorsSection({
     null,
   );
 
+  const loadSponsors = useCallback(
+    (signal?: AbortSignal, silent = false) => {
+      listEventSponsors(eventId, signal)
+        .then((data) => {
+          if (!signal?.aborted) {
+            setFetchedItems(data);
+          }
+        })
+        .catch(() => {
+          // Non-blocking showcase: hide silently when unavailable rather than breaking event detail.
+          if (!signal?.aborted && !silent) {
+            setFetchedItems([]);
+          }
+        });
+    },
+    [eventId],
+  );
+
   useEffect(() => {
     if (initialItems !== undefined) {
       return undefined;
     }
     const controller = new AbortController();
-    Promise.resolve()
-      .then(() => listEventSponsors(eventId, controller.signal))
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setFetchedItems(data);
-        }
-      })
-      .catch(() => {
-        // Non-blocking showcase: hide silently when unavailable rather than breaking event detail.
-        if (!controller.signal.aborted) {
-          setFetchedItems([]);
-        }
-      });
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        loadSponsors(controller.signal, false);
+      }
+    });
     return () => controller.abort();
-  }, [eventId, initialItems]);
+  }, [initialItems, loadSponsors]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: [`event:${eventId}:sponsors`],
+    enabled: initialItems === undefined,
+    onEvent: () => loadSponsors(undefined, true),
+    onResync: () => loadSponsors(undefined, true),
+  });
 
   const items = initialItems !== undefined ? initialItems : fetchedItems;
   if (!items || items.length === 0) {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Award, CheckCircle2, Sparkles } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -43,6 +44,22 @@ export function EventPersonalRecapCard({
     });
     return () => controller.abort();
   }, [eventStatus, loadExisting]);
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:detail`],
+    enabled: Boolean(eventId) && eventStatus === 'completed',
+    onEvent: () => void loadExisting(),
+    onResync: () => void loadExisting(),
+  });
+
+  useEventStream({
+    module: 'realtime.attendee_registration',
+    topics: ['me:tickets'],
+    enabled: Boolean(eventId) && eventStatus === 'completed',
+    onEvent: () => void loadExisting(),
+    onResync: () => void loadExisting(),
+  });
 
   if (eventStatus !== 'completed') return null;
 

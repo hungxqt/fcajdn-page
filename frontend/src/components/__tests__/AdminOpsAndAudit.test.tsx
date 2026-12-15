@@ -411,8 +411,9 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(screen.getByText('Published')).toBeInTheDocument();
 
     const actions = within(screen.getByLabelText('Filter by action')).getAllByRole('option');
-    expect(actions).toHaveLength(37);
+    expect(actions).toHaveLength(38);
     expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.recorded', textContent: 'Check-in recorded' }));
+    expect(actions).toContainEqual(expect.objectContaining({ value: 'policy.realtime_feature_flags_updated', textContent: 'Realtime feature flags updated' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'topic_request.moderated', textContent: 'Topic request moderated' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'topic_request.merged', textContent: 'Topic request merged' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'lucky_draw.executed', textContent: 'Lucky draw executed' }));

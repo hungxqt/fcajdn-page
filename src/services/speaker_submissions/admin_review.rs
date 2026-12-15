@@ -1,6 +1,8 @@
 //! Admin speaker proposal review, revocation, revision requests, and schedule/slide-sharing
 //! workflows (`API-40`, `API-41`, `API-73`, `API-98`, `API-99`).
 
+use std::sync::Arc;
+
 use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::{
@@ -28,9 +30,11 @@ use crate::{
         users,
     },
     services::{
+        analytics::CommunityImpactCache,
         begin_locking_tx, event_staff,
         moderation::{self, ModerationAction, ModerationDomain},
         outbox,
+        realtime::{self, ControlSignal, EventAudience, RealtimeModule},
     },
 };
 
@@ -266,6 +270,7 @@ pub async fn admin_update_private_notes(
     active.updated_at = Set(Utc::now().fixed_offset());
     let updated = active.update(&tx).await?;
     tx.commit().await?;
+    realtime::notify_submission_changed(ctx, locked.event.pid, &[], false, false);
     Ok((
         updated,
         locked.part,
@@ -460,6 +465,20 @@ pub async fn admin_revoke_with_request_id(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    if was_approved {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(applicant.id));
+    }
+    realtime::notify_submission_changed(
+        ctx,
+        event.pid,
+        &[applicant.id],
+        was_approved,
+        was_approved,
+    );
+    realtime::notify_audit_logged(ctx);
 
     tracing::info!(
         submission_pid = %updated_sub.pid,
@@ -571,6 +590,7 @@ pub async fn admin_request_changes(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    realtime::notify_submission_changed(ctx, event.pid, &[applicant.id], false, false);
 
     tracing::info!(
         submission_pid = %updated_sub.pid,
@@ -817,12 +837,29 @@ pub async fn admin_approve_with_confirmation(
         None
     };
 
+    let has_topic_update = topic_outbox_id.is_some();
     tx.commit().await?;
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
     if let Some(id) = topic_outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
+    }
+    if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+        cache.invalidate().await;
+    }
+    realtime::notify_submission_changed(ctx, event.pid, &[applicant.id], true, false);
+    realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(applicant.id));
+    if attendee_application_cancelled {
+        realtime::notify_registration_changed(ctx, event.pid, &[applicant.id], true, true);
+    }
+    if has_topic_update {
+        realtime::publish(
+            ctx,
+            RealtimeModule::Community,
+            "public:topics",
+            EventAudience::Public,
+        );
     }
 
     tracing::info!(
@@ -1081,6 +1118,20 @@ pub async fn admin_reject_with_request_id(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    if was_approved {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(applicant.id));
+    }
+    realtime::notify_submission_changed(
+        ctx,
+        event.pid,
+        &[applicant.id],
+        was_approved,
+        was_approved,
+    );
+    realtime::notify_audit_logged(ctx);
 
     tracing::info!(
         submission_pid = %updated_sub.pid,
@@ -1318,7 +1369,9 @@ pub async fn admin_update_schedule_and_sharing(
         )
         .await?;
 
-    if public_flag_requested || updated_sub.admin_public_slides_approved != prev_public_approved {
+    let audit_written =
+        public_flag_requested || updated_sub.admin_public_slides_approved != prev_public_approved;
+    if audit_written {
         AuditModel::record_in_tx(
             &tx,
             admin.id,
@@ -1341,6 +1394,17 @@ pub async fn admin_update_schedule_and_sharing(
     tx.commit().await?;
 
     crate::services::resources::invalidate_facets_cache(ctx).await;
+    realtime::notify_submission_changed(ctx, event.pid, &[applicant.id], true, true);
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:resources", event.pid),
+        EventAudience::Public,
+    );
+    if audit_written {
+        realtime::notify_audit_logged(ctx);
+    }
 
     tracing::info!(
         submission_pid = %updated_sub.pid,

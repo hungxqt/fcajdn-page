@@ -69,6 +69,7 @@ pub mod speaker_submission_files;
 pub mod speaker_submissions;
 pub mod sponsor_logos;
 pub mod sponsors;
+pub mod system_feature_flags;
 pub mod tags;
 pub mod user_avatars;
 pub mod user_badges;

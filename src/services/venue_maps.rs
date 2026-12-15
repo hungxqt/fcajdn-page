@@ -6,7 +6,7 @@ use loco_rs::app::AppContext;
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor, Role},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     models::{
         admin_audit_logs::{AuditPayload, Model as AdminAuditModel},
@@ -16,7 +16,10 @@ use crate::{
         },
         events::{self, EventStatus},
     },
-    services::begin_locking_tx,
+    services::{
+        begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     settings::AppSettings,
     views::{common::rfc3339, venue_maps::EventVenueMapView},
 };
@@ -217,6 +220,23 @@ pub async fn upsert_admin(
     .await?;
     tx.commit().await?;
 
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:detail", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
+
     model_to_view(event.pid, saved)
 }
 
@@ -248,5 +268,23 @@ pub async fn delete_admin(
     )
     .await?;
     tx.commit().await?;
+
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:detail", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
+
     Ok(())
 }

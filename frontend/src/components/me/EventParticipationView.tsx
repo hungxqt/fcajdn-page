@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Award, Calendar, Clock, ExternalLink, Info, MapPin, MessageSquare, RefreshCw, Users, WifiOff } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { CancelRegistrationModal } from '../participations/CancelRegistrationModal';
 import { DirectoryConsentModal } from '../directory/DirectoryConsentModal';
 import { IntakeAnswersList } from '../events/IntakeAnswersList';
@@ -87,7 +88,8 @@ export function EventParticipationView() {
   // Only the response for the current URL counts; a failed reload must not show the previous event.
   const detail = loadedDetail?.eventId === eventId ? loadedDetail.view : null;
   const participationId = ticketParticipationId(entry);
-  const ticket = useParticipationTicket(participationId);
+  const resolvedEventId = detail?.id ?? entry?.event.id ?? eventId;
+  const ticket = useParticipationTicket(participationId, { eventId: resolvedEventId });
   const clockMs = useNow(30_000);
   const [cancelTarget, setCancelTarget] = useState<RegistrationView | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -95,14 +97,32 @@ export function EventParticipationView() {
   const [success, setSuccess] = useState<string | null>(null);
   const [downloadingIcs, setDownloadingIcs] = useState(false);
 
+  const loadDetail = useCallback(
+    (signal?: AbortSignal) => {
+      if (!eventId) return;
+      apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, { signal })
+        .then((view) => {
+          if (!signal?.aborted) setLoadedDetail({ eventId, view });
+        })
+        .catch(() => undefined);
+    },
+    [eventId],
+  );
+
   useEffect(() => {
     if (!eventId) return undefined;
     const controller = new AbortController();
-    apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, { signal: controller.signal })
-      .then((view) => setLoadedDetail({ eventId, view }))
-      .catch(() => undefined);
+    loadDetail(controller.signal);
     return () => controller.abort();
-  }, [eventId]);
+  }, [eventId, loadDetail]);
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:detail`] : [],
+    enabled: Boolean(resolvedEventId),
+    onEvent: () => loadDetail(),
+    onResync: () => loadDetail(),
+  });
 
   const ticketReady = ticket.state.status === 'ready';
   const readyTicket = ticket.state.status === 'ready' ? ticket.state.ticket : null;

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { Link, useSearchParams } from "react-router-dom";
 import { MailPlus, RotateCw } from "lucide-react";
+import { useEventStream } from "../../hooks/useEventStream";
 import { ManualEmailModal } from "../../components/admin/ManualEmailModal";
 import {
   AdminFilterBar,
@@ -143,11 +144,18 @@ export function AdminNotificationsPage() {
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [manualModalOpen, setManualModalOpen] = useState(false);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
 
-  const loadEmails = useCallback(async () => {
+  const loadEmails = useCallback(async (silent = false) => {
     await Promise.resolve();
-    setLoading(true);
-    setErrorMsg(null);
+    const skipSpinner = silent && resultRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setErrorMsg(null);
+    }
     try {
       setResult(
         await apiFetch<ListResponse<AdminEmailView>>(
@@ -164,10 +172,11 @@ export function AdminNotificationsPage() {
           },
         ),
       );
+      setErrorMsg(null);
     } catch (err) {
-      setErrorMsg(getFriendlyErrorMessage(err));
+      if (!skipSpinner) setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [status, notificationType, eventIdFilter, page]);
 
@@ -180,6 +189,14 @@ export function AdminNotificationsPage() {
       active = false;
     };
   }, [loadEmails]);
+
+  useEventStream({
+    module: "realtime.announcements",
+    topics: ["admin:notifications"],
+    enabled: activeView === "emails",
+    onEvent: () => void loadEmails(true),
+    onResync: () => void loadEmails(true),
+  });
 
   const handleRetry = async (id: string) => {
     setRetryingId(id);

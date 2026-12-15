@@ -135,6 +135,10 @@ use event_platform::{
             AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
             PreferencesResponse, UnsubscribeView,
         },
+        realtime::{
+            AdminRealtimeAuditEntryView, AdminRealtimeModuleFlagView, AdminRealtimeSettingsView,
+            PublicRealtimeConfigView, RealtimeFlagAuditChangeView,
+        },
         registrations::{
             AdminApplicantBrief, AdminApplicationDetailView, AdminRegistrationEventBrief,
             AdminRegistrationView, AdminRegistrationsListResponse, AdminReviewHintsView,
@@ -978,6 +982,13 @@ fn export_bindings() {
     export_type::<MemberProfileView>(&cfg, &mut expected_files);
     export_type::<MemberActivityTab>(&cfg, &mut expected_files);
     export_type::<MemberProfileActivityPageView>(&cfg, &mut expected_files);
+
+    // views::realtime
+    export_type::<PublicRealtimeConfigView>(&cfg, &mut expected_files);
+    export_type::<AdminRealtimeModuleFlagView>(&cfg, &mut expected_files);
+    export_type::<RealtimeFlagAuditChangeView>(&cfg, &mut expected_files);
+    export_type::<AdminRealtimeAuditEntryView>(&cfg, &mut expected_files);
+    export_type::<AdminRealtimeSettingsView>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

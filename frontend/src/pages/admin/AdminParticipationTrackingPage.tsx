@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AdminPage, AdminPageHeader, AdminTableRegion } from '../../components/admin/AdminPage';
+import { useEventStream } from '../../hooks/useEventStream';
 import { useAdminMobileLayout } from '../../components/admin/useAdminMobileLayout';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -94,6 +95,12 @@ export function AdminParticipationTrackingPage() {
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
+  const silentControllerRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -116,8 +123,64 @@ export function AdminParticipationTrackingPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     }, 250);
-    return () => { window.clearTimeout(timer); controller.abort(); };
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      silentControllerRef.current?.abort();
+    };
   }, [includeWithoutIssues, page, query, sort]);
+
+  const reloadSilent = useCallback(() => {
+    if (!resultRef.current) return;
+    silentControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentControllerRef.current = controller;
+    void apiFetch<ListResponse<TrackingRow>>('/api/v1/admin/participation-tracking', {
+      query: {
+        search: hasMinSearchTermLength(query) ? query.trim() : undefined,
+        sort,
+        include_without_issues: includeWithoutIssues || undefined,
+        page,
+        page_size: PAGE_SIZE,
+      },
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!controller.signal.aborted) {
+          setResult(response);
+          setError(null);
+        }
+      })
+      .catch(() => {
+        // Ignore silent background sync errors.
+      })
+      .finally(() => {
+        if (silentControllerRef.current === controller) {
+          silentControllerRef.current = null;
+        }
+      });
+  }, [includeWithoutIssues, page, query, sort]);
+
+  useEventStream({
+    module: 'realtime.review_queue',
+    topics: ['admin:registrations'],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['admin:events'],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
+
+  useEventStream({
+    module: 'realtime.analytics',
+    topics: ['admin:analytics'],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
 
   const changeIssueFilter = (checked: boolean) => {
     setPage(1);

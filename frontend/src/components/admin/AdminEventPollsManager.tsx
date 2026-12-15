@@ -12,8 +12,9 @@ import {
   Square,
   Users,
 } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { LiveStatusBadge } from '../ui/LiveStatusBadge';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
   archiveAdminEventPoll,
@@ -75,6 +76,15 @@ export function AdminEventPollsManager({ eventId }: AdminEventPollsManagerProps)
     [],
   );
 
+  const realtimeConfig = useMemo(
+    () => ({
+      module: 'realtime.live_qa' as const,
+      topics: [`event:${eventId}:polls`],
+      fallbackOnlyWhenRealtimeEnabled: true,
+    }),
+    [eventId],
+  );
+
   const { data, loading, error, refresh } = useConditionalPoll<AdminEventPollsOverviewView>({
     enabled: Boolean(eventId),
     fetcher,
@@ -82,6 +92,7 @@ export function AdminEventPollsManager({ eventId }: AdminEventPollsManagerProps)
     jitterMs: 500,
     elementRef: containerRef,
     resetKey: eventId,
+    realtime: realtimeConfig,
   });
 
   const handleLifecycle = async (
@@ -114,6 +125,7 @@ export function AdminEventPollsManager({ eventId }: AdminEventPollsManagerProps)
           <h2 className="section-title ui-m-0 flex items-center gap-2">
             <BarChart3 className="size-5" aria-hidden="true" />
             Live polls &amp; mini-quizzes
+            <LiveStatusBadge module="realtime.live_qa" showWhenPaused={false} />
           </h2>
           <p className="ui-m-0 ui-mt-1 text-sm text-text-muted">
             Run single-choice, multi-choice, or revealable quiz polls synchronized across attendee

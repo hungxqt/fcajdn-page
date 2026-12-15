@@ -25,7 +25,10 @@ use crate::{
         },
         outbox_events::event_published_dedupe_key,
     },
-    services::{email_notifications as emails, fetch_cursor_page, fetch_page},
+    services::{
+        email_notifications as emails, fetch_cursor_page, fetch_page,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     views::common::{CursorPageMeta, ListMeta},
 };
 
@@ -426,6 +429,12 @@ pub async fn retry(
 ) -> Result<(Email, Option<EventRef>), AppError> {
     require_admin(actor)?;
     let row = emails::admin_retry(ctx, parse_pid(id)?).await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Announcements,
+        "admin:notifications",
+        EventAudience::AdminOnly,
+    );
     let event = match row.event_id {
         Some(event_id) => events::Entity::find_by_id(event_id)
             .one(&ctx.db)

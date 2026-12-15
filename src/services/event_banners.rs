@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    authz::{AccountStatus, Actor, Role},
+    authz::{AccountStatus, Actor, EventStaffRole, Role},
     errors::{db_constraint, AppError},
     models::{
         event_banners::{self, BannerRetiredReason, BannerStatus},
@@ -41,6 +41,7 @@ use crate::{
     },
     services::{
         avatar_codec, begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
         submission_files::{classify_storage_error, StorageFailureKind},
     },
     settings::{AppSettings, EventBannersSettings},
@@ -763,7 +764,7 @@ pub async fn upload_banner(
     }
 
     // 6. Tx2: Finalize under `events FOR UPDATE -> users FOR SHARE -> event_banners FOR UPDATE`.
-    finalize_banner_tx(
+    let result = finalize_banner_tx(
         &ctx.db,
         actor,
         expected_tv,
@@ -774,7 +775,33 @@ pub async fn upload_banner(
         cfg,
         remaining_before_tx2,
     )
-    .await
+    .await?;
+
+    let is_draft = result.event.status == EventStatus::Draft.as_str();
+    let audience = if is_draft {
+        EventAudience::EventStaff {
+            event_pid: result.event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        result.event.pid,
+        format!("event:{}:detail", result.event.pid),
+        audience,
+    );
+    if !is_draft {
+        realtime::publish(
+            ctx,
+            RealtimeModule::PublicEvents,
+            "public:events",
+            EventAudience::Public,
+        );
+    }
+    Ok(result)
 }
 
 async fn map_insert_pending_db_err(
@@ -1117,6 +1144,31 @@ pub async fn remove_banner(
 
     let updated_event = bump_event_banner_version(&tx, event, now).await?;
     tx.commit().await?;
+
+    let is_draft = updated_event.status == EventStatus::Draft.as_str();
+    let audience = if is_draft {
+        EventAudience::EventStaff {
+            event_pid: updated_event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        updated_event.pid,
+        format!("event:{}:detail", updated_event.pid),
+        audience,
+    );
+    if !is_draft {
+        realtime::publish(
+            ctx,
+            RealtimeModule::PublicEvents,
+            "public:events",
+            EventAudience::Public,
+        );
+    }
 
     let etag = banner_etag(updated_event.banner_version);
     Ok(RemoveResult {

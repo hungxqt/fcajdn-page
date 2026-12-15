@@ -1,5 +1,6 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Map } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Card';
 import { getEventVenueMap } from '../../lib/api';
@@ -21,23 +22,41 @@ export function EventVenueMapSection({ eventId }: { eventId: string }) {
   const titleId = useId();
   const tableCaptionId = useId();
 
+  const loadVenueMap = useCallback(
+    (signal?: AbortSignal, silent = false) => {
+      getEventVenueMap(eventId, signal)
+        .then((res) => {
+          if (signal?.aborted) return;
+          if (res && Array.isArray(res.zones) && res.zones.length > 0) {
+            setVenueMap(res);
+            setSelectedZoneId((prev) =>
+              prev && res.zones.some((z) => z.id === prev)
+                ? prev
+                : (res.zones[0]?.id ?? null),
+            );
+          } else {
+            setVenueMap(null);
+          }
+        })
+        .catch(() => {
+          if (!signal?.aborted && !silent) setVenueMap(null);
+        });
+    },
+    [eventId],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
-    getEventVenueMap(eventId, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        if (res && Array.isArray(res.zones) && res.zones.length > 0) {
-          setVenueMap(res);
-          setSelectedZoneId(res.zones[0]?.id ?? null);
-        } else {
-          setVenueMap(null);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setVenueMap(null);
-      });
+    loadVenueMap(controller.signal, false);
     return () => controller.abort();
-  }, [eventId]);
+  }, [loadVenueMap]);
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:detail`],
+    onEvent: () => loadVenueMap(undefined, true),
+    onResync: () => loadVenueMap(undefined, true),
+  });
 
   if (!venueMap) return null;
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { FilterX } from "lucide-react";
 import {
@@ -14,6 +14,7 @@ import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { Input } from "../../components/ui/Input";
+import { LiveStatusBadge } from "../../components/ui/LiveStatusBadge";
 import { NativeSelect } from "../../components/ui/NativeSelect";
 import { PaginatedList } from "../../components/ui/PaginatedList";
 import {
@@ -26,6 +27,7 @@ import {
 } from "../../components/ui/shadcn/table";
 import { getAdminAuditLogs } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
+import { useEventStream } from "../../hooks/useEventStream";
 import {
   DEFAULT_DISPLAY_TIME_ZONE,
   eventStatusLabel,
@@ -85,6 +87,10 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
     value: "policy.email_ownership_updated",
     label: "Email ownership policy updated",
   },
+  {
+    value: "policy.realtime_feature_flags_updated",
+    label: "Realtime feature flags updated",
+  },
   { value: "chatops.endpoint_created", label: "ChatOps webhook created" },
   { value: "chatops.endpoint_updated", label: "ChatOps webhook updated" },
   { value: "chatops.endpoint_deleted", label: "ChatOps webhook deleted" },
@@ -137,6 +143,7 @@ function actionBadgeTone(
     case "event.staff_assigned":
     case "chatops.endpoint_created":
     case "chatops.test_sent":
+    case "policy.realtime_feature_flags_updated":
       return "ink";
     default:
       return "neutral";
@@ -223,6 +230,19 @@ function formatMetadataEntries(metadata: Record<string, unknown>): MetadataEntry
       });
     } else if (key === "request_id") {
       entries.push({ label: "Request ID", value: String(val) });
+    } else if (key === "changes" && Array.isArray(val)) {
+      for (const item of val) {
+        if (!item || typeof item !== "object") continue;
+        const entry = item as {
+          key?: unknown;
+          old_value?: unknown;
+          new_value?: unknown;
+        };
+        entries.push({
+          label: String(entry.key ?? "flag"),
+          value: `${entry.old_value ? "On" : "Off"} → ${entry.new_value ? "On" : "Off"}`,
+        });
+      }
     } else if (key === "changes" && typeof val === "object") {
       const changeMap = val as Record<string, { from?: boolean; to?: boolean }>;
       for (const [settingKey, diff] of Object.entries(changeMap)) {
@@ -341,6 +361,37 @@ export function AdminAuditLogsPage() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
+  const silentControllerRef = useRef<AbortController | null>(null);
+
+  const fetchAuditPage = useCallback(
+    (signal: AbortSignal) =>
+      getAdminAuditLogs(
+        {
+          action: actionParam || undefined,
+          target_type: targetTypeParam || undefined,
+          actor_id: actorIdParam || undefined,
+          target_id: targetIdParam || undefined,
+          from: fromParam || undefined,
+          to: toParam || undefined,
+          page,
+          page_size: 25,
+        },
+        signal,
+      ),
+    [
+      actionParam,
+      targetTypeParam,
+      actorIdParam,
+      targetIdParam,
+      fromParam,
+      toParam,
+      page,
+    ],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -384,19 +435,7 @@ export function AdminAuditLogsPage() {
         if (controller.signal.aborted) return null;
         setLoading(true);
         setErrorMsg(null);
-        return getAdminAuditLogs(
-          {
-            action: actionParam || undefined,
-            target_type: targetTypeParam || undefined,
-            actor_id: actorIdParam || undefined,
-            target_id: targetIdParam || undefined,
-            from: fromParam || undefined,
-            to: toParam || undefined,
-            page,
-            page_size: 25,
-          },
-          controller.signal,
-        );
+        return fetchAuditPage(controller.signal);
       })
       .then((res) => {
         if (res && !controller.signal.aborted) {
@@ -415,17 +454,43 @@ export function AdminAuditLogsPage() {
         }
       });
 
-    return () => controller.abort();
-  }, [
-    actionParam,
-    targetTypeParam,
-    actorIdParam,
-    targetIdParam,
-    fromParam,
-    toParam,
-    page,
-    retryKey,
-  ]);
+    return () => {
+      controller.abort();
+      silentControllerRef.current?.abort();
+    };
+  }, [fetchAuditPage, retryKey]);
+
+  const reloadSilent = useCallback(() => {
+    if (!resultRef.current) {
+      setRetryKey((value) => value + 1);
+      return;
+    }
+    silentControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentControllerRef.current = controller;
+    void fetchAuditPage(controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setResult(res);
+          setErrorMsg(null);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      })
+      .finally(() => {
+        if (silentControllerRef.current === controller) {
+          silentControllerRef.current = null;
+        }
+      });
+  }, [fetchAuditPage]);
+
+  useEventStream({
+    module: "realtime.audit_logs",
+    topics: ["admin:audit_logs"],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
@@ -608,7 +673,14 @@ export function AdminAuditLogsPage() {
       <AdminPageHeader
         title="Audit log"
         description="History of admin actions on users, events, and system policy."
-        meta={result && result.meta.total_pages <= 1 ? `${result.meta.total_items} records` : undefined}
+        meta={
+          <span className="ui-flex ui-flex-wrap ui-items-center gap-2">
+            {result && result.meta.total_pages <= 1 ? (
+              <span>{result.meta.total_items} records</span>
+            ) : null}
+            <LiveStatusBadge module="realtime.audit_logs" />
+          </span>
+        }
       />
 
       {mobile ? (

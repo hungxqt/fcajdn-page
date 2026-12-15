@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../../context/AuthContext';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { ApiError, apiFetch } from '../../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
@@ -37,6 +38,10 @@ export function useAdminUsers() {
   const mutationSeqRef = useRef(0);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const verifyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const nextQ = qInput.trim();
@@ -50,13 +55,16 @@ export function useAdminUsers() {
     return () => window.clearTimeout(timer);
   }, [qInput]);
   const loadUsers = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       const reqId = ++reqSeqRef.current;
       const mutationAtStart = mutationSeqRef.current;
       await Promise.resolve();
       if (signal?.aborted || reqId !== reqSeqRef.current) return;
-      setLoading(true);
-      setLoadErrorMsg(null);
+      const skipSpinner = silent && resultRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadErrorMsg(null);
+      }
       try {
         const res = await apiFetch<ListResponse<AdminUserView>>('/api/v1/admin/users', {
           query: {
@@ -85,6 +93,7 @@ export function useAdminUsers() {
           }
         }
         setResult(res);
+        setLoadErrorMsg(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (
@@ -94,9 +103,9 @@ export function useAdminUsers() {
         ) {
           return;
         }
-        setLoadErrorMsg(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setLoadErrorMsg(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted && reqId === reqSeqRef.current) {
+        if (!signal?.aborted && reqId === reqSeqRef.current && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -114,6 +123,13 @@ export function useAdminUsers() {
       controller.abort();
     };
   }, [loadUsers]);
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['admin:users'],
+    onEvent: () => void loadUsers(undefined, true),
+    onResync: () => void loadUsers(undefined, true),
+  });
   const openUserDetail = async (userId: string) => {
     setDetailLoadingId(userId);
     setSuspendReason('');

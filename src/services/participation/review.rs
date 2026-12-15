@@ -5,6 +5,8 @@
 //! `409 confirmation_required` until the client repeats it with `confirm_over_limit = true`.
 //! Rejection stores the internal note, notifies the applicant immediately, and promotes nobody.
 
+use std::sync::Arc;
+
 use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::{
@@ -24,9 +26,10 @@ use crate::{
         events::{self, capacity_warnings, EventStatus},
     },
     services::{
+        analytics::CommunityImpactCache,
         begin_locking_tx, event_staff,
         moderation::{self, ModerationAction, ModerationDomain},
-        outbox,
+        outbox, realtime,
     },
     settings::{AppSettings, RegistrationSettings},
 };
@@ -364,6 +367,16 @@ pub async fn approve_confirmed(
         outbox::enqueue_after_commit(ctx, id).await;
     }
     if outcome.transitioned {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+        realtime::notify_registration_changed(
+            ctx,
+            outcome.event.pid,
+            &[outcome.applicant.id],
+            true,
+            true,
+        );
         if let Err(err) =
             crate::services::chatops::triggers::on_capacity_updated(ctx, &outcome.event).await
         {
@@ -602,6 +615,14 @@ pub async fn reject_with_request_id(
         outbox::enqueue_after_commit(ctx, id).await;
     }
     if outcome.transitioned {
+        realtime::notify_registration_changed(
+            ctx,
+            outcome.event.pid,
+            &[outcome.applicant.id],
+            false,
+            false,
+        );
+        realtime::notify_audit_logged(ctx);
         if let Err(err) =
             crate::services::chatops::triggers::on_capacity_updated(ctx, &outcome.event).await
         {
@@ -1360,6 +1381,43 @@ pub async fn batch_review_with_request_id(
 
     for outbox_id in outbox_ids {
         outbox::enqueue_after_commit(ctx, outbox_id).await;
+    }
+    if outcome.approved_count > 0 || outcome.rejected_count > 0 {
+        if outcome.approved_count > 0 {
+            if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+                cache.invalidate().await;
+            }
+        }
+        let changed_pids: Vec<Uuid> = outcome
+            .items
+            .iter()
+            .filter(|i| matches!(i.outcome, "approved" | "rejected"))
+            .map(|i| i.id)
+            .collect();
+        let mut affected_user_ids: Vec<i64> = if changed_pids.is_empty() {
+            Vec::new()
+        } else {
+            event_participations::Entity::find()
+                .filter(event_participations::Column::Pid.is_in(changed_pids))
+                .all(&ctx.db)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.user_id)
+                .collect()
+        };
+        affected_user_ids.sort_unstable();
+        affected_user_ids.dedup();
+        realtime::notify_registration_changed(
+            ctx,
+            outcome.event_pid,
+            &affected_user_ids,
+            outcome.approved_count > 0,
+            outcome.approved_count > 0,
+        );
+        if outcome.rejected_count > 0 {
+            realtime::notify_audit_logged(ctx);
+        }
     }
     if outcome.approved_count > 0 {
         match events::Model::find_by_pid(&ctx.db, outcome.event_pid).await {

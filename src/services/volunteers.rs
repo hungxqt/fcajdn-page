@@ -22,7 +22,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor, Role},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     extractors::listing::PageParams,
     models::{
@@ -41,7 +41,9 @@ use crate::{
     },
     services::{
         badges, begin_locking_tx, event_staff, fetch_page, moderation,
-        name_badges::VolunteerBadgeInput, outbox,
+        name_badges::VolunteerBadgeInput,
+        outbox,
+        realtime::{self, ControlSignal, EventAudience, RealtimeModule},
     },
 };
 
@@ -433,6 +435,22 @@ pub async fn apply_for_volunteer_role(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Volunteers,
+        event.pid,
+        format!("event:{}:volunteers", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::Volunteers,
+        "me:volunteers",
+        EventAudience::User(actor.id),
+    );
 
     Ok(hydrated)
 }
@@ -508,6 +526,30 @@ pub async fn withdraw_my_assignment(
         .ok_or_else(|| AppError::Internal("failed to hydrate volunteer assignment".into()))?;
 
     tx.commit().await?;
+    let audience = if current_status == VolunteerAssignmentStatus::Approved {
+        EventAudience::Public
+    } else {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Volunteers,
+        event.pid,
+        format!("event:{}:volunteers", event.pid),
+        audience,
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::Volunteers,
+        "me:volunteers",
+        EventAudience::User(actor.id),
+    );
+    if current_status == VolunteerAssignmentStatus::Approved {
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(actor.id));
+    }
     Ok(hydrated)
 }
 
@@ -641,6 +683,22 @@ pub async fn create_role(
     .await?;
 
     tx.commit().await?;
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Volunteers,
+        event.pid,
+        format!("event:{}:volunteers", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(VolunteerRoleWithMetrics {
         role: inserted,
         pending_count: 0,
@@ -745,6 +803,22 @@ pub async fn update_role(
     let (pending_count, completed_count) = counts.get(&updated.id).copied().unwrap_or((0, 0));
 
     tx.commit().await?;
+    let audience = if event_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Volunteers,
+        event.pid,
+        format!("event:{}:volunteers", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(VolunteerRoleWithMetrics {
         role: updated,
         pending_count,
@@ -803,6 +877,22 @@ pub async fn archive_role(
     .await?;
 
     tx.commit().await?;
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Volunteers,
+        event.pid,
+        format!("event:{}:volunteers", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(())
 }
 
@@ -967,6 +1057,23 @@ pub async fn review_assignment(
     tx.commit().await?;
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
+    }
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Volunteers,
+        event.pid,
+        format!("event:{}:volunteers", event.pid),
+        EventAudience::Public,
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::Volunteers,
+        "me:volunteers",
+        EventAudience::User(applicant.id),
+    );
+    realtime::notify_audit_logged(ctx);
+    if decision == VolunteerReviewDecision::Approve {
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(applicant.id));
     }
 
     Ok(hydrated)
@@ -1146,6 +1253,26 @@ pub async fn batch_complete_assignments(
     for ob_id in outbox_ids {
         outbox::enqueue_after_commit(ctx, ob_id).await;
     }
+    let mut notify_users = user_ids;
+    notify_users.sort_unstable();
+    notify_users.dedup();
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Volunteers,
+        event.pid,
+        format!("event:{}:volunteers", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::Volunteers,
+        "me:volunteers",
+        EventAudience::Users(notify_users),
+    );
+    realtime::notify_audit_logged(ctx);
 
     Ok(ordered)
 }

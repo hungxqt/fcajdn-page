@@ -30,6 +30,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SelectField } from '../../components/ui/FormFields';
 import { useAuth } from '../../context/AuthContext';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   acceptCoSpeakerInvitation,
   declineCoSpeakerInvitation,
@@ -115,38 +116,49 @@ export function MyEngagementPage() {
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [audioResult, setAudioResult] = useState<RehearsalAnalysisResult | null>(null);
+  const loadedMainRef = useRef(false);
+  const loadedCertsRef = useRef(false);
+  const loadedRecapsRef = useRef(false);
 
-  const loadAll = useCallback(async (signal?: AbortSignal) => {
+  const loadAll = useCallback(async (signal?: AbortSignal, silent = false) => {
     await Promise.resolve();
     if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && loadedMainRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [invRes, badgeRes, feedRes] = await Promise.all([
         listMyCoSpeakerInvitations(signal),
         getMyBadges(signal),
         getMyCalendarFeed(signal),
       ]);
+      if (signal?.aborted) return;
       setInvitations(Array.isArray(invRes?.data) ? invRes.data : []);
       setBadges(Array.isArray(badgeRes?.data) ? badgeRes.data : []);
       setEarnedCount(badgeRes?.earned_count ?? 0);
       setTotalBadges(badgeRes?.total_count ?? 0);
       setFeed(feedRes && typeof feedRes === 'object' && 'feed_url' in feedRes ? feedRes : null);
+      loadedMainRef.current = true;
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && !skipSpinner) setLoading(false);
     }
   }, []);
 
   const loadCertificates = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       await Promise.resolve();
       if (signal?.aborted) return;
-      setCertsLoading(true);
-      setCertsError(null);
+      const skipSpinner = silent && loadedCertsRef.current;
+      if (!skipSpinner) {
+        setCertsLoading(true);
+        setCertsError(null);
+      }
       try {
         const res = await listMyCertificates(
           {
@@ -156,39 +168,57 @@ export function MyEngagementPage() {
           },
           signal,
         );
+        if (signal?.aborted) return;
         setCertificates(Array.isArray(res?.data) ? res.data : []);
         setCertMeta(res?.meta ?? null);
+        loadedCertsRef.current = true;
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
           setCertsError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) setCertsLoading(false);
+        if (!signal?.aborted && !skipSpinner) setCertsLoading(false);
       }
     },
     [certPage, certRoleFilter],
   );
 
   const loadRecaps = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       await Promise.resolve();
       if (signal?.aborted) return;
-      setRecapsLoading(true);
-      setRecapsError(null);
+      const skipSpinner = silent && loadedRecapsRef.current;
+      if (!skipSpinner) {
+        setRecapsLoading(true);
+        setRecapsError(null);
+      }
       try {
         const res = await listMyRecaps({ page: recapPage, page_size: 10 }, signal);
+        if (signal?.aborted) return;
         setRecaps(Array.isArray(res?.data) ? res.data : []);
         setRecapMeta(res?.meta ?? null);
+        loadedRecapsRef.current = true;
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
           setRecapsError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) setRecapsLoading(false);
+        if (!signal?.aborted && !skipSpinner) setRecapsLoading(false);
       }
     },
     [recapPage],
   );
+
+  const loadMemberProfile = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await getMyMemberProfile({ signal });
+      if (!signal?.aborted && typeof res?.public_profile_enabled === 'boolean') {
+        setMemberProfile(res);
+      }
+    } catch {
+      // Optional community profile summary card degrades cleanly if unavailable.
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -222,17 +252,52 @@ export function MyEngagementPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void getMyMemberProfile({ signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted && typeof res?.public_profile_enabled === 'boolean') {
-          setMemberProfile(res);
-        }
-      })
-      .catch(() => {
-        // Optional community profile summary card degrades cleanly if unavailable.
-      });
+    void Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadMemberProfile(controller.signal);
+      }
+    });
     return () => controller.abort();
-  }, []);
+  }, [loadMemberProfile]);
+
+  useEventStream({
+    module: 'realtime.attendee_registration',
+    topics: ['me:registrations', 'me:tickets'],
+    onEvent: () => {
+      void loadAll(undefined, true);
+      void loadCertificates(undefined, true);
+      void loadRecaps(undefined, true);
+    },
+    onResync: () => {
+      void loadAll(undefined, true);
+      void loadCertificates(undefined, true);
+      void loadRecaps(undefined, true);
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.speaker_proposals',
+    topics: ['me:submissions'],
+    onEvent: () => {
+      void loadAll(undefined, true);
+      void loadCertificates(undefined, true);
+    },
+    onResync: () => {
+      void loadAll(undefined, true);
+      void loadCertificates(undefined, true);
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['me:profile'],
+    onEvent: () => {
+      void loadMemberProfile();
+    },
+    onResync: () => {
+      void loadMemberProfile();
+    },
+  });
 
   const milestones = useMemo<DerivedMilestone[]>(() => {
     const badgeMap = new Map(badges.map((b) => [b.slug, b]));
