@@ -677,8 +677,11 @@ jobs:
           set -euo pipefail
 
           if [ -n "${DOCKERHUB_PULL_USERNAME:-}" ] && [ -n "${DOCKERHUB_PULL_TOKEN:-}" ]; then
-            docker_cfg="$(mktemp -d)"
+            # Job-owned config dir: the cleanup step deletes only this path, never a DOCKER_CONFIG that
+            # the runner service may export for the deploy user.
+            docker_cfg="$(mktemp -d "${RUNNER_TEMP:-/tmp}/deploy-docker-config.XXXXXX")"
             chmod 700 "$docker_cfg"
+            echo "DEPLOY_DOCKER_CONFIG_TMP=$docker_cfg" >> "$GITHUB_ENV"
             printf '%s\n' "$DOCKERHUB_PULL_TOKEN" \
               | docker --config "$docker_cfg" login --username "$DOCKERHUB_PULL_USERNAME" --password-stdin >/dev/null
             echo "DOCKER_CONFIG=$docker_cfg" >> "$GITHUB_ENV"
@@ -771,8 +774,20 @@ jobs:
               docker compose "${compose_args[@]}" run --rm --no-deps minio-init
             fi
           fi
-          if [ -z "$(docker compose "${compose_args[@]}" ps -a -q proxy-certs 2>/dev/null | head -n1 || true)" ]; then
-            docker compose "${compose_args[@]}" run --rm --no-deps proxy-certs
+          # Run on every deploy, not only when no proxy-certs container exists: an exited one-shot from an
+          # earlier `up` would otherwise skip renewal forever. The script is idempotent (reuses a valid pair).
+          certs_out="$(docker compose "${compose_args[@]}" run --rm --no-deps proxy-certs 2>&1)" \
+            || { printf '%s\n' "$certs_out"; exit 1; }
+          printf '%s\n' "$certs_out"
+          if printf '%s' "$certs_out" | grep -q 'generated a '; then
+            # New CA + leaf: switch the running proxies to the new leaf now. The app services that trust the
+            # exported CA are force-recreated later in this job, so the mismatch window is this job only.
+            echo "::warning::proxy certificate regenerated; restarting running proxies"
+            for p in proxy minio-proxy; do
+              if [ -n "$(docker compose "${compose_args[@]}" ps -q --status running "$p" 2>/dev/null | head -n1 || true)" ]; then
+                docker compose "${compose_args[@]}" restart "$p"
+              fi
+            done
           fi
 
           psql_owner() {
@@ -919,7 +934,9 @@ jobs:
             fi
           }
 
-          if [ "$EVENTS_EXISTS" = "t" ] && { [ "$MAINTENANCE" = "true" ] || [ "${BACKUP_BEFORE_DEPLOY:-false}" = "true" ]; }; then
+          # Back up by default: an online deploy can still run migrations. Set the repository variable
+          # BACKUP_BEFORE_DEPLOY=false to skip (maintenance deploys always back up).
+          if [ "$EVENTS_EXISTS" = "t" ] && { [ "$MAINTENANCE" = "true" ] || [ "${BACKUP_BEFORE_DEPLOY:-true}" != "false" ]; }; then
             mkdir -p "$BACKUP_DIR"
             backup_ts="$(date -u +%Y%m%dT%H%M%SZ)"
             backup_file="${BACKUP_DIR}/pre-migrate-${backup_ts}-${TAG}.dump"
@@ -1369,7 +1386,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "${DOCKER_CONFIG:-}" ] && [ -d "${DOCKER_CONFIG:-}" ]; then
-            docker --config "$DOCKER_CONFIG" logout >/dev/null 2>&1 || true
-            rm -rf "$DOCKER_CONFIG"
-          fi
+          cfg="${DEPLOY_DOCKER_CONFIG_TMP:-}"
+          case "$cfg" in
+            "${RUNNER_TEMP:-/tmp}"/deploy-docker-config.*)
+              if [ -d "$cfg" ]; then
+                docker --config "$cfg" logout >/dev/null 2>&1 || true
+                rm -rf "$cfg"
+              fi
+              ;;
+            "") ;;
+            *) echo "::warning::Refusing to delete unexpected docker config path: $cfg" ;;
+          esac
