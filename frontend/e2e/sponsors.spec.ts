@@ -99,7 +99,7 @@ test.describe('Phase 3 Sponsors & Partners Management (catalog, logo upload, eve
       await expect(adminPage.getByText(`Uploaded logo for "${primaryName}"`)).toBeVisible({
         timeout: 15_000,
       });
-      await logoDialog.getByRole('button', { name: 'Close' }).click();
+      await logoDialog.getByRole('button', { name: 'Close', exact: true }).click();
 
       // Create secondary sponsor
       await adminPage.getByRole('button', { name: 'Add sponsor' }).click();

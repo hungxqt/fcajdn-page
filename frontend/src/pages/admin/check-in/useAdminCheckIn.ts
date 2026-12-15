@@ -54,7 +54,8 @@ export function useAdminCheckIn() {
   const isGlobalAdmin = !authUser || authUser.role === 'admin';
   const [searchParams, setSearchParams] = useSearchParams();
   const setSearchParamsRef = useRef(setSearchParams);
-  const selectedEventId = searchParams.get('event_id')?.trim() || '';
+  const selectedEventId =
+    searchParams.get('event_id')?.trim() || searchParams.get('event')?.trim() || '';
 
   // Event chooser state
   const [chooserOpenedFor, setChooserOpenedFor] = useState<string | null>(null);
@@ -126,7 +127,7 @@ export function useAdminCheckIn() {
     offlineWriteRef.current = pending.then(() => undefined, () => undefined);
     return pending;
   }, []);
-  const autoSelectPendingRef = useRef(!searchParams.has('event_id'));
+  const autoSelectPendingRef = useRef(!searchParams.has('event_id') && !searchParams.has('event'));
   const searchInputRef = useRef(searchInput);
   const mountedRef = useRef(true);
   const selectedEventIdRef = useRef(selectedEventId);

@@ -103,7 +103,7 @@ test.describe('P2-F05 Discovery & Referral Attribution E2E', () => {
 
     await visitorPage.goto(`/login?next=${encodeURIComponent(`/events/${eventId}`)}`);
     await visitorPage.getByLabel('Email').fill(member.email);
-    await visitorPage.getByLabel('Password', { exact: true }).fill(member.password);
+    await visitorPage.locator('#login-password').fill(member.password);
     await visitorPage.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(visitorPage).toHaveURL(new RegExp(`/events/${eventId}`));
 
@@ -145,7 +145,7 @@ test.describe('P2-F05 Discovery & Referral Attribution E2E', () => {
     await adminPage.getByRole('button', { name: /Referral codes/i }).click();
     await expect(adminPage.getByRole('dialog')).toBeVisible();
     await expect(adminPage.getByRole('heading', { name: 'Share link & UTM builder' })).toBeVisible();
-    await adminPage.getByRole('button', { name: 'Close' }).click();
+    await adminPage.getByRole('button', { name: 'Close', exact: true }).click();
 
     await assertCleanPage(adminPage);
     await adminContext.close();

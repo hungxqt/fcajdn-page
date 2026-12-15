@@ -61,7 +61,7 @@ test.describe('Phase 2 Attendee Networking Directory (consent, search, PII isola
     try {
       // 1. Alice saves technical interests on her profile settings page.
       await loginViaUi(alicePage, alice.email, alice.password);
-      await alicePage.goto('/settings/profile#technical-interests');
+      await alicePage.goto('/me/profile#technical-interests');
       await alicePage.getByRole('button', { name: '+ AWS Serverless' }).click();
       await alicePage.getByRole('button', { name: 'Save technical interests' }).click();
       await expect(alicePage.getByText('Technical interests updated.')).toBeVisible();

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Briefcase, Calendar, Check, Copy, ExternalLink, Mic, Settings } from 'lucide-react';
+import { ACCOUNT_PATHS } from '../../lib/redirect';
 import { toSafeHttpsHref } from '../../lib/validation';
 import type { MemberProfileView } from '../../types/api';
 import { Alert } from '../ui/Alert';
@@ -97,7 +98,7 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
           title="Owner preview mode"
           action={
             <Button asChild variant="secondary" size="sm">
-              <Link to="/me/account/profile#member-profile">Configure visibility</Link>
+              <Link to={`${ACCOUNT_PATHS.profile}#member-profile`}>Configure visibility</Link>
             </Button>
           }
         >
@@ -185,7 +186,7 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
             ) : null}
             {profile.is_owner ? (
               <Button asChild variant="outline" size="sm">
-                <Link to="/me/account/profile#member-profile">
+                <Link to={`${ACCOUNT_PATHS.profile}#member-profile`}>
                   <Settings size={14} aria-hidden="true" />
                   <span>Edit profile</span>
                 </Link>
