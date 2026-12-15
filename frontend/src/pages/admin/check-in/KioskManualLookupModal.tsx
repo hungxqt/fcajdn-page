@@ -153,7 +153,7 @@ function KioskManualLookupModalBody({
       size="lg"
       onClose={onClose}
       footer={
-        <Button type="button" variant="outline" className="min-h-12" onClick={onClose}>
+        <Button type="button" variant="outline" className="min-h-ext-48" onClick={onClose}>
           Close
         </Button>
       }
@@ -228,7 +228,7 @@ function KioskManualLookupModalBody({
                   <Button
                     type="button"
                     variant={row.checkedInAt ? 'outline' : 'primary'}
-                    className="min-h-12 px-5"
+                    className="min-h-ext-48 px-5"
                     disabled={submitting}
                     onClick={() => onAdmitParticipation(row.participationId!)}
                   >

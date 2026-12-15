@@ -99,7 +99,7 @@ test.describe('Phase 3 Sponsors & Partners Management (catalog, logo upload, eve
       await expect(adminPage.getByText(`Uploaded logo for "${primaryName}"`)).toBeVisible({
         timeout: 15_000,
       });
-      await logoDialog.getByRole('button', { name: 'Close' }).click();
+      await logoDialog.getByRole('button', { name: 'Close', exact: true }).click();
 
       // Create secondary sponsor
       await adminPage.getByRole('button', { name: 'Add sponsor' }).click();
@@ -118,7 +118,7 @@ test.describe('Phase 3 Sponsors & Partners Management (catalog, logo upload, eve
       for (const name of [primaryName, secondaryName]) {
         await adminPage.getByRole('button', { name: 'Attach sponsor' }).click();
         const attachDialog = adminPage.locator('dialog[open]').first();
-        await attachDialog.getByLabel(/Catalog sponsor/i).selectOption({ label: name });
+        await attachDialog.getByRole('combobox', { name: /Catalog sponsor/i }).selectOption({ label: name });
         await attachDialog.getByLabel(/Sponsorship tier/i).selectOption('gold');
         await attachDialog.getByRole('button', { name: 'Attach sponsor' }).last().click();
         await expect(adminPage.getByText(`Attached "${name}"`)).toBeVisible();
@@ -129,7 +129,9 @@ test.describe('Phase 3 Sponsors & Partners Management (catalog, logo upload, eve
       });
       await moveUpSecondary.focus();
       await moveUpSecondary.press('Enter');
-      await expect(adminPage.getByRole('status')).toContainText(`Moved ${secondaryName} up`);
+      await expect(
+        adminPage.locator('[role="status"]', { hasText: `Moved ${secondaryName} up` }),
+      ).toHaveCount(1);
 
       // Check CloneEventModal defaults unchecked, and opt-in checkbox works cleanly
       await adminPage.getByRole('button', { name: /Duplicate event/i }).click();

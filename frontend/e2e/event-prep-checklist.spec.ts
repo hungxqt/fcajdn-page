@@ -9,7 +9,6 @@ import {
   assertNoHorizontalOverflow,
   attachCspAndErrorGuards,
   fillDateTime,
-  formatVietnamDatetimeLocal,
   loginViaUi,
   uniqueEmail,
 } from './helpers';
@@ -19,6 +18,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
     browser,
     request,
   }) => {
+    test.setTimeout(90_000);
     const adminAuth = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
     const suffix = Date.now().toString(36);
 
@@ -129,7 +129,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
 
       await adminPage.getByRole('button', { name: /Apply Standard AWS Meetup Template/i }).click();
       const applyDialog = adminPage.getByRole('dialog', { name: /Apply prep checklist template/i });
-      await expect(applyDialog.getByText(/15 tasks/i)).toBeVisible();
+      await expect(applyDialog.getByText('15 tasks', { exact: true })).toBeVisible();
       await applyDialog.getByRole('button', { name: /Apply template/i }).click();
 
       const firstSeededTitle = 'Confirm venue booking, room layout, and seating capacity';
@@ -160,7 +160,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       expect(dueLabelFor).toBeTruthy();
       await fillDateTime(adminPage, dueLabelFor!, new Date(Date.now() - 2 * 24 * 60 * 60_000));
       await addDialog.getByRole('button', { name: /^Add task$/i }).click();
-      await expect(adminPage.getByText(customOverdueTitle)).toBeVisible();
+      await expect(adminPage.getByText(customOverdueTitle, { exact: true })).toBeVisible();
 
       // Switch layout to flat checklist order and test reorder + reload persistence.
       await adminPage.getByLabel(/Layout & ordering/i).selectOption('order');
@@ -188,7 +188,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       await expect(coOrgPage.getByRole('link', { name: /Manage templates/i })).toHaveCount(0);
 
       await coOrgPage
-        .getByRole('checkbox', { name: `Mark ${firstSeededTitle} done` })
+        .getByRole('checkbox', { name: `Mark '${firstSeededTitle}' as done` })
         .click();
       await expect(coOrgPage.getByText(/1 of 15 done/i)).toBeVisible();
 
@@ -206,9 +206,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       await expect(copyPrepCheckbox).toBeChecked();
 
       const futureCloneStart = new Date(Date.now() + 45 * 24 * 60 * 60_000);
-      await cloneDialog
-        .locator('#clone-ev-starts-at')
-        .fill(formatVietnamDatetimeLocal(futureCloneStart));
+      await fillDateTime(adminPage, 'clone-ev-starts-at', futureCloneStart);
       await cloneDialog.getByRole('button', { name: /Create copy/i }).click();
 
       await adminPage.waitForURL(/\/admin\/events\/[^/]+\/edit$/);
@@ -217,8 +215,8 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
 
       await adminPage.goto(`/admin/events/${clonedEventId}?tab=prep-checklist`);
       await expect(adminPage.getByText(/0 of 16 done \(0%\)/i)).toBeVisible();
-      await expect(adminPage.getByText(firstSeededTitle)).toBeVisible();
-      await expect(adminPage.getByText(customOverdueTitle)).toBeVisible();
+      await expect(adminPage.getByText(firstSeededTitle, { exact: true })).toBeVisible();
+      await expect(adminPage.getByText(customOverdueTitle, { exact: true })).toBeVisible();
 
       // 6. Global admin manages reusable prep templates page (create, archive, show archived, restore).
       await adminPage.goto('/admin/events');

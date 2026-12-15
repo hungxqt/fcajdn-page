@@ -24,7 +24,7 @@ test.describe('P3-F02 Kiosk Mode & Name Badge Export E2E', () => {
 
     const eventId = await apiCreateAndPublishEvent(request, adminAuth, {
       title: `Kiosk & Badges E2E ${now.toString(36)}`,
-      startsInMinutes: -30,
+      startsInMinutes: 30,
       capacity: 30,
     });
 
@@ -91,16 +91,19 @@ test.describe('P3-F02 Kiosk Mode & Name Badge Export E2E', () => {
       await page.getByRole('button', { name: 'Check in ticket' }).click();
 
       await expect(page.getByTestId('kiosk-result-overlay')).toContainText('Welcome, Nguyễn Gia Bảo!');
-      await expect(page.getByRole('status')).toContainText('Checked in Nguyễn Gia Bảo');
+      await expect(
+        page.locator('[role="status"]', { hasText: 'Checked in Nguyễn Gia Bảo' }),
+      ).toHaveCount(1);
       await expect(page.getByTestId('kiosk-result-overlay')).toHaveCount(0, { timeout: 6000 });
 
       // Masked guest lookup for guest2 (<3 chars yields no results; 3+ chars displays masked email and admits).
       await page.getByRole('button', { name: 'Find guest by name' }).click();
-      const lookupInput = page.getByLabel(/Search name/i);
+      const lookupDialog = page.getByRole('dialog', { name: /Find guest by name/i });
+      const lookupInput = lookupDialog.getByLabel(/Search name/i);
       await lookupInput.fill('Hoa');
-      await expect(page.getByText('Tran Thi Hoa')).toBeVisible();
+      await expect(lookupDialog.getByText('Tran Thi Hoa')).toBeVisible();
       await expect(page.getByText(guest2Creds.email)).toHaveCount(0);
-      await page.getByRole('button', { name: 'Check in' }).first().click();
+      await lookupDialog.getByRole('button', { name: 'Check in', exact: true }).first().click();
       await expect(page.getByTestId('kiosk-result-overlay')).toContainText('Welcome, Tran Thi Hoa!');
       await page.getByRole('button', { name: 'Next guest' }).click();
 
@@ -116,10 +119,11 @@ test.describe('P3-F02 Kiosk Mode & Name Badge Export E2E', () => {
 
       // Unlock session with configured PIN via keypad.
       await page.getByRole('button', { name: 'Unlock kiosk' }).click();
+      const unlockDialog = page.getByRole('dialog', { name: /Unlock Kiosk/i });
       for (const d of ['6', '5', '4', '3', '2', '1']) {
-        await page.getByRole('button', { name: d, exact: true }).click();
+        await unlockDialog.getByRole('button', { name: d, exact: true }).click();
       }
-      await page.getByRole('button', { name: 'Unlock kiosk' }).nth(1).click();
+      await unlockDialog.getByRole('button', { name: 'Unlock kiosk', exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/admin/check-in\\?event=${eventId}`));
 
       // Now open Name Badge print preview on Event Detail and test @media print under strict CSP.

@@ -8,13 +8,14 @@ import type {
   AdminEventView,
   AdminSpeakerSubmissionSummaryView,
   AttendeeListResponse,
+  EventView,
   ListResponse,
   NotificationSummaryView,
   ReconfirmationStatus,
   RegistrationStatus,
 } from '../../../types/api';
 
-type AdminEventTab =
+export type AdminEventTab =
   | 'attendees'
   | 'agenda'
   | 'submissions'
@@ -65,6 +66,11 @@ export function useAdminEventDetail() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const user = useSafeAuthUser();
+  const isGlobalAdmin = !user || user.role === 'admin';
+  const isGlobalAdminRef = useRef(isGlobalAdmin);
+  useLayoutEffect(() => {
+    isGlobalAdminRef.current = isGlobalAdmin;
+  }, [isGlobalAdmin]);
   const [nowMs] = useState(() => Date.now());
   const routeMounted = useRef(false);
   useLayoutEffect(() => {
@@ -165,12 +171,34 @@ export function useAdminEventDetail() {
     setLoading(true);
     setLoadError(null);
     try {
-      const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
-      if (!isCurrentEvent(ev.id)) return;
-      setEvent(ev);
-      if (ev.status !== 'published') setAttendeeStaleOnly(false);
-      if (ev.status !== 'draft') {
-        void loadNotificationSummary(ev.id);
+      if (isGlobalAdminRef.current) {
+        const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
+        if (!ev?.id || !isCurrentEvent(ev.id)) return;
+        setEvent(ev);
+        if (ev.status !== 'published') setAttendeeStaleOnly(false);
+        if (ev.status !== 'draft') {
+          void loadNotificationSummary(ev.id);
+        }
+      } else {
+        const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
+        if (!ev?.id || !isCurrentEvent(ev.id)) return;
+        if (!ev.viewer?.staff_role) {
+          setLoadError('Access denied: you are not assigned as staff for this event.');
+          return;
+        }
+        setEvent({
+          ...ev,
+          venue_capacity_limit: ev.capacity,
+          stale_pending_count: 0,
+          pending_application_count: 0,
+          finalized_at: null,
+          rsvp_reconfirmation_enabled: false,
+          rsvp_reconfirmation_lead_hours: 48,
+          rsvp_reconfirmation_auto_release_enabled: false,
+          rsvp_reconfirmation_deadline_hours: null,
+          rsvp_reconfirmation_sent_at: null,
+        });
+        if (ev.status !== 'published') setAttendeeStaleOnly(false);
       }
     } catch (err) {
       setLoadError(getFriendlyErrorMessage(err));
@@ -193,8 +221,9 @@ export function useAdminEventDetail() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [attendeeSearchInput, attendeeQ]);
+  const canLoadOrganizerData = isGlobalAdmin || event?.viewer?.staff_role === 'co_organizer';
   const loadAttendees = useCallback(async () => {
-    if (!eventId) return;
+    if (!eventId || !canLoadOrganizerData) return;
     await Promise.resolve();
     setAttendeesLoading(true);
     try {
@@ -218,7 +247,7 @@ export function useAdminEventDetail() {
     } finally {
       setAttendeesLoading(false);
     }
-  }, [eventId, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
+  }, [eventId, canLoadOrganizerData, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
   const handleExportRosterCsv = async () => {
     if (!eventId) return;
     setExportingCsv(true);
@@ -240,7 +269,7 @@ export function useAdminEventDetail() {
     }
   };
   const loadEventSubmissions = useCallback(async () => {
-    if (!eventId) return;
+    if (!eventId || !canLoadOrganizerData) return;
     await Promise.resolve();
     setSubsLoading(true);
     try {
@@ -261,7 +290,7 @@ export function useAdminEventDetail() {
     } finally {
       setSubsLoading(false);
     }
-  }, [eventId, subPage]);
+  }, [eventId, canLoadOrganizerData, subPage]);
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {

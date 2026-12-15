@@ -298,7 +298,7 @@ export const pageRoutes: RouteObject[] = [
       { path: '/admin/analytics', element: <RequireAdmin><AdminAnalyticsPage /></RequireAdmin> },
       { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
       { path: '/admin/events/prep-templates', element: <RequireAdmin><AdminPrepTemplatesPage /></RequireAdmin> },
-      { path: '/admin/events/:eventId', element: <RequireAdmin><AdminEventDetailPage /></RequireAdmin> },
+      { path: '/admin/events/:eventId', element: <RequireEventStaffOrAdmin><AdminEventDetailPage /></RequireEventStaffOrAdmin> },
       {
         path: '/admin/events/:eventId/lucky-draw/present',
         element: (

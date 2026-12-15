@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useId, useRef, useState } from "react";
-import { MonitorSmartphone, Printer, ScrollText } from "lucide-react";
+import { ExternalLink, ScrollText } from "lucide-react";
 import { AdminPage } from "../../../components/admin/AdminPage";
 import { BadgeExportModal } from "../../../components/admin/badges/BadgeExportModal";
 import { AdminEventAttributionTab } from "../../../components/admin/AdminEventAttributionTab";
@@ -29,8 +29,8 @@ import { AdminEventFeedbackTab } from "../../../components/feedback/AdminEventFe
 import { CuratedRegistrationControls } from "./CuratedRegistrationControls";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
-import { Badge } from "../../../components/ui/Card";
-import { Toggle } from "../../../components/ui/Toggle";
+import { AdminEventSectionNav } from "./AdminEventSectionNav";
+import { getVisibleEventSectionGroups } from "./eventSectionGroups";
 
 import type { AdminEventDetailModel } from "./useAdminEventDetail";
 
@@ -102,28 +102,16 @@ export function AdminEventDetailView({
     (attendees?.summary?.reconfirmation_counts?.auto_released ?? 0);
   const showFreedSeatCallout =
     event.status === "published" && seatsAvailable > 0 && pendingCount > 0 && releasedCount > 0;
-  const tabs = [
-    ["attendees", "Attendees"],
-    ["agenda", "Agenda"],
-    ["submissions", `Speaker proposals (${submissions?.meta.total_items ?? 0})`],
-    ["notifications", "Email notifications"],
-    ["feedback", "Feedback"],
-    ["recap", "Recap & recording"],
-    ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
-      ? ([["photos", "Photos"], ["sponsors", "Sponsors"], ["resources", "Resources"], ["attribution", "Attribution"]] as const)
-      : []),
-    ["live", "Live Q&A & map"],
-    ["lucky-draw", "Lucky Draw"],
-    ["intake", "Intake questions"],
-    ...(model.user?.role === "admin" || event.viewer?.staff_role === "co_organizer"
-      ? ([
-          ["prep-checklist", "Prep checklist"] as const,
-          ["lab-checklist", "Lab checklist"] as const,
-          ["volunteers", "Volunteers"] as const,
-        ])
-      : []),
-    ...(model.user?.role === "admin" ? [["staff", "Event staff"] as const] : []),
-  ] as const;
+  const isAdmin = model.user?.role === "admin";
+  const canManagePartners =
+    isAdmin || event.viewer?.staff_role === "co_organizer";
+  const sectionGroups = getVisibleEventSectionGroups({
+    isAdmin,
+    canManagePartners,
+    submissionsCount: submissions?.meta.total_items ?? 0,
+    prepOverdueCount: model.prepOverdueCount,
+  });
+  const visibleTabs = sectionGroups.flatMap((group) => group.items);
   const canReviewAttendees = event.status === "published";
   const stalePendingCount =
     attendees?.summary?.stale_pending_count ??
@@ -135,26 +123,7 @@ export function AdminEventDetailView({
         <Button asChild variant="outline" size="sm">
           <Link to="/admin/events">← Admin events</Link>
         </Button>
-        <div className="ui-flex ui-flex-wrap ui-gap-2">
-          {event.status !== "draft" && event.status !== "cancelled" ? (
-            <>
-              <Button asChild variant="outline" size="sm">
-                <Link to={`/admin/check-in/kiosk?event=${encodeURIComponent(event.id)}`}>
-                  <MonitorSmartphone size={14} aria-hidden="true" />
-                  Kiosk Mode
-                </Link>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setBadgesModalOpen(true)}
-              >
-                <Printer size={14} aria-hidden="true" />
-                Print Name Badges
-              </Button>
-            </>
-          ) : null}
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
           <Button asChild variant="outline" size="sm">
             <Link
               to={`/admin/audit-logs?target_type=event&target_id=${encodeURIComponent(event.id)}`}
@@ -164,7 +133,10 @@ export function AdminEventDetailView({
             </Link>
           </Button>
           <Button asChild variant="outline" size="sm">
-            <Link to={`/events/${event.id}`}>View public page</Link>
+            <Link to={`/events/${event.id}`}>
+              <ExternalLink size={14} aria-hidden="true" />
+              View public page
+            </Link>
           </Button>
         </div>
       </div>
@@ -184,54 +156,26 @@ export function AdminEventDetailView({
           setDeleteOpen(true);
         }}
         onOpenCancel={() => setCancelOpen(true)}
+        onOpenBadges={() => setBadgesModalOpen(true)}
       />
 
-      <div
-        className="flex min-w-0 gap-1 overflow-x-auto rounded-lg bg-surface-muted p-1 lg:flex-wrap lg:overflow-visible"
-        role="tablist"
-        aria-label="Event management sections"
-        onKeyDown={(e) => {
-          const current = tabs.findIndex(([key]) => key === activeTab);
-          let next: number;
-          switch (e.key) {
-            case "ArrowLeft": next = (current + tabs.length - 1) % tabs.length; break;
-            case "ArrowRight": next = (current + 1) % tabs.length; break;
-            case "Home": next = 0; break;
-            case "End": next = tabs.length - 1; break;
-            default: return;
-          }
-          e.preventDefault();
-          setActiveTab(tabs[next][0]);
-          e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-        }}
-      >
-        {tabs.map(([key, label]) => (
-          <Toggle
-            key={key}
-            id={`${sectionId}-tab-${key}`}
-            aria-controls={`${sectionId}-panel-${key}`}
-            className="min-h-11 shrink-0 whitespace-nowrap px-3 lg:min-h-0"
-            role="tab"
-            variant="tab"
-            selected={activeTab === key}
-            aria-selected={activeTab === key}
-            tabIndex={activeTab === key ? 0 : -1}
-            onClick={() => setActiveTab(key)}
-          >
-            <span>{label}</span>
-            {key === "prep-checklist" &&
-            typeof model.prepOverdueCount === "number" &&
-            model.prepOverdueCount > 0 ? (
-              <Badge tone="destructive" aria-label={`${model.prepOverdueCount} overdue prep tasks`}>
-                {model.prepOverdueCount}
-              </Badge>
-            ) : null}
-          </Toggle>
+      <AdminEventSectionNav
+        sectionId={sectionId}
+        groups={sectionGroups}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+      />
+      {visibleTabs
+        .filter((tab) => tab.key !== activeTab)
+        .map((tab) => (
+          <section
+            key={tab.key}
+            id={`${sectionId}-panel-${tab.key}`}
+            role="tabpanel"
+            aria-labelledby={`${sectionId}-tab-${tab.key}`}
+            hidden
+          />
         ))}
-      </div>
-      {tabs.filter(([key]) => key !== activeTab).map(([key]) => (
-        <section key={key} id={`${sectionId}-panel-${key}`} role="tabpanel" aria-labelledby={`${sectionId}-tab-${key}`} hidden />
-      ))}
       <section
         id={`${sectionId}-panel-${activeTab}`}
         role="tabpanel"

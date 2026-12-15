@@ -296,7 +296,7 @@ export function AdminEventPollPresenterPage() {
         </div>
       ) : null}
 
-      <main className="poll-presenter-main">
+      <div className="poll-presenter-main">
         <section className="ui-flex ui-flex-col ui-gap-5" aria-label="Active live poll">
           {!activePoll ? (
             <EmptyState
@@ -478,7 +478,7 @@ export function AdminEventPollPresenterPage() {
             <strong>R</strong> reveal · <strong>← / →</strong> switch
           </div>
         </aside>
-      </main>
+      </div>
     </div>
   );
 }

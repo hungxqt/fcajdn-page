@@ -223,136 +223,147 @@ export function AdminEventAttendeesTab({
     <div className="ui-flex-col ui-gap-2">
       <section
         aria-label="Filters"
-        className="flex flex-wrap ui-items-end gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-2.5"
+        data-slot="attendee-filters"
+        className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-base p-4"
       >
-        <AdminFilterField
-          label="Search attendees"
-          htmlFor="event-attendee-search"
-          className="basis-full gap-1 sm:flex-1 sm:basis-28"
-        >
-          <Input
-            id="event-attendee-search"
-            aria-label="Search attendees by name or email"
-            type="search"
-            placeholder="Name or email"
-            value={attendeeSearchInput}
-            onChange={(e) => {
-              clearSelection();
-              onSearchInputChange(e.target.value);
-            }}
-          />
-        </AdminFilterField>
-        <AdminFilterField label="Status" htmlFor="event-attendee-status" className="flex-1 basis-32 gap-1">
-          <NativeSelect
-            id="event-attendee-status"
-            value={attendeeStatus}
-            onChange={(e) => {
-              clearSelection();
-              onStatusChange(e.target.value as RegistrationStatus);
-            }}
+        <div className="grid grid-cols-1 ui-gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <AdminFilterField
+            label="Search attendees"
+            htmlFor="event-attendee-search"
+            className="gap-1"
           >
-            <option value="pending">
-              Pending review
-              {attendees?.summary ? ` (${attendees.summary.pending})` : ""}
-            </option>
-            <option value="registered">
-              Approved
-              {attendees?.summary ? ` (${attendees.summary.registered})` : ""}
-            </option>
-            <option value="rejected">
-              Rejected
-              {attendees?.summary ? ` (${attendees.summary.rejected})` : ""}
-            </option>
-            <option value="revoked">
-              Revoked
-              {attendees?.summary ? ` (${attendees.summary.revoked ?? 0})` : ""}
-            </option>
-            <option value="cancelled">
-              Canceled
-              {attendees?.summary ? ` (${attendees.summary.cancelled})` : ""}
-            </option>
-          </NativeSelect>
-        </AdminFilterField>
-        <AdminFilterField label="Reconfirmation" htmlFor="event-attendee-reconfirmation" className="flex-1 basis-36 gap-1">
-          <NativeSelect
-            id="event-attendee-reconfirmation"
-            value={reconfirmationStatus}
-            onChange={(e) => {
-              clearSelection();
-              onReconfirmationStatusChange?.(e.target.value as ReconfirmationStatus | "");
-            }}
-          >
-            <option value="">All</option>
-            <option value="confirmed">
-              Confirmed
-              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.confirmed})` : ""}
-            </option>
-            <option value="pending">
-              Awaiting response
-              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.pending})` : ""}
-            </option>
-            <option value="released">
-              Released
-              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.released})` : ""}
-            </option>
-            <option value="auto_released">
-              Auto-released
-              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.auto_released})` : ""}
-            </option>
-            <option value="not_requested">
-              Not requested
-              {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.not_requested})` : ""}
-            </option>
-          </NativeSelect>
-        </AdminFilterField>
-        <AdminFilterField label="Sort by" htmlFor="event-attendee-sort" className="flex-1 basis-28 gap-1">
-          <NativeSelect
-            id="event-attendee-sort"
-            value={attendeeSort}
-            onChange={(e) => {
-              clearSelection();
-              onSortChange(e.target.value as "-applied_at" | "applied_at");
-            }}
-          >
-            <option value="-applied_at">Newest first</option>
-            <option value="applied_at">Oldest first</option>
-          </NativeSelect>
-        </AdminFilterField>
-        <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv" className="flex-1 basis-28 gap-1">
-          <NativeSelect
-            id="event-attendee-csv"
-            aria-label="CSV export scope"
-            value={csvInclude}
-            onChange={(e) => onCsvIncludeChange(e.target.value as "confirmed" | "all")}
-          >
-            <option value="confirmed">Confirmed</option>
-            <option value="all">All statuses</option>
-          </NativeSelect>
-        </AdminFilterField>
-        <Button variant="outline" className="whitespace-nowrap" loading={exportingCsv} onClick={onExportRosterCsv}>
-          <Download className="size-ext-16" aria-hidden="true" />
-          Export attendees CSV
-        </Button>
-        {canReviewAttendees && (attendeeStatus === "pending" || stalePendingCount > 0) ? (
-          <Button
-            variant={attendeeStaleOnly ? "primary" : "outline"}
-            aria-pressed={attendeeStaleOnly}
-            onClick={() => {
-              clearSelection();
-              onToggleStaleOnly();
-            }}
-          >
-            <Clock className="size-ext-16" aria-hidden="true" />
-            Pending &gt; 48h
-          </Button>
-        ) : null}
-        {canReviewAttendees ? (
-          <Button asChild variant="secondary">
-            <Link to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}>
-              Open registration review queue
-            </Link>
-          </Button>
-        ) : null}
+            <Input
+              id="event-attendee-search"
+              aria-label="Search attendees by name or email"
+              type="search"
+              placeholder="Name or email"
+              value={attendeeSearchInput}
+              onChange={(e) => {
+                clearSelection();
+                onSearchInputChange(e.target.value);
+              }}
+            />
+          </AdminFilterField>
+          <AdminFilterField label="Status" htmlFor="event-attendee-status" className="gap-1">
+            <NativeSelect
+              id="event-attendee-status"
+              value={attendeeStatus}
+              onChange={(e) => {
+                clearSelection();
+                onStatusChange(e.target.value as RegistrationStatus);
+              }}
+            >
+              <option value="pending">
+                Pending review
+                {attendees?.summary ? ` (${attendees.summary.pending})` : ""}
+              </option>
+              <option value="registered">
+                Approved
+                {attendees?.summary ? ` (${attendees.summary.registered})` : ""}
+              </option>
+              <option value="rejected">
+                Rejected
+                {attendees?.summary ? ` (${attendees.summary.rejected})` : ""}
+              </option>
+              <option value="revoked">
+                Revoked
+                {attendees?.summary ? ` (${attendees.summary.revoked ?? 0})` : ""}
+              </option>
+              <option value="cancelled">
+                Canceled
+                {attendees?.summary ? ` (${attendees.summary.cancelled})` : ""}
+              </option>
+            </NativeSelect>
+          </AdminFilterField>
+          <AdminFilterField label="Reconfirmation" htmlFor="event-attendee-reconfirmation" className="gap-1">
+            <NativeSelect
+              id="event-attendee-reconfirmation"
+              value={reconfirmationStatus}
+              onChange={(e) => {
+                clearSelection();
+                onReconfirmationStatusChange?.(e.target.value as ReconfirmationStatus | "");
+              }}
+            >
+              <option value="">All</option>
+              <option value="confirmed">
+                Confirmed
+                {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.confirmed})` : ""}
+              </option>
+              <option value="pending">
+                Awaiting response
+                {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.pending})` : ""}
+              </option>
+              <option value="released">
+                Released
+                {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.released})` : ""}
+              </option>
+              <option value="auto_released">
+                Auto-released
+                {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.auto_released})` : ""}
+              </option>
+              <option value="not_requested">
+                Not requested
+                {attendees?.summary?.reconfirmation_counts ? ` (${attendees.summary.reconfirmation_counts.not_requested})` : ""}
+              </option>
+            </NativeSelect>
+          </AdminFilterField>
+          <AdminFilterField label="Sort by" htmlFor="event-attendee-sort" className="gap-1">
+            <NativeSelect
+              id="event-attendee-sort"
+              value={attendeeSort}
+              onChange={(e) => {
+                clearSelection();
+                onSortChange(e.target.value as "-applied_at" | "applied_at");
+              }}
+            >
+              <option value="-applied_at">Newest first</option>
+              <option value="applied_at">Oldest first</option>
+            </NativeSelect>
+          </AdminFilterField>
+        </div>
+
+        <div className="ui-flex ui-flex-wrap ui-items-end ui-justify-between ui-gap-3 border-0 border-t border-solid border-border-hairline pt-3">
+          {canReviewAttendees ? (
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              {attendeeStatus === "pending" || stalePendingCount > 0 ? (
+                <Button
+                  variant={attendeeStaleOnly ? "primary" : "outline"}
+                  aria-pressed={attendeeStaleOnly}
+                  onClick={() => {
+                    clearSelection();
+                    onToggleStaleOnly();
+                  }}
+                >
+                  <Clock className="size-ext-16" aria-hidden="true" />
+                  Pending &gt; 48h
+                </Button>
+              ) : null}
+              <Button asChild variant="secondary">
+                <Link to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}>
+                  Open registration review queue
+                </Link>
+              </Button>
+            </div>
+          ) : null}
+
+          <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2">
+            <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv" className="min-w-36 gap-1">
+              <NativeSelect
+                id="event-attendee-csv"
+                aria-label="CSV export scope"
+                value={csvInclude}
+                onChange={(e) => onCsvIncludeChange(e.target.value as "confirmed" | "all")}
+              >
+                <option value="confirmed">Confirmed</option>
+                <option value="all">All statuses</option>
+              </NativeSelect>
+            </AdminFilterField>
+            <Button variant="outline" className="whitespace-nowrap" loading={exportingCsv} onClick={onExportRosterCsv}>
+              <Download className="size-ext-16" aria-hidden="true" />
+              Export attendees CSV
+            </Button>
+          </div>
+        </div>
       </section>
 
       {attendees?.summary ? (
