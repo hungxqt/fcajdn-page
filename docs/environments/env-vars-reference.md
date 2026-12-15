@@ -26,7 +26,7 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 | `QUEUE_MAX_CONNECTIONS` / `QUEUE_NUM_WORKERS` | `api/scheduler: 2`, `worker: 3` / `1` worker | Theo cấu hình Prod | `docker-compose.dev.yml` / Prod Compose |
 | `CSRF_SECRET` | Secret ngẫu nhiên >= 32 bytes | Secret Production riêng | `DEV_CSRF_SECRET` -> `docker-compose.dev.secrets.yml` |
 | `UNSUBSCRIBE_TOKEN_SECRET` | Secret ngẫu nhiên >= 32 bytes | Secret Production riêng | `DEV_UNSUBSCRIBE_TOKEN_SECRET` -> `docker-compose.dev.secrets.yml` |
-| `MFA_ENCRYPTION_KEY` | Khóa AES-256 (64 hex / 32 bytes base64) | Secret Production riêng | `DEV_MFA_ENCRYPTION_KEY` -> `docker-compose.dev.secrets.yml` |
+| `MFA_ENCRYPTION_KEY` | Chuỗi Base64 hợp lệ decode ra đúng 32 bytes (`openssl rand -base64 32`) | Secret Production riêng | `DEV_MFA_ENCRYPTION_KEY` -> `docker-compose.dev.secrets.yml` |
 | `SSL_CERT_FILE` / `SSL_CERT_DIR` | `/etc/ssl/certs/ca-certificates.crt` / `/etc/ssl/proxy-certs` | Cùng chuẩn Prod | `docker-compose.prod.yml` / `docker-compose.dev.yml` |
 
 ### 1.2. Nhóm biến Mailer & Google OAuth
@@ -82,7 +82,7 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 - `DEV_APP_QUEUE_PASSWORD`
 - `DEV_CSRF_SECRET` (khác Production, tối thiểu 32 ký tự ngẫu nhiên)
 - `DEV_UNSUBSCRIBE_TOKEN_SECRET` (khác Production, tối thiểu 32 ký tự ngẫu nhiên)
-- `DEV_MFA_ENCRYPTION_KEY` (64 hex hoặc 32 bytes base64 ngẫu nhiên)
+- `DEV_MFA_ENCRYPTION_KEY` (chuỗi Base64 hợp lệ decode ra đúng 32 bytes, ví dụ sinh bằng `openssl rand -base64 32`)
 - `DEV_MINIO_ROOT_USER` (tối thiểu 3 ký tự)
 - `DEV_MINIO_ROOT_PASSWORD` (tối thiểu 8 ký tự)
 - `DEV_STORAGE_ACCESS_KEY_ID`

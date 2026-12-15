@@ -56,6 +56,8 @@ tmp_file="$(mktemp "${deploy_dir%/}/.docker-compose.dev.secrets.tmp.XXXXXX")"
 trap 'rm -f "$tmp_file"' EXIT
 
 python3 - "$tmp_file" "$fallback_image_ref" <<'PY'
+import base64
+import binascii
 import json
 import os
 import sys
@@ -76,7 +78,17 @@ runtime_pw = env("DEV_APP_RUNTIME_PASSWORD")
 queue_pw = env("DEV_APP_QUEUE_PASSWORD")
 csrf = env("DEV_CSRF_SECRET")
 unsub = env("DEV_UNSUBSCRIBE_TOKEN_SECRET")
-mfa = env("DEV_MFA_ENCRYPTION_KEY")
+mfa = env("DEV_MFA_ENCRYPTION_KEY").strip()
+try:
+    mfa_bytes = base64.b64decode(mfa, validate=True)
+except (binascii.Error, ValueError) as exc:
+    raise SystemExit(f"::error::DEV_MFA_ENCRYPTION_KEY must be valid base64: {exc}")
+if len(mfa_bytes) != 32:
+    raise SystemExit(f"::error::DEV_MFA_ENCRYPTION_KEY must decode to exactly 32 bytes (got {len(mfa_bytes)})")
+if len(csrf) < 32:
+    raise SystemExit("::error::DEV_CSRF_SECRET must be at least 32 characters")
+if len(unsub) < 32:
+    raise SystemExit("::error::DEV_UNSUBSCRIBE_TOKEN_SECRET must be at least 32 characters")
 minio_root_u = env("DEV_MINIO_ROOT_USER")
 minio_root_p = env("DEV_MINIO_ROOT_PASSWORD")
 storage_ak = env("DEV_STORAGE_ACCESS_KEY_ID")
