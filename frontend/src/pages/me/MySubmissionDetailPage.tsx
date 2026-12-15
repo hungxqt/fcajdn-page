@@ -107,14 +107,18 @@ export function MySubmissionDetailPage() {
   );
 
   const submissionRef = useRef(submission);
+  const coSpeakerDigestRef = useRef(coSpeakerDigest);
   useEffect(() => {
     submissionRef.current = submission;
   }, [submission]);
+  useEffect(() => {
+    coSpeakerDigestRef.current = coSpeakerDigest;
+  }, [coSpeakerDigest]);
 
   const loadSubmission = useCallback(async (silent = false) => {
     if (!submissionId) return;
     await Promise.resolve();
-    const skipSpinner = silent && (submissionRef.current !== null || coSpeakerDigest !== null);
+    const skipSpinner = silent && (submissionRef.current !== null || coSpeakerDigestRef.current !== null);
     if (!skipSpinner) {
       setLoading(true);
       setLoadError(null);
@@ -155,7 +159,7 @@ export function MySubmissionDetailPage() {
     } finally {
       if (!skipSpinner) setLoading(false);
     }
-  }, [coSpeakerDigest, submissionId]);
+  }, [submissionId]);
 
   const dirtyEditing = Boolean(
     (editing && formDirty && !savingEdit) || (resourcesDirty && !savingResources),

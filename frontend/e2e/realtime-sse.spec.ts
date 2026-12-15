@@ -12,6 +12,15 @@ import {
   uniqueEmail,
 } from './helpers';
 
+async function gotoAndWaitForSse(page: import('@playwright/test').Page, url: string): Promise<void> {
+  const sseStreamPromise = page.waitForResponse(
+    (res) => res.url().includes('/api/v1/events/stream') && res.status() === 200,
+    { timeout: 10_000 },
+  );
+  await page.goto(url);
+  await sseStreamPromise;
+}
+
 test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => {
   test('propagates cross-role mutations without reload and enforces centralized feature flags', async ({
     browser,
@@ -116,14 +125,14 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
       await loginViaUi(speakerPage, speakerCreds.email, speakerCreds.password);
 
       // Flow 5: Public discovery page receives newly published event without reload.
-      await publicPage.goto(`${BASE_URL}/events`);
+      await gotoAndWaitForSse(publicPage, `${BASE_URL}/events`);
       const publishedTitle = `SSE Newly Published ${Date.now().toString(36)}`;
       await apiCreateAndPublishEvent(request, adminAuth, { title: publishedTitle, capacity: 15 });
-      await expect(publicPage.getByText(publishedTitle)).toBeVisible({ timeout: 10_000 });
+      await expect(publicPage.getByText(publishedTitle).first()).toBeVisible({ timeout: 10_000 });
 
-      // Flow 1 & 2: Admin watches registrations queue -> Attendee registers -> Admin sees -> Approves -> Attendee sees Approved without reload.
-      await adminPage.goto(`${BASE_URL}/admin/registrations`);
-      await expect(adminPage.getByRole('heading', { name: /Registrations/i })).toBeVisible();
+      // Flow 1 & 2: Admin watches registrations queue -> Attendee registers -> Admin sees -> Approves -> Attendee sees Registered without reload.
+      await gotoAndWaitForSse(adminPage, `${BASE_URL}/admin/registrations?event_id=${mainEvent.id}`);
+      await expect(adminPage.getByRole('heading', { name: /Attendee review queue/i })).toBeVisible();
 
       const regRes = await request.post(`${BASE_URL}/api/v1/events/${mainEvent.id}/registrations`, {
         headers: attendeeAuth.headers,
@@ -132,22 +141,23 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
       expect(regRes.ok()).toBeTruthy();
       const reg = (await regRes.json()) as { id: string };
 
-      await expect(adminPage.getByText('Lan Realtime Attendee')).toBeVisible({ timeout: 10_000 });
+      await expect(adminPage.getByText('Lan Realtime Attendee').first()).toBeVisible({ timeout: 10_000 });
 
-      await attendeePage.goto(`${BASE_URL}/me/events/${mainEvent.id}`);
-      await expect(attendeePage.getByText(/Pending/i).first()).toBeVisible();
+      await gotoAndWaitForSse(attendeePage, `${BASE_URL}/me/events/${mainEvent.id}`);
+      await expect(attendeePage.getByText(/Pending review/i).first()).toBeVisible();
 
       const approveRegRes = await request.post(
         `${BASE_URL}/api/v1/admin/registrations/${reg.id}/approve`,
         { headers: adminAuth.headers, data: {} },
       );
       expect(approveRegRes.ok()).toBeTruthy();
-      await expect(attendeePage.getByText(/Approved|Registered/i).first()).toBeVisible({
+      await expect(attendeePage.getByText(/Registered/i).first()).toBeVisible({
         timeout: 10_000,
       });
 
       // Flow 3 & 4: Reviewer watches review queue -> Speaker 1 submits -> Reviewer rejects -> Speaker sees rejection + reason without reload.
-      await adminPage.goto(`${BASE_URL}/admin/review`);
+      await gotoAndWaitForSse(adminPage, `${BASE_URL}/admin/review?event_id=${mainEvent.id}`);
+      await expect(adminPage.getByRole('heading', { name: /Speaker review queue/i })).toBeVisible();
       const subRes = await request.post(
         `${BASE_URL}/api/v1/events/${mainEvent.id}/speaker-submissions`,
         {
@@ -164,12 +174,12 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
       expect(subRes.ok()).toBeTruthy();
       const submission = (await subRes.json()) as { id: string };
 
-      await expect(adminPage.getByText('Realtime Rust SSE Architectures')).toBeVisible({
+      await expect(adminPage.getByText('Realtime Rust SSE Architectures').first()).toBeVisible({
         timeout: 10_000,
       });
 
-      await speakerPage.goto(`${BASE_URL}/me/submissions/${submission.id}`);
-      await expect(speakerPage.getByText('Realtime Rust SSE Architectures')).toBeVisible();
+      await gotoAndWaitForSse(speakerPage, `${BASE_URL}/me/submissions/${submission.id}`);
+      await expect(speakerPage.getByText('Realtime Rust SSE Architectures').first()).toBeVisible();
 
       const rejectRes = await request.post(
         `${BASE_URL}/api/v1/admin/speaker-submissions/${submission.id}/reject`,
@@ -181,10 +191,10 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
       expect(rejectRes.ok()).toBeTruthy();
       await expect(speakerPage.getByText('Rejected').first()).toBeVisible({ timeout: 10_000 });
       await expect(
-        speakerPage.getByText('Please narrow scope to SSE invalidation design.'),
+        speakerPage.getByText('Please narrow scope to SSE invalidation design.').first(),
       ).toBeVisible({ timeout: 10_000 });
 
-      // Prepare Speaker 2 approved talk with recording/repo resources + uploaded slide approval (Flows 9 & 10).
+      // Prepare Speaker 2 approved talk + uploaded PDF slide before testing live propagation (Flows 9 & 10).
       const subTwoRes = await request.post(
         `${BASE_URL}/api/v1/events/${mainEvent.id}/speaker-submissions`,
         {
@@ -210,45 +220,37 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
       ).toBeTruthy();
 
       // Upload a minimal PDF slide as Speaker 2 and complete upload.
+      const pdfPayload = Buffer.from('%PDF-1.4\n%%EOF\n');
       const initUploadRes = await request.post(
         `${BASE_URL}/api/v1/me/speaker-submissions/${subTwo.id}/files`,
         {
           headers: speakerTwoAuth.headers,
           data: {
-            file_kind: 'pdf',
+            filename: 'sse-slides.pdf',
             content_type: 'application/pdf',
-            size_bytes: 16,
-            original_filename: 'sse-slides.pdf',
+            size_bytes: pdfPayload.byteLength,
           },
         },
       );
-      if (initUploadRes.ok()) {
-        const initUpload = (await initUploadRes.json()) as {
-          file: { id: string };
-          upload_url: string;
-        };
-        const putRes = await request.put(initUpload.upload_url, {
-          headers: { 'Content-Type': 'application/pdf' },
-          data: Buffer.from('%PDF-1.4\n%%EOF\n'),
-        });
-        if (putRes.ok()) {
-          await request.post(
-            `${BASE_URL}/api/v1/me/speaker-submissions/${subTwo.id}/files/${initUpload.file.id}/complete`,
-            { headers: speakerTwoAuth.headers, data: {} },
-          );
-          await request.patch(
-            `${BASE_URL}/api/v1/admin/speaker-submissions/${subTwo.id}/schedule`,
-            {
-              headers: adminAuth.headers,
-              data: { admin_share_slides_approved: true },
-            },
-          );
-        }
-      }
+      expect(initUploadRes.ok()).toBeTruthy();
+      const initUpload = (await initUploadRes.json()) as {
+        file: { id: string };
+        upload: { url: string; headers: Record<string, string> };
+      };
+      const putRes = await request.put(initUpload.upload.url, {
+        headers: initUpload.upload.headers,
+        data: pdfPayload,
+      });
+      expect(putRes.ok()).toBeTruthy();
+      const completeRes = await request.post(
+        `${BASE_URL}/api/v1/me/speaker-submissions/${subTwo.id}/files/${initUpload.file.id}/complete`,
+        { headers: speakerTwoAuth.headers, data: {} },
+      );
+      expect(completeRes.ok()).toBeTruthy();
 
       // Flow 7 & 8: Live Q&A and Organizer Announcement update without reload.
-      await attendeePage.goto(`${BASE_URL}/events/${mainEvent.id}`);
-      await adminPage.goto(`${BASE_URL}/admin/events/${mainEvent.id}?tab=live`);
+      await gotoAndWaitForSse(attendeePage, `${BASE_URL}/events/${mainEvent.id}`);
+      await gotoAndWaitForSse(adminPage, `${BASE_URL}/admin/events/${mainEvent.id}?tab=live`);
 
       const qaRes = await request.post(`${BASE_URL}/api/v1/events/${mainEvent.id}/questions`, {
         headers: attendeeAuth.headers,
@@ -256,7 +258,7 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
       });
       expect(qaRes.ok()).toBeTruthy();
       await expect(
-        adminPage.getByText('How does Tokio broadcast handle slow SSE subscribers?'),
+        adminPage.getByText('How does Tokio broadcast handle slow SSE subscribers?').first(),
       ).toBeVisible({ timeout: 10_000 });
 
       const annRes = await request.post(
@@ -272,12 +274,47 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
         },
       );
       expect(annRes.ok()).toBeTruthy();
-      await expect(attendeePage.getByText('Workshop Room Changed to Hall B')).toBeVisible({
+      await expect(attendeePage.getByText('Workshop Room Changed to Hall B').first()).toBeVisible({
+        timeout: 10_000,
+      });
+
+      // Flow 9 & 10: Admin approves slides + publishes recording URL & curated resource while pages stay open -> no reload needed.
+      await gotoAndWaitForSse(publicPage, `${BASE_URL}/resources?event_id=${mainEvent.id}`);
+
+      const recRes = await request.patch(
+        `${BASE_URL}/api/v1/admin/speaker-submissions/${subTwo.id}/schedule`,
+        {
+          headers: adminAuth.headers,
+          data: {
+            admin_share_slides_approved: true,
+            recording_url: 'https://video.example.test/sse-recording',
+            repo_url: 'https://github.com/example/sse-demo',
+          },
+        },
+      );
+      expect(recRes.ok()).toBeTruthy();
+      await expect(
+        attendeePage.getByRole('link', { name: /Recording/i }).first(),
+      ).toBeVisible({ timeout: 10_000 });
+
+      const resCreate = await request.post(`${BASE_URL}/api/v1/admin/resources`, {
+        headers: adminAuth.headers,
+        data: {
+          title: 'SSE Architecture Recording',
+          description: 'Recorded walkthrough of SSE architecture and ETag fallback.',
+          resource_kind: 'external_link',
+          url: 'https://video.example.test/sse-recording',
+          tags: ['sse'],
+          event_id: mainEvent.id,
+        },
+      });
+      expect(resCreate.ok()).toBeTruthy();
+      await expect(publicPage.getByText('SSE Architecture Recording').first()).toBeVisible({
         timeout: 10_000,
       });
 
       // Flow 6: Check-in updates organizer event view stats without reload.
-      await adminPage.goto(`${BASE_URL}/admin/events/${mainEvent.id}?tab=attendees`);
+      await gotoAndWaitForSse(adminPage, `${BASE_URL}/admin/events/${mainEvent.id}?tab=attendees`);
       const ticketRes = await request.get(
         `${BASE_URL}/api/v1/me/participations/${reg.id}/ticket`,
         { headers: attendeeAuth.headers },
@@ -293,43 +330,12 @@ test.describe('System-wide Realtime SSE & Centralized Feature Flags E2E', () => 
         },
       );
       expect(checkInRes.ok()).toBeTruthy();
-      await expect(adminPage.getByText(/1 checked in|Checked in/i).first()).toBeVisible({
-        timeout: 10_000,
-      });
-
-      // Flow 9 & 10: Admin/Organizer publishes recording URL & curated resource -> Attendee/Public sees update without reload.
-      const recRes = await request.patch(
-        `${BASE_URL}/api/v1/admin/speaker-submissions/${subTwo.id}/schedule`,
-        {
-          headers: adminAuth.headers,
-          data: {
-            recording_url: 'https://video.example.test/sse-recording',
-            repo_url: 'https://github.com/example/sse-demo',
-          },
-        },
-      );
-      expect(recRes.ok()).toBeTruthy();
-
-      const resCreate = await request.post(`${BASE_URL}/api/v1/admin/resources`, {
-        headers: adminAuth.headers,
-        data: {
-          title: 'SSE Architecture Recording',
-          description: 'Recorded walkthrough of SSE architecture and ETag fallback.',
-          resource_kind: 'external_link',
-          url: 'https://video.example.test/sse-recording',
-          tags: ['sse'],
-          event_id: mainEvent.id,
-        },
-      });
-      expect(resCreate.ok()).toBeTruthy();
-
-      await publicPage.goto(`${BASE_URL}/resources`);
-      await expect(publicPage.getByText('SSE Architecture Recording')).toBeVisible({
+      await expect(adminPage.getByText(/Checked in: 1 \/|Checked in/i).first()).toBeVisible({
         timeout: 10_000,
       });
 
       // Flow 11: Centralized Feature Flags live kill-switch + UI filter state preservation.
-      await publicPage.goto(`${BASE_URL}/events`);
+      await gotoAndWaitForSse(publicPage, `${BASE_URL}/events`);
       const searchBox = publicPage.getByRole('searchbox').first();
       if (await searchBox.isVisible()) {
         await searchBox.fill('preserve-unsaved-filter');
