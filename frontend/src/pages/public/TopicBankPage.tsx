@@ -348,6 +348,9 @@ export function TopicBankPage() {
   const createErrorId = 'topic-bank-create-error';
   const editErrorId = `${editFormId}-error`;
   const speakerErrorId = `${speakerFormId}-error`;
+  const displayedItems = activeDetailId
+    ? items.filter((item) => item.id === activeDetailId)
+    : items;
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
@@ -545,14 +548,14 @@ export function TopicBankPage() {
 
       {loading ? (
         <LoadingState label="Loading community topics..." />
-      ) : items.length === 0 ? (
+      ) : displayedItems.length === 0 ? (
         <EmptyState
           title={activeDetailId ? 'Topic request unavailable' : 'No topic requests match your filter'}
           description={activeDetailId ? undefined : 'Try clearing your search or suggest a new talk topic above.'}
         />
       ) : (
         <div className="ui-flex ui-flex-col ui-gap-3">
-          {items.map((item) => {
+          {displayedItems.map((item) => {
             const isMerged = Boolean(item.merged_into_topic);
             const voteDisabled =
               !user || item.status === 'archived' || item.status === 'withdrawn' || isMerged;

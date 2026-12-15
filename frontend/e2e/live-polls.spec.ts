@@ -47,13 +47,14 @@ test.describe('Live Polls & Mini-Quizzes E2E', () => {
       await expect(adminPage.getByRole('heading', { name: /Live polls & mini-quizzes/i })).toBeVisible();
 
       await adminPage.getByRole('button', { name: 'Create poll' }).click();
-      await adminPage.getByLabel(/Question/i).fill('Which HTTP status signals unchanged poll ETag?');
-      await adminPage.getByLabel(/Interaction type/i).selectOption('quiz');
-      await adminPage.getByLabel('Option 1').fill('304 Not Modified');
-      await adminPage.getByLabel('Option 2').fill('418 I am a teapot');
-      await adminPage.getByRole('checkbox', { name: /Mark option 1 as correct/i }).click();
-      await adminPage.getByLabel(/Post-reveal answer explanation/i).fill('304 avoids resending identical JSON.');
-      await adminPage.getByRole('button', { name: 'Create draft' }).click();
+      const pollDialog = adminPage.getByRole('dialog');
+      await pollDialog.getByLabel(/^Question/i).fill('Which HTTP status signals unchanged poll ETag?');
+      await pollDialog.getByLabel(/Interaction type/i).selectOption('quiz');
+      await pollDialog.getByLabel('Option 1').fill('304 Not Modified');
+      await pollDialog.getByLabel('Option 2').fill('418 I am a teapot');
+      await pollDialog.getByRole('checkbox', { name: /Mark option 1 as correct/i }).click();
+      await pollDialog.getByLabel(/Post-reveal answer explanation/i).fill('304 avoids resending identical JSON.');
+      await pollDialog.getByRole('button', { name: 'Create draft' }).click();
 
       await expect(
         adminPage.getByText('Which HTTP status signals unchanged poll ETag?'),

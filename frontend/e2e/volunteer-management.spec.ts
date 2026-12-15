@@ -138,7 +138,7 @@ test.describe('Phase 4 P4-F04 Volunteer Management (roles, member signup alongsi
       await assertCleanPage(memberPage, 'me-event-volunteer');
 
       await memberPage.goto('/me/engagement');
-      await expect(memberPage.getByText('First Volunteer')).toBeVisible();
+      await expect(memberPage.getByText('First Volunteer', { exact: true })).toBeVisible();
       await assertCleanPage(memberPage, 'me-engagement-volunteer-badge');
     } finally {
       await Promise.all([adminCtx.close(), memberCtx.close()]);

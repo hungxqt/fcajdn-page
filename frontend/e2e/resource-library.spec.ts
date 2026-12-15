@@ -38,7 +38,7 @@ test.describe('Community Resource Library end-to-end flow', () => {
     await editorDialog.getByLabel(/HTTPS URL/i).fill('https://docs.aws.amazon.com/lambda/latest/dg/welcome.html');
     await editorDialog.getByLabel(/Summary/i).fill('Practical security checklist for production Lambda workloads.');
     await editorDialog.getByRole('button', { name: 'Create resource' }).click();
-    await expect(adminPage.getByText(guideTitle)).toBeVisible();
+    await expect(adminPage.getByRole('heading', { name: guideTitle })).toBeVisible();
     await assertCleanPage(adminPage, '/admin/resources after create');
 
     // 2. Guest visits /resources on desktop & mobile 375x812, searches with ASCII Vietnamese folding ("bao mat")
@@ -84,7 +84,7 @@ test.describe('Community Resource Library end-to-end flow', () => {
 
     // 4. Admin opens Broken-link reports tab, resolves report with updated URL
     await adminPage.getByRole('tab', { name: /Broken-link reports/i }).click();
-    await expect(adminPage.getByText(guideTitle)).toBeVisible();
+    await expect(adminPage.getByText(guideTitle, { exact: true })).toBeVisible();
     await adminPage.getByRole('button', { name: 'Resolve' }).first().click();
 
     const triageDialog = adminPage.getByRole('dialog', { name: 'Resolve resource report' });

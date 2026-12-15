@@ -64,6 +64,7 @@ test.describe('P4-F03 Topic Bank End-to-End Workflows', () => {
 
     await authorPage.getByRole('link', { name: withdrawTitle }).click();
     await authorPage.waitForURL(/\/topic-bank\/.+/);
+    await expect(authorPage.getByRole('link', { name: 'View all topics' })).toBeVisible();
     await authorPage.getByRole('button', { name: 'Withdraw' }).click();
     await authorPage.getByRole('button', { name: 'Withdraw topic' }).click();
     await expect(authorPage.getByText('Topic request withdrawn.')).toBeVisible();
@@ -81,6 +82,7 @@ test.describe('P4-F03 Topic Bank End-to-End Workflows', () => {
     await canonicalHeading.click();
     await speakerPage.waitForURL(/\/topic-bank\/.+/);
     const canonicalUrl = speakerPage.url();
+    await expect(speakerPage.getByRole('link', { name: 'View all topics' })).toBeVisible();
     await speakerPage.getByRole('button', { name: 'I can speak on this' }).click();
     await speakerPage.getByLabel(/Optional pitch note/).fill('I run Aurora blue/green cutovers.');
     await speakerPage.getByRole('button', { name: 'Save speaker interest' }).click();
@@ -111,7 +113,7 @@ test.describe('P4-F03 Topic Bank End-to-End Workflows', () => {
     await canonicalRow.getByRole('button', { name: /Speakers \(1\)/ }).click();
     await expect(adminPage.getByText(speaker.name)).toBeVisible();
     await expect(adminPage.getByText('I run Aurora blue/green cutovers.')).toBeVisible();
-    await adminPage.getByRole('button', { name: 'Close' }).click();
+    await adminPage.getByRole('button', { name: 'Close', exact: true }).click();
     await assertCleanPage(adminPage, '/admin/topic-bank');
     await adminCtx.close();
 

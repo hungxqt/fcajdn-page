@@ -50,6 +50,7 @@ import {
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { getMyMemberProfile } from '../../lib/membersApi';
+import { ACCOUNT_PATHS } from '../../lib/redirect';
 import type { ShareCardPayload } from '../../lib/shareCards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { analyzeUploadedRehearsalAudio, type RehearsalAnalysisResult } from '../../lib/wasmAudio';
@@ -538,7 +539,7 @@ export function MyEngagementPage() {
                       </Link>
                     </Button>
                     <Button asChild variant="outline" size="sm">
-                      <Link to="/me/account/profile#member-profile">Configure settings</Link>
+                      <Link to={`${ACCOUNT_PATHS.profile}#member-profile`}>Configure settings</Link>
                     </Button>
                   </div>
                 </div>

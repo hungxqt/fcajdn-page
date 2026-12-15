@@ -9,6 +9,7 @@ import { TagMultiSelect } from '../ui/TagMultiSelect';
 import { DirectoryMemberCard } from './DirectoryMemberCard';
 import { upsertMyDirectoryConsent, withdrawMyDirectoryConsent } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { ACCOUNT_PATHS } from '../../lib/redirect';
 import { countChars } from '../../lib/validation';
 import type { DirectoryConsentView, DirectoryMemberView, TagSuggestionView } from '../../types/api';
 
@@ -168,7 +169,7 @@ function DirectoryConsentForm({
             {!consent.profile_preview.has_linkedin_url ? (
               <span className="ml-1.5 text-xs text-text-muted">
                 (No LinkedIn URL saved yet ·{' '}
-                <Link to="/settings/profile#applicant-profile" className="underline">
+                <Link to={`${ACCOUNT_PATHS.profile}#applicant-profile`} className="underline">
                   Add in Profile
                 </Link>
                 )
@@ -188,7 +189,7 @@ function DirectoryConsentForm({
             {!consent.profile_preview.has_github_url ? (
               <span className="ml-1.5 text-xs text-text-muted">
                 (No GitHub URL saved yet ·{' '}
-                <Link to="/settings/profile#speaker-profile" className="underline">
+                <Link to={`${ACCOUNT_PATHS.profile}#speaker-profile`} className="underline">
                   Add in Profile
                 </Link>
                 )

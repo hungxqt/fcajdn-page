@@ -24,7 +24,7 @@ test.describe('P3-F02 Kiosk Mode & Name Badge Export E2E', () => {
 
     const eventId = await apiCreateAndPublishEvent(request, adminAuth, {
       title: `Kiosk & Badges E2E ${now.toString(36)}`,
-      startsInMinutes: -30,
+      startsInMinutes: 30,
       capacity: 30,
     });
 

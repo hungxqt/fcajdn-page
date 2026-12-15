@@ -33,7 +33,7 @@ test.describe('Community membership profile (P4-F01)', () => {
 
     // 2. Owner signs in and checks preview + Account settings section.
     await loginViaUi(page, member.email, member.password);
-    await page.goto(`${BASE_URL}/me/account/profile#member-profile`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE_URL}/me/profile#member-profile`, { waitUntil: 'networkidle' });
 
     const section = page.locator('#member-profile');
     await expect(section.getByRole('heading', { name: 'Community membership profile' })).toBeVisible();
