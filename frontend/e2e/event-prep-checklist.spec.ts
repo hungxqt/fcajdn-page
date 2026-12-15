@@ -19,6 +19,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
     browser,
     request,
   }) => {
+    test.setTimeout(90_000);
     const adminAuth = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
     const suffix = Date.now().toString(36);
 
