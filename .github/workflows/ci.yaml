@@ -1,8 +1,9 @@
 name: CI
 
 on:
-  # CI runs on pull requests only. A merge to main is not tested again: it goes straight to the Deploy
-  # workflow (deploy.yml). Keep branch protection on main requiring these checks and an up-to-date branch.
+  # CI runs on pull requests only. Merges to develop/main are not tested again here: they go straight
+  # to the Dev/Production Deploy workflows (deploy-dev.yml / deploy.yml). Keep branch protection on
+  # develop and main requiring these checks and an up-to-date branch.
   pull_request:
 
 permissions:
@@ -143,7 +144,8 @@ jobs:
     if: >-
       needs.changes.outputs.rust == 'true' &&
       github.event_name == 'pull_request' &&
-      github.event.pull_request.base.ref != 'main'
+      github.event.pull_request.base.ref != 'main' &&
+      github.event.pull_request.base.ref != 'develop'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -164,7 +166,8 @@ jobs:
     if: >-
       needs.changes.outputs.rust == 'true' &&
       (github.event_name != 'pull_request' ||
-       github.event.pull_request.base.ref == 'main')
+       github.event.pull_request.base.ref == 'main' ||
+       github.event.pull_request.base.ref == 'develop')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -267,7 +270,8 @@ jobs:
     if: >-
       needs.changes.outputs.rust == 'true' &&
       (github.event_name != 'pull_request' ||
-       github.event.pull_request.base.ref == 'main')
+       github.event.pull_request.base.ref == 'main' ||
+       github.event.pull_request.base.ref == 'develop')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -378,7 +382,8 @@ jobs:
     if: >-
       needs.changes.outputs.rust == 'true' &&
       (github.event_name != 'pull_request' ||
-       github.event.pull_request.base.ref == 'main')
+       github.event.pull_request.base.ref == 'main' ||
+       github.event.pull_request.base.ref == 'develop')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -542,7 +547,8 @@ jobs:
     if: >-
       needs.changes.outputs.image == 'true' &&
       (github.event_name != 'pull_request' ||
-       github.event.pull_request.base.ref == 'main')
+       github.event.pull_request.base.ref == 'main' ||
+       github.event.pull_request.base.ref == 'develop')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -582,7 +588,8 @@ jobs:
       (needs.changes.outputs.rust == 'true' ||
        needs.changes.outputs.frontend == 'true') &&
       (github.event_name != 'pull_request' ||
-       github.event.pull_request.base.ref == 'main')
+       github.event.pull_request.base.ref == 'main' ||
+       github.event.pull_request.base.ref == 'develop')
     runs-on: ubuntu-latest
     permissions:
       contents: read

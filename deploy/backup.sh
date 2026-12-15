@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Logical Postgres backup using custom format (`pg_dump -Fc`) and retention pruning (design 14.7).
 #
-#   deploy/backup.sh [--env-file deploy/.env.prod.local] [--out-dir deploy/backups] [--retention-days 14] [--kind scheduled|manual]
+#   deploy/backup.sh [--compose-file deploy/docker-compose.prod.yml] [--project-directory DIR] [--project-name NAME] [--env-file deploy/.env.prod.local] [--out-dir deploy/backups] [--retention-days 14] [--kind scheduled|manual]
 #
 # Connects as `app_owner`, which owns `public` and holds SELECT + USAGE on `loco_queue`
 # (review-a m11), so both application tables and `pg_loco_queue` are included cleanly.
@@ -13,13 +13,21 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 env_file="deploy/.env.prod.local"
+env_file_explicit=0
+compose_file="deploy/docker-compose.prod.yml"
+compose_file_explicit=0
+project_dir=""
+project_name=""
 out_dir="${BACKUP_DIR:-deploy/backups}"
 retention_days="${BACKUP_RETENTION_DAYS:-14}"
 backup_kind="${BACKUP_KIND:-scheduled}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --env-file) env_file="$2"; shift 2 ;;
+    --compose-file) compose_file="$2"; compose_file_explicit=1; shift 2 ;;
+    --project-directory) project_dir="$2"; shift 2 ;;
+    --project-name) project_name="$2"; shift 2 ;;
+    --env-file) env_file="$2"; env_file_explicit=1; shift 2 ;;
     --out-dir) out_dir="$2"; shift 2 ;;
     --retention-days) retention_days="$2"; shift 2 ;;
     --kind) backup_kind="$2"; shift 2 ;;
@@ -33,21 +41,72 @@ case "$backup_kind" in
   *) echo "invalid --kind '$backup_kind' (expected scheduled or manual)" >&2; exit 2 ;;
 esac
 
-[ -f "$env_file" ] || { echo "env file not found: $env_file" >&2; exit 2; }
+if [ "$env_file_explicit" = 0 ] && { [ "$compose_file_explicit" = 1 ] || [ -n "$project_dir" ]; }; then
+  [ -f "$env_file" ] || env_file=""
+fi
+
+if [ -n "$env_file" ]; then
+  [ -f "$env_file" ] || { echo "env file not found: $env_file" >&2; exit 2; }
+fi
+
+compose_args=()
+[ -n "$project_dir" ] && compose_args+=(--project-directory "$project_dir")
+[ -n "$project_name" ] && compose_args+=(-p "$project_name")
+IFS=',' read -ra _bk_cfs <<< "$compose_file"
+for cf in "${_bk_cfs[@]}"; do
+  cf="${cf#"${cf%%[![:space:]]*}"}"
+  cf="${cf%"${cf##*[![:space:]]}"}"
+  [ -n "$cf" ] || continue
+  cf_path="$cf"
+  if [[ "$cf_path" != /* ]] && [ -n "$project_dir" ]; then
+    cf_path="${project_dir%/}/${cf_path}"
+  fi
+  [ -f "$cf_path" ] || { echo "compose file not found: $cf_path" >&2; exit 2; }
+  compose_args+=(-f "$cf_path")
+done
+[ -n "$env_file" ] && compose_args+=(--env-file "$env_file")
+
+compose() {
+  docker compose "${compose_args[@]}" "$@"
+}
 
 env_val() {
   sed -n "s/^$1=//p" "$env_file" | head -n1 | tr -d '\r'
 }
 
-pg_db="$(env_val POSTGRES_DB)"
+cfg_val() {
+  local svc="$1" key="$2"
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$cfg_json" | jq -r --arg s "$svc" --arg k "$key" '.services[$s].environment[$k] // "" | tostring'
+  else
+    printf '%s' "$cfg_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); v=d.get("services",{}).get(sys.argv[1],{}).get("environment",{}).get(sys.argv[2]); print("" if v is None else str(v))' "$svc" "$key"
+  fi
+}
+
+if [ -n "$env_file" ]; then
+  pg_db="$(env_val POSTGRES_DB)"
+  owner_pw="$(env_val APP_OWNER_PASSWORD)"
+  sslmode="$(env_val DB_SSLMODE)"
+  db_host="$(env_val DB_HOST)"
+else
+  cfg_json="$(compose config --format json)"
+  pg_db="$(cfg_val postgres POSTGRES_DB)"
+  owner_pw="$(cfg_val postgres APP_OWNER_PASSWORD)"
+  sslmode="$(cfg_val db-grants PGSSLMODE)"
+  [ -n "$sslmode" ] || sslmode="$(cfg_val api DB_SSLMODE)"
+  db_host="$(cfg_val db-grants PGHOST)"
+  [ -n "$db_host" ] || db_host="$(cfg_val api DB_HOST)"
+  if [ -z "$db_host" ] || [ -z "$sslmode" ]; then
+    api_db_url="$(cfg_val api DATABASE_URL)"
+    [ -n "$db_host" ] || db_host="$(printf '%s' "$api_db_url" | sed -n 's#^[^@]*@\([^:/?]*\).*#\1#p')"
+    [ -n "$sslmode" ] || sslmode="$(printf '%s' "$api_db_url" | sed -n 's#.*[?&]sslmode=\([^&]*\).*#\1#p')"
+  fi
+fi
 pg_db="${pg_db:-event_platform}"
-owner_pw="$(env_val APP_OWNER_PASSWORD)"
-sslmode="$(env_val DB_SSLMODE)"
 sslmode="${sslmode:-require}"
-db_host="$(env_val DB_HOST)"
 db_host="${db_host:-postgres}"
 
-[ -n "$owner_pw" ] || { echo "APP_OWNER_PASSWORD is empty in $env_file" >&2; exit 2; }
+[ -n "$owner_pw" ] || { echo "APP_OWNER_PASSWORD is empty (pass --env-file or inline Compose secrets override)" >&2; exit 2; }
 
 if [ "$db_host" != "postgres" ]; then
   echo "refusing to run: DB_HOST='$db_host' is not the Compose 'postgres' service. This script runs" >&2
@@ -55,10 +114,6 @@ if [ "$db_host" != "postgres" ]; then
   echo "pg_dump against DB_HOST yourself (docs/runbooks/db-restore.md section 1)." >&2
   exit 2
 fi
-
-compose() {
-  docker compose -f deploy/docker-compose.prod.yml --env-file "$env_file" "$@"
-}
 
 mkdir -p "$out_dir"
 ts="$(date -u +%Y%m%dT%H%M%SZ)"

@@ -26,8 +26,8 @@ all="rust=true frontend=true image=true"
 
 check "docs only"                    "$none"                                    docs/SYSTEM_DESIGN.md README.md
 check "agent notes only"             "$none"                                    .agents/HANDOFF.md
-check "deploy tooling only"          "$none"                                    deploy/ci/deploy-paths.sh deploy/release.sh
-check "deploy.yml only"              "$none"                                    .github/workflows/deploy.yml
+check "deploy tooling only"          "$none"                                    deploy/ci/deploy-paths.sh deploy/release.sh deploy/docker-compose.dev.yml
+check "deploy.yml only"              "$none"                                    .github/workflows/deploy.yml .github/workflows/deploy-dev.yml .github/workflows/reusable-deploy.yml
 check "backend source"               "rust=true frontend=false image=true"      src/app.rs
 check "backend test only"            "rust=true frontend=false image=false"     tests/requests/auth.rs
 check "e2e test only"                "rust=true frontend=false image=false"     tests_e2e/tier1_features/x.rs

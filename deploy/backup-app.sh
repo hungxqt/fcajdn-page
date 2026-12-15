@@ -15,7 +15,10 @@
 #     deploy/backup-app.sh --dev
 #
 # Options:
-#   --env-file PATH       Env file for deploy/docker-compose.prod.yml (default: deploy/.env.prod if present, else deploy/.env.prod.local)
+#   --compose-file CSV    Comma-separated Compose file(s) (default: deploy/docker-compose.prod.yml)
+#   --project-directory DIR  Compose project directory (optional)
+#   --project-name NAME   Compose project name (optional)
+#   --env-file PATH       Env file for Compose substitution (pass "" for inline Compose without .env)
 #   --dev                 Target the local development Compose stack (docker-compose.yml)
 #   --out-dir DIR         Directory where backup archives are stored (default: deploy/backups)
 #   --retention-days N    Remove app-backup-*.tar.gz* older than N days; 0 disables (default: 14)
@@ -42,6 +45,10 @@ fi
 cd "$root"
 
 env_file=""
+env_file_explicit=0
+compose_file=""
+project_dir=""
+project_name=""
 dev_mode=0
 out_dir="${BACKUP_DIR:-deploy/backups}"
 retention_days="${BACKUP_RETENTION_DAYS:-14}"
@@ -54,7 +61,10 @@ keep_remote=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --env-file) env_file="$2"; shift 2 ;;
+    --compose-file) compose_file="$2"; shift 2 ;;
+    --project-directory) project_dir="$2"; shift 2 ;;
+    --project-name) project_name="$2"; shift 2 ;;
+    --env-file) env_file="$2"; env_file_explicit=1; shift 2 ;;
     --dev) dev_mode=1; shift ;;
     --out-dir) out_dir="$2"; shift 2 ;;
     --retention-days) retention_days="$2"; shift 2 ;;
@@ -98,6 +108,19 @@ read_env_var() {
   sed -n "s/^$1=//p" "$env_file" | tail -n1 | tr -d '\r' | sed 's/[[:space:]]\+#.*$//;s/[[:space:]]*$//;s/^["'"'"']//;s/["'"'"']$//'
 }
 
+cfg_val() {
+  local svc="$1" key="$2"
+  if [ -n "$env_file" ]; then
+    read_env_var "$key"
+    return 0
+  fi
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$cfg_json" | jq -r --arg s "$svc" --arg k "$key" '.services[$s].environment[$k] // "" | tostring'
+  else
+    printf '%s' "$cfg_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); v=d.get("services",{}).get(sys.argv[1],{}).get("environment",{}).get(sys.argv[2]); print("" if v is None else str(v))' "$svc" "$key"
+  fi
+}
+
 # ---- Remote SSH orchestration mode ------------------------------------------------------------
 if [ -n "$remote_target" ]; then
   [ "$dev_mode" = 0 ] || { echo "--remote cannot be combined with --dev" >&2; exit 2; }
@@ -109,7 +132,14 @@ if [ -n "$remote_target" ]; then
 
   mkdir -p "$out_dir"
   remote_args=(--out-dir "deploy/backups" --retention-days "$retention_days")
-  [ -n "$env_file" ] && remote_args+=(--env-file "$env_file")
+  [ -n "$compose_file" ] && remote_args+=(--compose-file "$compose_file")
+  [ -n "$project_dir" ] && remote_args+=(--project-directory "$project_dir")
+  [ -n "$project_name" ] && remote_args+=(--project-name "$project_name")
+  if [ "$env_file_explicit" = 1 ]; then
+    remote_args+=(--env-file "$env_file")
+  elif [ -n "$env_file" ]; then
+    remote_args+=(--env-file "$env_file")
+  fi
   [ "$with_sql" = 1 ] && remote_args+=(--with-sql)
   [ "$skip_storage" = 1 ] && remote_args+=(--skip-storage)
 
@@ -182,31 +212,80 @@ if [ "$dev_mode" = 1 ]; then
   minio_url="http://minio:9000"
   env_label="development"
 else
-  if [ -z "$env_file" ]; then
+  compose_file="${compose_file:-deploy/docker-compose.prod.yml}"
+  if [ "$env_file_explicit" = 0 ] && [ "$compose_file" = "deploy/docker-compose.prod.yml" ] && [ -z "$project_dir" ]; then
     if [ -f "deploy/.env.prod" ]; then
       env_file="deploy/.env.prod"
-    else
+    elif [ -f "deploy/.env.prod.local" ]; then
       env_file="deploy/.env.prod.local"
     fi
   fi
-  [ -f "$env_file" ] || { echo "env file not found: $env_file (pass --env-file PATH or --dev)" >&2; exit 2; }
-  compose_args=(-f deploy/docker-compose.prod.yml --env-file "$env_file")
-  pg_db="$(read_env_var POSTGRES_DB)"; pg_db="${pg_db:-event_platform}"
-  pg_user="app_owner"
-  pg_pw="$(read_env_var APP_OWNER_PASSWORD)"
-  pg_ssl="$(read_env_var DB_SSLMODE)"; pg_ssl="${pg_ssl:-require}"
-  db_host="$(read_env_var DB_HOST)"; db_host="${db_host:-postgres}"
-  db_port="$(read_env_var DB_PORT)"; db_port="${db_port:-5432}"
-  storage_provider="$(read_env_var STORAGE_PROVIDER)"; storage_provider="${storage_provider:-s3}"
-  storage_bucket="$(read_env_var STORAGE_BUCKET)"
-  mc_user="$(read_env_var MINIO_ROOT_USER)"
-  [ -n "$mc_user" ] || mc_user="$(read_env_var STORAGE_ACCESS_KEY_ID)"
-  mc_pw="$(read_env_var MINIO_ROOT_PASSWORD)"
-  [ -n "$mc_pw" ] || mc_pw="$(read_env_var STORAGE_SECRET_ACCESS_KEY)"
-  minio_url="http://minio:9000"
-  env_label="production"
+  if [ -n "$env_file" ]; then
+    [ -f "$env_file" ] || { echo "env file not found: $env_file (pass --env-file PATH, --env-file \"\", or --dev)" >&2; exit 2; }
+  fi
 
-  [ -n "$pg_pw" ] || { echo "APP_OWNER_PASSWORD is empty in $env_file" >&2; exit 2; }
+  compose_args=()
+  [ -n "$project_dir" ] && compose_args+=(--project-directory "$project_dir")
+  [ -n "$project_name" ] && compose_args+=(-p "$project_name")
+  IFS=',' read -ra _ba_cfs <<< "$compose_file"
+  for cf in "${_ba_cfs[@]}"; do
+    cf="${cf#"${cf%%[![:space:]]*}"}"
+    cf="${cf%"${cf##*[![:space:]]}"}"
+    [ -n "$cf" ] || continue
+    cf_path="$cf"
+    if [[ "$cf_path" != /* ]] && [ -n "$project_dir" ]; then
+      cf_path="${project_dir%/}/${cf_path}"
+    fi
+    [ -f "$cf_path" ] || { echo "compose file not found: $cf_path" >&2; exit 2; }
+    compose_args+=(-f "$cf_path")
+  done
+  [ -n "$env_file" ] && compose_args+=(--env-file "$env_file")
+
+  cfg_json=""
+  if [ -z "$env_file" ]; then
+    cfg_json="$(docker compose "${compose_args[@]}" config --format json)"
+  fi
+
+  pg_db="$(cfg_val postgres POSTGRES_DB)"; pg_db="${pg_db:-event_platform}"
+  pg_user="app_owner"
+  pg_pw="$(cfg_val postgres APP_OWNER_PASSWORD)"
+  pg_ssl="$(cfg_val db-grants PGSSLMODE)"
+  [ -n "$pg_ssl" ] || pg_ssl="$(cfg_val api DB_SSLMODE)"
+  db_host="$(cfg_val db-grants PGHOST)"
+  [ -n "$db_host" ] || db_host="$(cfg_val api DB_HOST)"
+  db_port="$(cfg_val db-grants PGPORT)"
+  [ -n "$db_port" ] || db_port="$(cfg_val api DB_PORT)"
+  if [ -z "$env_file" ] && { [ -z "$db_host" ] || [ -z "$db_port" ] || [ -z "$pg_ssl" ]; }; then
+    api_db_url="$(cfg_val api DATABASE_URL)"
+    [ -n "$db_host" ] || db_host="$(printf '%s' "$api_db_url" | sed -n 's#^[^@]*@\([^:/?]*\).*#\1#p')"
+    [ -n "$db_port" ] || db_port="$(printf '%s' "$api_db_url" | sed -n 's#^[^@]*@[^:/?]*:\([0-9][0-9]*\).*#\1#p')"
+    [ -n "$pg_ssl" ] || pg_ssl="$(printf '%s' "$api_db_url" | sed -n 's#.*[?&]sslmode=\([^&]*\).*#\1#p')"
+  fi
+  pg_ssl="${pg_ssl:-require}"
+  db_host="${db_host:-postgres}"
+  db_port="${db_port:-5432}"
+  storage_provider="$(cfg_val api STORAGE_PROVIDER)"
+  if [ -z "$storage_provider" ]; then
+    if compose config --services 2>/dev/null | grep -qx 'minio'; then
+      storage_provider="minio"
+    else
+      storage_provider="s3"
+    fi
+  fi
+  storage_bucket="$(cfg_val api STORAGE_BUCKET)"
+  mc_user="$(cfg_val minio MINIO_ROOT_USER)"
+  [ -n "$mc_user" ] || mc_user="$(cfg_val api STORAGE_ACCESS_KEY_ID)"
+  mc_pw="$(cfg_val minio MINIO_ROOT_PASSWORD)"
+  [ -n "$mc_pw" ] || mc_pw="$(cfg_val api STORAGE_SECRET_ACCESS_KEY)"
+  minio_url="http://minio:9000"
+  app_host="$(cfg_val api HOST || true)"
+  if [[ "$pg_db" == *_dev ]] || [[ "$app_host" == *dev.* ]] || [[ "$project_name" == *dev* ]]; then
+    env_label="dev"
+  else
+    env_label="production"
+  fi
+
+  [ -n "$pg_pw" ] || { echo "APP_OWNER_PASSWORD is empty (pass --env-file or inline Compose secrets override)" >&2; exit 2; }
 fi
 
 compose() {
@@ -304,7 +383,9 @@ if [ "$skip_storage" = 0 ]; then
       exit 2
     }
     minio_profile_args=()
-    [ "$dev_mode" = 0 ] && minio_profile_args=(--profile minio)
+    if [ "$dev_mode" = 0 ] && ! compose config --services 2>/dev/null | grep -qx 'minio'; then
+      minio_profile_args=(--profile minio)
+    fi
     compose "${minio_profile_args[@]}" run -T --rm --no-deps \
       -e "MC_BACKUP_URL=$minio_url" \
       -e "MC_BACKUP_USER=$mc_user" \
@@ -343,11 +424,11 @@ if [ "$skip_storage" = 0 ]; then
   elif command -v aws >/dev/null 2>&1 && [ -n "$storage_bucket" ]; then
     mkdir -p "$stage_dir/s3-objects"
     endpoint_args=()
-    ep="$(read_env_var STORAGE_ENDPOINT || true)"
+    ep="$(cfg_val api STORAGE_ENDPOINT || true)"
     [ -n "$ep" ] && endpoint_args=(--endpoint-url "$ep")
-    AWS_ACCESS_KEY_ID="$(read_env_var STORAGE_ACCESS_KEY_ID)" \
-    AWS_SECRET_ACCESS_KEY="$(read_env_var STORAGE_SECRET_ACCESS_KEY)" \
-    AWS_DEFAULT_REGION="$(read_env_var STORAGE_REGION)" \
+    AWS_ACCESS_KEY_ID="$(cfg_val api STORAGE_ACCESS_KEY_ID)" \
+    AWS_SECRET_ACCESS_KEY="$(cfg_val api STORAGE_SECRET_ACCESS_KEY)" \
+    AWS_DEFAULT_REGION="$(cfg_val api STORAGE_REGION)" \
       aws s3 sync "${endpoint_args[@]}" --no-progress "s3://${storage_bucket}" "$stage_dir/s3-objects"
     tar -czf "$stage_dir/storage.tar.gz" -C "$stage_dir/s3-objects" .
     find "$stage_dir/s3-objects" -type f | sed "s#^$stage_dir/s3-objects/##" | sort > "$stage_dir/storage.manifest.txt"

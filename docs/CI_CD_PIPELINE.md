@@ -1,215 +1,130 @@
-# CI/CD Pipeline Architecture
+# Kiến trúc CI/CD và Vận hành Hai Môi trường (Dev & Production)
 
-This document defines the continuous integration (`.github/workflows/ci.yaml`), cache maintenance (`.github/workflows/cache-warm.yml`, `.github/workflows/cache-cleanup.yml`), and continuous delivery (`.github/workflows/deploy.yml`) architecture for `event_platform`.
+Tài liệu này mô tả pipeline CI/CD thực tế của repository `hungxqt/fcajdn-page` sau khi bổ sung môi trường **Development** song song với **Production** trên cùng VM (`100.74.1.52`).
 
-## 1. CI and CD Responsibilities
+---
 
-| Workflow | Trigger | Runner | Responsibility |
-|---|---|---|---|
-| **CI** (`ci.yaml`) | `pull_request` | GitHub-hosted (`ubuntu-latest`) | Path classification (`deploy/ci/ci-paths.sh`), `cargo fmt`, `cargo clippy`, TypeScript binding drift check, frontend lint/test/build (`npm ci --ignore-scripts`), Rust unit/integration/migration/E2E tests, `cargo audit`, `cargo deny check`, Docker image build and Trivy vulnerability/secret scan, Playwright browser E2E. |
-| **Cache Warm** (`cache-warm.yml`) | `push` to `main` (manifests/CI), weekly cron, manual | GitHub-hosted (`ubuntu-latest`) | Pre-warms `rust-tests` and `clippy` caches on `main` for pull requests. |
-| **Cache Cleanup** (`cache-cleanup.yml`) | `pull_request_target` (`closed`) | GitHub-hosted (`ubuntu-latest`) | Deletes closed pull request caches (`refs/pull/<pr>/merge`). |
-| **CD** (`deploy.yml`) | `push` to `main`, `workflow_dispatch` (`main` only) | Self-hosted (`plan`, `deploy`) + GitHub-hosted (`build`) | Evaluates deployment necessity against persistent server state, builds and pushes the application image to Docker Hub, pulls by digest on the production host, executes migrations/hardening/doctor/rollout/smoke checks, records state atomically, and prunes old images. |
+## 1. Tổng quan kiến trúc & Luồng phân phối
 
-CI jobs run exclusively on GitHub-hosted runners. Pull Request CI jobs must never run on the production self-hosted runner.
+| Thành phần | Development (`dev`) | Production (`production`) |
+|---|---|---|
+| Domain công khai | `https://dev.dn.awsfcaj.tech` | `https://dn.awsfcaj.tech` |
+| Nhánh Git triển khai | `develop` | `main` |
+| GitHub Environment | `dev` | `production` |
+| Runner labels | `["self-hosted", "linux", "dev"]` | `["self-hosted", "linux", "production"]` |
+| Concurrency group | `deploy-dev` (`cancel-in-progress: false`) | `deploy-production` (`cancel-in-progress: false`) |
+| Compose project | `event-platform-dev` | `event-platform-prod` |
+| Thư mục triển khai | `/opt/fcajdn-page-dev` | `/opt/fcajdn-page` |
+| Compose files | `deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml` | `docker-compose.local.yml` (hoặc cấu hình `PROD_DEPLOY_COMPOSE_FILES`) |
+| External `.env` / `env_file` | **Không sử dụng** | **Không sử dụng** |
+| Deployment state | `/opt/fcajdn-page-dev/.deploy-state/dev.json` | `/opt/fcajdn-page/.deploy-state/production.json` |
+| Release manifest (promotion) | `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json` | Tự đọc manifest của Dev khi promote |
+| Cập nhật Docker `:latest` | **Không bao giờ** (`publish_latest: false`) | **Chỉ sau khi deploy & smoke test thành công** |
 
-## 2. Target Delivery Flow
+### Sơ đồ tổng thể Git Workflow & CI/CD
 
 ```mermaid
 flowchart LR
-  pr[Pull Request] --> ci[CI workflow<br/>ubuntu-latest]
-  ci -- "merge to main" --> plan
-  subgraph deploy.yml
-    plan["plan<br/>[self-hosted, linux, production]<br/>diff vs server state"] -- "source changed" --> build
-    plan -. "no deployable change" .-> skip((stop))
-    build["build<br/>ubuntu-latest<br/>Buildx -> Docker Hub"] --> deploy
-    deploy["deploy<br/>[self-hosted, linux, production]<br/>env: production"]
-  end
-  build -- "push tag + digest" --> hub[(Docker Hub<br/>tqhung0105/fcajdn-page)]
-  deploy -- "pull by digest" --> hub
-  deploy -- "read/write state" --> state[(Server State File)]
-  deploy -- "reuse stack" --> compose[Docker Compose<br/>event-platform-prod]
+    F["Nhánh feature/*"] -->|"Pull Request + CI (.github/workflows/ci.yaml)"| D["Nhánh develop"]
+    D -->|"Push / workflow_dispatch (.github/workflows/deploy-dev.yml)"| DEV_PLAN["Plan (runner: dev)"]
+    DEV_PLAN -->|"deploy=true"| DEV_BUILD["Build & Push :<sha12> + tree-hash label (ubuntu-latest)"]
+    DEV_BUILD --> DEV_DEPLOY["Deploy Dev (runner: dev + flock lock + smoke + Mailpit)"]
+    DEV_DEPLOY --> MANIFEST[("Release Manifest .deploy-state/releases/<tree_hash>.json")]
+
+    D -->|"Release PR + Full CI"| M["Nhánh main"]
+    M -->|"Push / workflow_dispatch (.github/workflows/deploy.yml)"| PROD_PLAN["Plan (runner: production)"]
+    MANIFEST -.->|"Tái sử dụng digest nếu deployable_hash khớp & smoke_passed=true"| PROD_PLAN
+    PROD_PLAN -->|"deploy=true"| PROD_BUILD["Promote digest hoặc Build (ubuntu-latest)"]
+    PROD_BUILD --> PROD_DEPLOY["Deploy Prod (runner: production + flock lock + smoke)"]
+    PROD_DEPLOY -->|"Chỉ khi deploy=success"| LATEST["Publish :latest tag (ubuntu-latest)"]
 ```
 
-## 3. Runner Responsibilities and Prerequisites
+---
 
-### 3.1 GitHub-Hosted Runners (`ubuntu-latest`)
-- Execute all CI checks on pull requests (formatting, Clippy, frontend tests/build, unit/integration/migration tests, security scans, Trivy scan, Playwright E2E).
-- Execute `deploy.yml` `build` job: builds `Dockerfile` for `linux/amd64` with Docker Buildx, reuses GitHub Actions build cache (`type=gha,scope=event-platform`), pushes to Docker Hub, and emits the exact image tag and `sha256` digest.
+## 2. Cấu trúc GitHub Actions Workflows
 
-### 3.2 Production Self-Hosted Runner
-- Installed directly on the production Linux server with labels:
-  ```yaml
-  runs-on: [self-hosted, linux, production]
-  ```
-- Executes `deploy.yml` `plan` (evaluates path changes against persistent server state) and `deploy` (uses GitHub Environment `production`).
-- Does not rebuild application images and does not use SSH, AWS SSM Run Command, or an intermediary deployment host.
-
-**Server prerequisites:**
-- Linux host with Docker Engine and Docker Compose v2 (`docker compose`).
-- GitHub Actions self-hosted runner service running under a user with Docker socket access and read/write permissions to `DEPLOY_DIR`.
-- Bash, `git`, `curl`, `jq` or `python3`, and `sha256sum` or `shasum`.
-- Pre-initialized Compose stack (`event-platform-prod`) and persistent volumes/configurations inside `DEPLOY_DIR`.
-
-## 4. Path-Based Change Detection
-
-### 4.1 CI Path Filtering (`deploy/ci/ci-paths.sh`)
-`ci.yaml` runs `deploy/ci/test-ci-paths.sh` and `deploy/ci/ci-paths.sh` in the `changes` job to toggle `rust`, `frontend`, and `image` job groups (failing closed to all groups on empty lists, `>= 3000` paths, or unclassified files).
-
-### 4.2 CD Path Filtering (`deploy/ci/deploy-paths.sh`)
-`plan` diffs `<last_deployed_sha>..<target_sha>` via `deploy/ci/deploy-paths.sh`. A build and deploy run only when files shipped inside the application image change:
-
-| Triggers build + deploy | Skipped at `plan` (unless `force=true` or rollback) |
-|---|---|
-| `src/**`, `migration/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml` | `docs/**`, `*.md`, `.agents/**`, `.claude/**` |
-| `config/production.yaml`, `Dockerfile`, `.dockerignore` | `tests/**`, `tests_e2e/**`, `**/__tests__/**`, `*.test.ts(x)`, `*.spec.ts(x)` |
-| `frontend/src/**`, `frontend/public/**`, `frontend/index.html` | `.github/**`, `deploy/**`, `examples/**` |
-| `frontend/package.json`, `frontend/package-lock.json`, `frontend/vite.config.ts`, `frontend/tsconfig*.json` | `config/development.yaml`, `config/test*.yaml`, `frontend/eslint.config.js` |
-
-Parity between `deploy/ci/deploy-paths.sh` (`is_deployable`) and `deploy/ci/ci-paths.sh` (`is_image_input`) is enforced by `deploy/ci/test-ci-paths.sh`.
-
-When `deploy/nginx/**` changes alongside an eligible app deployment, `plan` sets `update_nginx=true` so `deploy` updates the proxy image before reloading Nginx. When `deploy/postgres/harden.sql` changes, `deploy` replays it idempotently during grant hardening.
-
-## 5. Docker Hub Image Naming and Tagging
-
-- **Repository:** `tqhung0105/fcajdn-page`
-- **Primary immutable tag:** `<sha12>` (first 12 characters of the full 40-character target commit SHA).
-- **Convenience tag (`latest`):** Published only on forward releases from `main`. Never overwritten during rollbacks or pinned historical `workflow_dispatch` deployments.
-- **Image reuse:** Before building, `build` checks `docker buildx imagetools inspect tqhung0105/fcajdn-page:<sha12>`. When an immutable commit-tagged image already exists on Docker Hub, the build is skipped, its digest is reused, and `:latest` is updated (via `imagetools create --prefer-index=false`) only if `publish_latest=true`.
-- **OCI metadata & hardening:** Builds pass `BUILD_SHA=<sha12>`, `provenance: false`, `sbom: false`, and attach labels `org.opencontainers.image.revision=<full_sha>` and `org.opencontainers.image.source=<repo_url>`.
-- **Authoritative reference:** `build` passes `image_tag`, `image_digest` (`sha256:...`), and `image_ref` (`tqhung0105/fcajdn-page:<sha12>@sha256:...`) to `deploy`. The `deploy` job cannot start if `build` or push fails, pulls explicitly by `@<digest>`, verifies `RepoDigests` and `org.opencontainers.image.revision`, and tags `<sha12>` locally for retention tracking.
-
-## 6. Required GitHub Actions Secrets and Variables
-
-### 6.1 Secrets
-| Name | Scope | Purpose |
-|---|---|---|
-| `DOCKERHUB_USERNAME` | Repository Secret | Docker Hub username used by `build` on `ubuntu-latest`. |
-| `DOCKERHUB_TOKEN` | Repository Secret | Docker Hub access token (Read & Write) used only by `build` on `ubuntu-latest`. Never exposed to the production runner. |
-| `DOCKERHUB_PULL_USERNAME` | `production` Environment Secret *(optional if public)* | Separate Docker Hub username for read-only pulls in `deploy`. |
-| `DOCKERHUB_PULL_TOKEN` | `production` Environment Secret *(optional if public)* | Separate read-only Docker Hub access token for `deploy`. |
-
-### 6.2 Variables
-Configure deployment path variables at **Repository** level so both `plan` and `deploy` can read them:
-
-| Name | Scope | Default | Purpose |
-|---|---|---|---|
-| `DEPLOY_DIR` | Repository Variable *(required)* | — | Existing deployment directory on the production server (absolute or `~/...`, strictly outside `GITHUB_WORKSPACE`). |
-| `DEPLOY_COMPOSE_FILE` | Repository Variable *(optional)* | `docker-compose.local.yml` | Compose file path relative to `DEPLOY_DIR` (or absolute path inside `DEPLOY_DIR`). |
-| `DEPLOY_ENV_FILE` | Repository Variable *(optional)* | *(unset)* | Optional `--env-file` path relative to `DEPLOY_DIR` (required if using `deploy/docker-compose.prod.yml` without inline env vars). |
-| `DEPLOY_STATE_FILE` | Repository Variable *(optional)* | `${DEPLOY_DIR}/.deploy-state/production.json` | Persistent deployment state file path outside `GITHUB_WORKSPACE`. |
-| `DEPLOY_STORAGE_PROVIDER` | Repository Variable *(optional)* | Auto-detected (`minio` / `s3`) | Explicit storage mode override (`s3` or `minio`). |
-| `DEPLOY_BASE_URL` | Repository Variable *(optional)* | `https://localhost:<proxy_443_port>` | Base URL passed to `deploy/smoke.sh`. |
-| `DEPLOY_KEEP_IMAGES` | Repository Variable *(optional)* | `3` (minimum enforced `3`) | Number of distinct application image IDs retained locally (current + at least 2 previous). |
-| `BACKUP_BEFORE_DEPLOY` | Repository Variable *(optional)* | `false` | Set `true` to force a pre-migration `pg_dump` even on non-maintenance deployments. |
-| `M5_GATE_MODE` | Repository Variable *(optional)* | `auto` | Set `always` to force `deploy/m5_gate.sh verify` before migrations. |
-| `SMOKE_RUN_STORAGE_PROBE` | Repository Variable *(optional)* | `0` | Set `1` to run `task submission_file_cleanup` storage probe inside `deploy/smoke.sh`. |
-| `PUBLIC_URL` | Repository / Environment Variable *(optional)* | — | Display URL for GitHub Environment `production`. |
-
-## 7. Deployment Directory and Compose Contract
-
-### 7.1 Initial Manual Deployment Contract
-The production host is initialized manually from the standalone deployment package containing:
-- `docker-compose.local.yml`
-- `deploy/postgres/`
-- `deploy/nginx/`
-
-The Compose project name is fixed to `event-platform-prod`. Persistent data lives in named Docker volumes (`pgdata`, `miniodata`, `proxy_certs`, `proxy_public_certs`), while runtime credentials and TLS settings remain solely on the server.
-
-### 7.2 Required Compose Configuration for Automated CD
-Automated deployments reuse the existing `event-platform-prod` stack and never regenerate or overwrite `docker-compose.local.yml`, `.env*`, TLS certificates, or volumes.
-
-To support dynamic SHA tags and digest pinning without hardcoding `:latest`, the target server's Compose configuration (`docker-compose.local.yml`) must configure all application services (`api`, `worker`, `scheduler`, `migrate`, `doctor`) using the shared `x-app` anchor:
-
-```yaml
-x-app: &app
-  image: tqhung0105/fcajdn-page:${IMAGE_TAG:-latest}
+```text
+.github/workflows/
+├── ci.yaml               # CI cho mọi Pull Request (bao gồm PR vào develop và main)
+├── cache-warm.yml        # Làm ấm Rust/Buildx/Cargo cache trên push [main, develop] và cron hàng tuần
+├── cache-cleanup.yml     # Dọn GitHub Actions cache khi PR đóng
+├── reusable-deploy.yml   # Workflow dùng chung: plan -> build/promote -> deploy -> publish_latest
+├── deploy-dev.yml        # Caller cho môi trường Development (branch develop)
+└── deploy.yml            # Caller cho môi trường Production (branch main)
 ```
 
-During deployment, `deploy.yml` exports `IMAGE_TAG=<sha12>@sha256:<digest>` (and `APP_IMAGE=tqhung0105/fcajdn-page:<sha12>@sha256:<digest>` for `deploy/docker-compose.prod.yml` compatibility) and validates via `docker compose --profile tools config --format json` that every application service resolves to the exact target digest before modifying any containers. If a Compose file still hardcodes `:latest`, deployment fails closed before touching the stack.
+### 2.1. Continuous Integration (`.github/workflows/ci.yaml`)
 
-*Note for standalone package transition:* Before enabling automated CD against a host initialized with an older standalone package that hardcoded `image: tqhung0105/fcajdn-page:latest`, update `x-app.image` in the host's `docker-compose.local.yml` (and the standalone package template in the subsequent packaging phase) to `tqhung0105/fcajdn-page:${IMAGE_TAG:-latest}`.
+- Chỉ kích hoạt trên `pull_request` (cả PR nhắm vào `develop` và `main`). Không chạy lại trên push trực tiếp đã merge, đồng thời **không bao giờ chạy mã nguồn PR trên self-hosted runner**.
+- Sử dụng [deploy/ci/ci-paths.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/ci-paths.sh) (`deploy/ci/test-ci-paths.sh`) để phân loại thay đổi:
+  - PR vào `develop` và `main` cùng chạy đầy đủ: Rust fmt/clippy/deny/audit, `test-requests`, `test-mod-rest`, `test-lib-e2e`, `frontend` lint/test/build, `container-security` (Trivy), và `e2e-browser` (Playwright).
+  - PR vào nhánh phụ ngoài `main`/`develop` chạy `unit-tests` nhanh.
+  - Thay đổi chỉ liên quan tài liệu (`docs/*`, `*.md`) hoặc workflow CD (`deploy-dev.yml`, `reusable-deploy.yml`, `cache-cleanup.yml`) bỏ qua các job build nặng một cách an toàn.
 
-## 8. Subsequent Automated Deployment Flow
+### 2.2. Reusable CD Workflow (`.github/workflows/reusable-deploy.yml`)
 
-All deployment steps execute inline as named Bash steps in `.github/workflows/deploy.yml`:
+Chia làm 4 job tách bạch đặc quyền:
 
-1. **Validate deployment environment:** Validate inputs/digests, Docker Engine, Docker Compose v2, `DEPLOY_DIR`, `COMPOSE_FILE`, optional `ENV_FILE`, storage mode, and retention count.
-2. **Resolve current deployment state:** Load current recorded state (or container fallback) and verify an older queued run cannot overwrite a newer deployed commit.
-3. **Authenticate to Docker Hub:** If `DOCKERHUB_PULL_USERNAME`/`DOCKERHUB_PULL_TOKEN` are set, authenticate into an isolated temporary `DOCKER_CONFIG` directory.
-4. **Pull and verify application image:** Pull `tqhung0105/fcajdn-page@<digest>`, verify `RepoDigests` and `org.opencontainers.image.revision`, tag `<sha12>`, and verify Compose service image resolution.
-5. **Check pending migrations:** Start `postgres` (and `minio` / `proxy-certs` if stopped or missing) without recreating healthy infrastructure containers; check `seaql_migrations` for pending non-backward-compatible migrations (`M1..M5`, `m20261401..m20261402`, curated Phase 1/2) and fail closed unless `maintenance=true`. On rollback, verify already-applied incompatible migrations are absent from the database before proceeding.
-6. **Prepare maintenance mode:** When `maintenance=true`, stop `api`, `worker`, and `scheduler`, verify zero running app containers, and poll `pg_stat_activity` until zero `app_runtime`/`app_queue` sessions remain.
-7. **Create and verify database backup:** When `maintenance=true` (or `BACKUP_BEFORE_DEPLOY=true`) and `public.events` exists, create a `pg_dump -Fc` backup in `${DEPLOY_DIR}/deploy/backups`, verify non-empty TOC containing `TABLE public events`, write `.sha256`, and run `deploy/m5_gate.sh verify` if required.
-8. **Run database migrations:** Run `migrate` (`--pull never`), and initialize `loco_queue.pg_loco_queue` via `worker` on cold databases.
-9. **Apply database grants:** Run `db-grants` and replay `deploy/postgres/harden.sql` as `app_owner`, and record the pre-release backup row in `public.backup_runs`.
-10. **Run production doctor:** Execute `doctor --environment production` (`--profile tools --pull never`).
-11. **Deploy worker and scheduler:** Force-recreate `worker` and `scheduler` (`--no-deps --no-build`) and verify both are running.
-12. **Deploy API:** Force-recreate `api` (`--no-deps --no-build --wait`) and run idempotent `task backfill_event_tickets` when `event_tickets` exists.
-13. **Reload reverse proxy:** Rebuild `proxy` only when `deploy/nginx/**` changed since the last deploy (or start if absent), and execute `nginx -s reload` on `proxy` (and `minio-proxy` if active).
-14. **Verify application readiness:** Verify `api` and `proxy` loopback `/_readiness` return `200`, and `worker`/`scheduler` remain running.
-15. **Run smoke tests:** Execute `deploy/smoke.sh` against `DEPLOY_BASE_URL` or the proxy's local HTTPS port.
-16. **Record deployment state:** Atomically write `${DEPLOY_DIR}/.deploy-state/production.json`.
-17. **Clean up old images:** Remove obsolete `tqhung0105/fcajdn-page` tags/digests while preserving running container images, `:latest`, and at least `DEPLOY_KEEP_IMAGES` (minimum 3: current + 2 previous) distinct image IDs. Never prune volumes or infrastructure images.
-18. **Clean up registry credentials (`if: always()`):** Run `docker logout` and delete the temporary `DOCKER_CONFIG` directory.
+1. **`plan` (self-hosted runner theo nhãn môi trường)**
+   - Thực thi [deploy/ci/deploy-plan.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/deploy-plan.sh).
+   - Kiểm tra commit mục tiêu thuộc nhánh `target_branch` (`origin/develop` hoặc `origin/main`).
+   - Đọc trạng thái triển khai trước đó từ `state_file` (hoặc khôi phục từ label `org.opencontainers.image.revision` trên container `api` đang chạy).
+   - Tính `deployable_hash` (SHA-256 quyết định trên toàn bộ tập file ảnh hưởng runtime Docker image qua `deploy/ci/deploy-paths.sh --tree-hash <sha>`).
+   - Quy tắc bỏ qua an toàn: nếu không có file runtime (`src/*`, `migration/*`, `frontend/src/*`, `Dockerfile`, `config/production.yaml`, ...) thay đổi và `force=false`, pipeline dừng ở `plan`.
+   - Phát hiện rollback (commit mục tiêu là tổ tiên của commit đang chạy hoặc không phải hậu duệ khi chạy `workflow_dispatch`), đánh dấu `is_rollback=true` và khóa `publish_latest=false`.
+   - Kiểm tra thay đổi `deploy/nginx` (`update_nginx`) và `deploy/postgres` (`update_postgres`).
+   - Trên Production (`enable_promote=true`, không rollback): tự động kiểm tra `promote_digest` (tham số truyền tay) hoặc đọc release manifest của Dev tại `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json` (chỉ chấp nhận nếu `deployable_hash` khớp và `smoke_passed == true`).
 
-## 9. Database Migration and Maintenance Behavior
+2. **`build` (GitHub-hosted `ubuntu-latest`)**
+   - Chỉ job này (và `publish_latest`) giữ secret push Docker Hub (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`).
+   - **Nếu có `promote_digest` hợp lệ**: pull image `@sha256:...` trên `ubuntu-latest`, đối chiếu label `dev.fcajdn.deployable-hash` (hoặc `org.opencontainers.image.revision` với image cũ), sau đó gắn thêm tag `${DOCKERHUB_REPOSITORY}:<sha12>` bằng `docker buildx imagetools create` mà **không biên dịch lại Rust/Frontend**.
+   - **Nếu không có `promote_digest`**: kiểm tra `tqhung0105/fcajdn-page:<sha12>` trên Docker Hub; nếu chưa có thì build với Buildx, gắn nhãn:
+     - `org.opencontainers.image.revision=<sha40>`
+     - `org.opencontainers.image.source=<repo_url>`
+     - `dev.fcajdn.deployable-hash=<sha256_tree_hash>`
+   - Chỉ đẩy tag `<sha12>`; **chưa cập nhật `:latest` ở bước này**.
 
-- **Online releases:** Strictly additive, backward-compatible migrations run automatically on merge to `main`.
-- **Maintenance releases (`maintenance=true`):** Required for non-backward-compatible migrations (`m20261301..m20261305`, `m20261401..m20261402`, `m20261120_123145_curated_registration_phase1`, `m20261122_141653_curated_registration_phase2_contract`) and recommended for v1.5+ enum/policy cutovers (`docs/runbooks/release.md` §2). Automatic pushes to `main` fail closed at step 5 (`Check pending migrations`) before stopping containers or altering schema; operators then dispatch the workflow manually with `maintenance=true`.
+3. **`deploy` (self-hosted runner với GitHub Environment `dev` hoặc `production`)**
+   - Thực thi [deploy/ci/run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh).
+   - Chỉ nhận `DOCKERHUB_PULL_*` (tùy chọn read-only) và `DEV_*` (chỉ khi chạy trên Environment `dev`); **tuyệt đối không truyền push token `DOCKERHUB_TOKEN` xuống self-hosted runner**.
+   - Chi tiết bên trong `run-deploy.sh`:
+     1. Nếu là `dev`: đồng bộ các file `deploy/` cần thiết sang `/opt/fcajdn-page-dev/deploy` và sinh `/opt/fcajdn-page-dev/docker-compose.dev.secrets.yml` (quyền `0600`) qua [deploy/ci/render-dev-secrets.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/render-dev-secrets.sh).
+     2. Chiếm khóa host-level Docker deployment bằng `flock` trên `/tmp/fcajdn-docker-deploy.lock` để Dev và Production không pull/build/recreate/cleanup chồng chéo trên cùng Docker daemon.
+     3. Pull `tqhung0105/fcajdn-page@<digest>`, xác minh `RepoDigests` + label revision/tree-hash, kiểm tra `docker compose config --format json` khớp 100% digest trên `migrate`, `doctor`, `api`, `worker`, `scheduler`.
+     4. Đảm bảo hạ tầng phụ trợ (`postgres`, `minio` + `minio-init`, `mailpit` trên Dev, `proxy-certs`) sẵn sàng mà không khởi động lại khi đang khỏe.
+     5. Kiểm tra pending non-backward-compatible migration (fail-closed trừ khi `maintenance=true`), kiểm tra rollback incompatible migration, chạy M5 gate nếu cần.
+     6. Nếu `maintenance=true`: dừng app clean -> đợi `0` kết nối DB `app_runtime`/`app_queue` -> backup `pg_dump -Fc` + kiểm tra TOC + ghi bảng `public.backup_runs`.
+     7. Chạy `migrate` -> khởi tạo schema `loco_queue` nếu DB mới -> `db-grants` + `harden.sql` -> `doctor`.
+     8. Rollout `worker`, `scheduler`, `api`, reload `proxy` / `minio-proxy`.
+     9. Kiểm tra `/_readiness` nội bộ (`api` + `proxy`) và chạy [deploy/smoke.sh](file:///C:/cmd-folder/fcajdn-page/deploy/smoke.sh) (trên Dev có kiểm tra Mailpit qua `http://127.0.0.1:28025`, Production để `off`).
+     10. Ghi state file (`.deploy-state/dev.json` hoặc `.deploy-state/production.json`) và release manifest (`.deploy-state/releases/<deployable_hash>.json`).
+     11. Dọn Docker image cũ có **bảo vệ chéo hai môi trường**: đọc container đang tồn tại trên toàn daemon + `image_ref` / `previous_image_ref` / `retained_images` từ **cả state file của môi trường hiện tại lẫn peer state file** (`peer_state_file`), đồng thời luôn giữ tối thiểu 3 bản gần nhất và không bao giờ động tới Docker volumes.
 
-## 10. Deployment State Management
+4. **`publish_latest` (`ubuntu-latest`, sau khi `deploy` thành công)**
+   - Chỉ chạy khi `inputs.publish_latest == true`, `needs.plan.outputs.publish_latest == 'true'` (forward deploy không rollback trên `main`), và `needs.deploy.result == 'success'`.
+   - Gắn `tqhung0105/fcajdn-page:latest` trỏ vào `@sha256:<digest>` vừa vượt qua smoke test Production.
 
-Persistent state is stored on the production server at `${DEPLOY_DIR}/.deploy-state/production.json` (mode `0600` in a `0700` directory, strictly outside `GITHUB_WORKSPACE`):
+---
 
-```json
-{
-  "commit_sha": "<40-char commit SHA>",
-  "image_tag": "<12-char commit tag>",
-  "image_digest": "sha256:<64-hex>",
-  "image_ref": "tqhung0105/fcajdn-page:<sha12>@sha256:<64-hex>",
-  "previous_image_ref": "tqhung0105/fcajdn-page:<prev12>@sha256:<64-hex>",
-  "retained_images": ["..."],
-  "deployed_at": "YYYY-MM-DDTHH:MM:SSZ",
-  "run_id": "<github_run_id>"
-}
-```
+## 3. cơ chế Build Once, Deploy Many
 
-- **Atomic writes:** Written to a temporary file inside `.deploy-state/`, validated as valid JSON with required fields, and atomically promoted via `mv -f`.
-- **Failure isolation:** Only runs after readiness probes and smoke tests pass. Failed deployments leave the previous state file untouched, ensuring the next `plan` diffs accumulated changes from the last successful commit.
-- **First deployment:** Missing state file is handled as an initial deployment (`last=""`), triggering a full deploy and initializing `production.json`.
-- **Concurrency & ordering:** Workflow concurrency `deploy-production` (`cancel-in-progress: false`) prevents parallel deployments and never cancels an active rollout. Both `plan` and `deploy` block older queued commits from overwriting a newer deployed commit.
-- **Missing state recovery:** If `production.json` is missing or corrupted after prior CI deploys, `plan` inspects the running `api` container's `org.opencontainers.image.revision` label (when reachable on `origin/main`) to recover the active commit SHA; otherwise `plan` falls back to deploying `main` (or an operator can run `workflow_dispatch` with `force=true`) to re-create `production.json`.
+Khi squash merge hoặc rebase merge PR từ `develop` vào `main`, SHA commit trên `main` khác với SHA trên `develop`. Để tránh rebuild không cần thiết và đảm bảo chạy đúng artifact đã kiểm thử trên Dev:
 
-## 11. Rollback Procedures and Failure Handling
+1. `deploy-paths.sh --tree-hash <sha>` tính hash SHA-256 trên toàn bộ danh sách file `is_deployable` (nội dung blob/mode/path, độc lập với commit metadata hay message).
+2. Khi Dev deploy và smoke test thành công, Dev lưu `.deploy-state/releases/<deployable_hash>.json` (chứa `image_digest`, `source_commit_sha`, `smoke_passed: true`, không chứa secrets).
+3. Khi `main` chạy `plan`, `deploy-plan.sh` tự đối chiếu `deployable_hash` của commit `main` với `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json`. Nếu khớp hoàn toàn và Dev chạy bằng cùng `DOCKER_BUILD` inputs (`src/`, `frontend/`, `Dockerfile`, `config/production.yaml`, ...), Production sẽ promote chính xác `@sha256:...` đó.
+4. Người vận hành cũng có thể chỉ định thủ công qua input `promote_digest` trên `workflow_dispatch` của [deploy.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/deploy.yml) — pipeline vẫn đối chiếu lại hash/revision an toàn trước khi promote.
 
-### 11.1 Code-Only Rollback
-1. Open **Actions → Deploy → Run workflow** on branch `main`.
-2. Set `ref` to the target previous commit SHA (`force` is not required for ancestor rollbacks).
-3. `plan` marks `is_rollback=true` and `publish_latest=false`.
-4. `build` reuses the existing immutable `<sha12>` image from Docker Hub (or builds from `ref` if absent) **without modifying `:latest`**.
-5. `deploy` pulls the exact digest, verifies migration compatibility, rolls `worker`/`scheduler`/`api`, reloads `proxy`, runs readiness/smoke tests, and updates `production.json`.
+---
 
-Local image retention preserves at least the current and two previous application images (`DEPLOY_KEEP_IMAGES >= 3`).
+## 4. Bộ tài liệu vận hành chi tiết
 
-### 11.2 Incompatible Schema Rollback
-Rolling back application containers **does not** revert PostgreSQL migrations (`SeaORM` migrations are forward-only). If an incompatible cutover migration (`m20261301..m20261305`, `m20261401..m20261402`, `m20261501..m20261502`, or curated Phase 1/2) has already been applied, `deploy` fails closed and refuses to start the older binary.
+Các tài liệu chuyên sâu được tổ chức trong thư mục [docs/environments/](file:///C:/cmd-folder/fcajdn-page/docs/environments/README.md):
 
-Recovery procedure:
-1. Keep `api`, `worker`, and `scheduler` stopped.
-2. Restore the verified pre-migration `.dump` from `${DEPLOY_DIR}/deploy/backups/` (verify `.sha256` first) per [`docs/runbooks/db-restore.md`](./runbooks/db-restore.md).
-3. Re-run **Actions → Deploy → Run workflow** with `ref = <previous good SHA>`.
-
-### 11.3 Failed Deployments
-- Inspect the failed step in the GitHub Actions job log for `deploy`.
-- Pre-migration failures leave running containers and `production.json` untouched.
-- Post-migration or readiness failures stop before `Record deployment state`, so the next push includes all unshipped commits and `docker compose --project-directory "$DEPLOY_DIR" -f "$COMPOSE_FILE" logs` provides container diagnostics.
-
-## 12. Security Controls
-
-- **Trusted branch & PR isolation:** `deploy.yml` triggers only on `push` to `main` and `workflow_dispatch` restricted to `refs/heads/main`. Pull requests run exclusively on `ubuntu-latest` in `ci.yaml` and never reach the self-hosted runner.
-- **Environment protection (not runner labels):** Runner labels (`[self-hosted, linux, production]`) only route jobs and are not a security boundary. Configure GitHub Environment `production` to allow deployments only from `main` (plus optional required reviewers), and enforce branch protection + `CODEOWNERS` review on `.github/workflows/` and `deploy/ci/`.
-- **Minimal permissions & pinned actions:** Workflows declare `permissions: { contents: read }`; all third-party `uses:` actions are pinned to 40-character commit SHAs with `persist-credentials: false`.
-- **Credential separation & zero exposure:** `DOCKERHUB_TOKEN` (push) is restricted to `build` on `ubuntu-latest`; `deploy` uses optional read-only `DOCKERHUB_PULL_USERNAME`/`DOCKERHUB_PULL_TOKEN` inside an ephemeral `DOCKER_CONFIG` directory removed on exit (`if: always()`). Application and database secrets stay strictly on the server inside `$DEPLOY_DIR` and are never baked into images, build args, or logs.
-- **Input validation & fail-fast:** All workflow inputs and variables pass through `env:`, undergo strict format/path validation, and execute under `set -euo pipefail`.
-- **Digest pinning & binary hardening:** Production deployments resolve images by immutable `sha256` digest rather than mutable `:latest`. [`Dockerfile`](../Dockerfile) strips debug symbols, remaps build paths, omits dev/test configs and source files, disables source maps, and publishes with `provenance: false` / `sbom: false`; configure `tqhung0105/fcajdn-page` as a private Docker Hub repository to restrict image pulls.
+- [Tổng quan kiến trúc & sơ đồ hệ thống](file:///C:/cmd-folder/fcajdn-page/docs/environments/README.md)
+- [Hướng dẫn môi trường Development (`dev.dn.awsfcaj.tech`)](file:///C:/cmd-folder/fcajdn-page/docs/environments/development-guide.md)
+- [Hướng dẫn triển khai Production (`dn.awsfcaj.tech`)](file:///C:/cmd-folder/fcajdn-page/docs/environments/production-guide.md)
+- [Hướng dẫn Deployment, Rollback, Runner Management & Troubleshooting](file:///C:/cmd-folder/fcajdn-page/docs/environments/deployment-and-rollback-guide.md)
+- [Hướng dẫn Backup & Restore (PostgreSQL + MinIO)](file:///C:/cmd-folder/fcajdn-page/docs/environments/backup-and-restore-guide.md)
+- [Tham chiếu Biến môi trường & GitHub Secrets/Variables](file:///C:/cmd-folder/fcajdn-page/docs/environments/env-vars-reference.md)
+- [Checklist nghiệm thu & danh mục phê duyệt hạ tầng VM/Cloudflare](file:///C:/cmd-folder/fcajdn-page/docs/environments/acceptance-checklist.md)
