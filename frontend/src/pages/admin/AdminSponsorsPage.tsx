@@ -55,6 +55,7 @@ import {
   uploadSponsorLogo,
 } from '@/lib/sponsorsApi';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
+import { useEventStream } from '@/hooks/useEventStream';
 import { countChars, toSafeHttpsHref, validateOptionalHttpsUrl } from '@/lib/validation';
 import type {
   AdminSponsorView,
@@ -146,12 +147,17 @@ export function AdminSponsorsPage() {
   const [archiveTarget, setArchiveTarget] = useState<AdminSponsorView | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
 
+  const hasLoadedRef = useRef(false);
+
   const loadCatalog = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       await Promise.resolve();
       if (signal?.aborted) return;
-      setLoading(true);
-      setLoadError(null);
+      const skipSpinner = silent && hasLoadedRef.current;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await listAdminSponsors(
           {
@@ -168,13 +174,15 @@ export function AdminSponsorsPage() {
         );
         if (!signal?.aborted) {
           setCatalog(res);
+          setLoadError(null);
+          hasLoadedRef.current = true;
         }
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError') && !signal?.aborted) {
+        if (!(err instanceof DOMException && err.name === 'AbortError') && !signal?.aborted && !skipSpinner) {
           setLoadError(getSponsorFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -191,6 +199,13 @@ export function AdminSponsorsPage() {
     });
     return () => controller.abort();
   }, [loadCatalog]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['public:sponsors'],
+    onEvent: () => void loadCatalog(undefined, true),
+    onResync: () => void loadCatalog(undefined, true),
+  });
 
   const upsertCatalogItem = (updated: AdminSponsorView) => {
     setCatalog((prev) => {

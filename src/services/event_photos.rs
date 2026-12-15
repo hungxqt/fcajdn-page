@@ -36,11 +36,14 @@ use crate::{
         event_photo_albums::{self, AlbumVisibility},
         event_photo_takedown_requests::{self, TakedownStatus},
         event_photos::{self, PhotoRetiredReason, PhotoStatus},
-        event_staff_assignments, events, users,
+        event_staff_assignments,
+        events::{self, EventStatus},
+        users,
     },
     services::{
         avatar_codec::{self, PhotoMultipartPayload},
         begin_locking_tx, begin_locking_tx_bounded, event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
         submission_files::{build_raw_s3_operator, classify_storage_error, StorageFailureKind},
     },
     settings::AppSettings,
@@ -932,6 +935,17 @@ pub async fn create_takedown_request(
 
     tx.commit().await?;
 
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:photos", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+
     Ok(PhotoTakedownRequestView {
         id: created.pid,
         event_id: event.pid,
@@ -1083,6 +1097,30 @@ pub async fn update_album(
     let cover_pid = resolve_cover_photo_pid(&tx, Some(&saved)).await?;
     let active_count = event_photos::Model::count_active_for_event(&tx, event.id).await?;
     tx.commit().await?;
+
+    let audience = if event_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:photos", event.pid),
+        audience.clone(),
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:detail", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
 
     Ok(AdminEventPhotoAlbumView {
         event_id: event.pid,
@@ -1437,6 +1475,23 @@ pub async fn upload_photo(
     let album = event_photo_albums::Model::find_by_event_id(&tx2, locked_event.id).await?;
     tx2.commit().await?;
 
+    let audience = if locked_event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: locked_event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        locked_event.pid,
+        format!("event:{}:photos", locked_event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
+
     tracing::info!(
         event_pid = %locked_event.pid,
         photo_pid = %saved.pid,
@@ -1518,6 +1573,23 @@ pub async fn update_photo(
         .count(&tx)
         .await?;
     tx.commit().await?;
+
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:photos", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
 
     admin_photo_view(
         event.pid,
@@ -1635,6 +1707,23 @@ pub async fn reorder_photos(
 
     tx.commit().await?;
 
+    let audience = if event_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:photos", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
+
     let settings = AppSettings::get(ctx)?;
     build_admin_overview(
         ctx,
@@ -1731,6 +1820,23 @@ pub async fn retire_photo(
     .await?;
 
     tx.commit().await?;
+
+    let audience = if event_status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:photos", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(())
 }
 
@@ -2027,6 +2133,23 @@ pub async fn resolve_takedown_request(
     let requester_pid = requester.pid;
     let requester_name = requester.name.clone();
     tx.commit().await?;
+
+    let audience = if event.status_enum().ok() == Some(EventStatus::Draft) {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:photos", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
 
     let (thumb_url, _, _) = photo_urls(event.pid, final_photo.pid);
     Ok(AdminPhotoTakedownRequestView {

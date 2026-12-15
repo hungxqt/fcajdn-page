@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BellRing, Pencil, Plus, Send, Trash2, Webhook } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   AdminFilterBar,
   AdminFilterField,
@@ -92,13 +93,19 @@ export function AdminChatopsPage() {
   const [reEnableMode, setReEnableMode] = useState(false);
   const [deletingEndpoint, setDeletingEndpoint] = useState<ChatopsEndpointView | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const endpointsLoadedRef = useRef(false);
+  const deliveriesLoadedRef = useRef(false);
+  const silentDeliveriesControllerRef = useRef<AbortController | null>(null);
 
   const loadEndpoints = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       await Promise.resolve();
       if (signal?.aborted) return;
-      setEndpointsLoading(true);
-      setEndpointsError(null);
+      const skipSpinner = silent && endpointsLoadedRef.current;
+      if (!skipSpinner) {
+        setEndpointsLoading(true);
+        setEndpointsError(null);
+      }
       try {
         const res = await listChatopsEndpoints(
           {
@@ -111,11 +118,13 @@ export function AdminChatopsPage() {
         setEndpoints(Array.isArray(res.endpoints) ? res.endpoints : []);
         setMaxEndpoints(res.max_endpoints ?? 20);
         setChatopsEnabled(res.chatops_enabled !== false);
+        setEndpointsError(null);
+        endpointsLoadedRef.current = true;
       } catch (err) {
         if (signal?.aborted) return;
-        setEndpointsError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setEndpointsError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) setEndpointsLoading(false);
+        if (!signal?.aborted && !skipSpinner) setEndpointsLoading(false);
       }
     },
     [eventFilter, providerFilter],
@@ -169,6 +178,7 @@ export function AdminChatopsPage() {
         );
         if (!controller.signal.aborted) {
           setDeliveryResult(res);
+          deliveriesLoadedRef.current = true;
         }
       })
       .catch((err) => {
@@ -179,7 +189,10 @@ export function AdminChatopsPage() {
       .finally(() => {
         if (!controller.signal.aborted) setDeliveriesLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      silentDeliveriesControllerRef.current?.abort();
+    };
   }, [
     activeTab,
     deliveryEndpointId,
@@ -189,6 +202,58 @@ export function AdminChatopsPage() {
     deliveryPage,
     deliveryRefreshKey,
   ]);
+
+  const reloadDeliveriesSilent = useCallback(() => {
+    if (activeTab !== 'deliveries' || !deliveriesLoadedRef.current) return;
+    silentDeliveriesControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentDeliveriesControllerRef.current = controller;
+    void listChatopsDeliveries(
+      {
+        endpoint_id: deliveryEndpointId || undefined,
+        event_id: eventFilter || undefined,
+        status: deliveryStatus || undefined,
+        trigger_type: deliveryTriggerType || undefined,
+        page: deliveryPage,
+        page_size: 20,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setDeliveryResult(res);
+          setDeliveriesError(null);
+        }
+      })
+      .catch(() => {
+        // Ignore silent background sync errors.
+      })
+      .finally(() => {
+        if (silentDeliveriesControllerRef.current === controller) {
+          silentDeliveriesControllerRef.current = null;
+        }
+      });
+  }, [
+    activeTab,
+    deliveryEndpointId,
+    deliveryPage,
+    deliveryStatus,
+    deliveryTriggerType,
+    eventFilter,
+  ]);
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['admin:chatops'],
+    onEvent: () => {
+      void loadEndpoints(undefined, true);
+      reloadDeliveriesSilent();
+    },
+    onResync: () => {
+      void loadEndpoints(undefined, true);
+      reloadDeliveriesSilent();
+    },
+  });
 
   const updateParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams);

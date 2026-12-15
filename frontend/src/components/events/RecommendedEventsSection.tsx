@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import type { EventRecommendationsResponse, UserView } from '@/types/api';
 import { getEventRecommendations } from '@/lib/api';
 import { ACCOUNT_PATHS } from '@/lib/redirect';
+import { useEventStream } from '@/hooks/useEventStream';
 import { RecommendedEventCard } from './RecommendedEventCard';
 
 export interface RecommendedEventsSectionProps {
@@ -35,26 +36,49 @@ export function RecommendedEventsSection({
 
   const [state, setState] = useState<FetchState | null>(null);
 
+  const loadRecommendations = useCallback(
+    (signal?: AbortSignal) =>
+      getEventRecommendations({ limit: effectiveLimit }, signal)
+        .then((response) => {
+          if (!signal?.aborted) {
+            setState({ key: fetchKey, response, failed: false });
+          }
+        })
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          if (!signal?.aborted) {
+            setState((prev) =>
+              prev?.key === fetchKey ? prev : { key: fetchKey, response: null, failed: true },
+            );
+          }
+        }),
+    [effectiveLimit, fetchKey],
+  );
+
   useEffect(() => {
     if (!authReady || hidden) return undefined;
     if (variant === 'home' && !user) return undefined;
 
     const controller = new AbortController();
-    getEventRecommendations({ limit: effectiveLimit }, controller.signal)
-      .then((response) => {
-        if (!controller.signal.aborted) {
-          setState({ key: fetchKey, response, failed: false });
-        }
-      })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!controller.signal.aborted) {
-          setState({ key: fetchKey, response: null, failed: true });
-        }
-      });
-
+    void loadRecommendations(controller.signal);
     return () => controller.abort();
-  }, [authReady, hidden, variant, user, effectiveLimit, fetchKey]);
+  }, [authReady, hidden, variant, user, loadRecommendations]);
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:events'],
+    enabled: authReady && !hidden && (variant !== 'home' || Boolean(user)),
+    onEvent: () => void loadRecommendations(),
+    onResync: () => void loadRecommendations(),
+  });
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['me:profile'],
+    enabled: authReady && !hidden && Boolean(user),
+    onEvent: () => void loadRecommendations(),
+    onResync: () => void loadRecommendations(),
+  });
 
   if (!authReady || hidden) {
     return null;

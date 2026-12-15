@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import { useRealtimeDirtyNotice } from '../../../hooks/useRealtimeDirtyNotice';
 import { apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { DEFAULT_DISPLAY_TIME_ZONE, toDatetimeLocalValue } from '../../../lib/format';
@@ -42,6 +43,7 @@ export function useSubmissionDetailData() {
   const [sessionRoom, setSessionRoom] = useState('');
   const [displayOrderStr, setDisplayOrderStr] = useState('0');
   const scheduleEditedRef = useRef(false);
+  const [scheduleDirty, setScheduleDirty] = useState(false);
   const [scheduleFieldErrors, setScheduleFieldErrors] = useState<Record<string, string>>({});
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [savingSlideApproval, setSavingSlideApproval] = useState(false);
@@ -60,6 +62,7 @@ export function useSubmissionDetailData() {
       setSessionRoom(sub.session_room ?? '');
       setDisplayOrderStr(String(sub.display_order ?? 0));
       scheduleEditedRef.current = false;
+      setScheduleDirty(false);
       setScheduleFieldErrors({});
     },
     [],
@@ -72,16 +75,25 @@ export function useSubmissionDetailData() {
     setResourceFieldErrors({});
   }, []);
 
-  const loadDetail = useCallback(async () => {
+  const submissionRef = useRef(submission);
+  useEffect(() => {
+    submissionRef.current = submission;
+  }, [submission]);
+
+  const loadDetail = useCallback(async (silent = false) => {
     if (!submissionId) return;
     await Promise.resolve();
-    setLoading(true);
-    setLoadError(null);
+    const skipSpinner = silent && submissionRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       const sub = await apiFetch<AdminSpeakerSubmissionView>(
         `/api/v1/admin/speaker-submissions/${encodeURIComponent(submissionId)}`,
       );
       setSubmission(sub);
+      setLoadError(null);
       setNowMs(Date.now());
       const initialTz = sub.event.timezone || DEFAULT_DISPLAY_TIME_ZONE;
       syncScheduleFields(sub, initialTz);
@@ -98,9 +110,9 @@ export function useSubmissionDetailData() {
         })
         .catch(() => undefined);
     } catch (err) {
-      setLoadError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [submissionId, syncResourceFields, syncScheduleFields]);
 
@@ -113,6 +125,50 @@ export function useSubmissionDetailData() {
       active = false;
     };
   }, [loadDetail]);
+
+  const resourcesDirty = Boolean(
+    submission &&
+      (recordingUrl !== (submission.recording_url ?? '') ||
+        repoUrl !== (submission.repo_url ?? '') ||
+        resourcesLocked !== Boolean(submission.resources_locked_by_admin)),
+  );
+  const reviewDraftDirty = Boolean(
+    approveNote.trim() || changesNote.trim() || rejectNote.trim() || revokeNote.trim(),
+  );
+  const isDirty = useMemo(
+    () => resourcesDirty || reviewDraftDirty || scheduleDirty,
+    [resourcesDirty, reviewDraftDirty, scheduleDirty],
+  );
+  const busyNow = Boolean(reviewing || revoking || savingSchedule || savingSlideApproval || savingResources);
+  const subEventId = submission?.event.id ?? null;
+
+  const reviewDirtyNotice = useRealtimeDirtyNotice({
+    module: 'realtime.review_queue',
+    topics: ['admin:submissions', ...(subEventId ? [`event:${subEventId}:submissions`] : [])],
+    enabled: Boolean(submissionId),
+    isDirty: isDirty && !busyNow,
+    onCleanUpdate: () => void loadDetail(true),
+  });
+
+  const detailDirtyNotice = useRealtimeDirtyNotice({
+    module: 'realtime.event_details',
+    topics: subEventId ? [`event:${subEventId}:detail`, `event:${subEventId}:schedule`] : [],
+    enabled: Boolean(subEventId),
+    isDirty: isDirty && !busyNow,
+    onCleanUpdate: () => void loadDetail(true),
+  });
+
+  const hasRemoteUpdate =
+    reviewDirtyNotice.hasRemoteUpdate || detailDirtyNotice.hasRemoteUpdate;
+  const dismissRemoteUpdate = useCallback(() => {
+    reviewDirtyNotice.dismiss();
+    detailDirtyNotice.dismiss();
+  }, [detailDirtyNotice, reviewDirtyNotice]);
+  const syncLatestSubmission = useCallback(async () => {
+    await loadDetail(true);
+    reviewDirtyNotice.markSynced();
+    detailDirtyNotice.markSynced();
+  }, [detailDirtyNotice, loadDetail, reviewDirtyNotice]);
 
   const eventTimezone =
     eventInfo?.timezone || submission?.event.timezone || DEFAULT_DISPLAY_TIME_ZONE;
@@ -133,7 +189,11 @@ export function useSubmissionDetailData() {
     recordingUrl, setRecordingUrl, repoUrl, setRepoUrl, resourcesLocked, setResourcesLocked,
     resourceFieldErrors, setResourceFieldErrors, savingResources, setSavingResources,
     syncScheduleFields, syncResourceFields, loadDetail, eventTimezone, eventStartsAt, eventEndsAt,
-    markScheduleEdited: () => { scheduleEditedRef.current = true; },
+    hasRemoteUpdate, dismissRemoteUpdate, syncLatestSubmission,
+    markScheduleEdited: () => {
+      scheduleEditedRef.current = true;
+      setScheduleDirty(true);
+    },
   };
 }
 export type SubmissionDetailData = ReturnType<typeof useSubmissionDetailData>;

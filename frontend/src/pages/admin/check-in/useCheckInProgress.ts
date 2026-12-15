@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRealtime } from '../../../context/RealtimeContext';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { ApiError, apiFetch } from '../../../lib/api';
 import type { CheckInProgressView } from '../../../types/generated/CheckInProgressView';
 
@@ -9,9 +11,31 @@ type ProgressError = 'offline' | 'unavailable';
 type ProgressState = { summary: CheckInProgressView | null; error: ProgressError | null };
 
 export function useCheckInProgress(eventId: string, revision: number) {
+  const { status: sseStatus, isModuleEnabled } = useRealtime();
+  const checkInRealtimeEnabled = isModuleEnabled('realtime.checkin');
   const [state, setState] = useState<ProgressState>({ summary: null, error: null });
   const refreshRef = useRef<(() => void) | null>(null);
   const lastRevisionRef = useRef(revision);
+
+  const shouldFallbackPoll = !(checkInRealtimeEnabled && sseStatus === 'live');
+  const shouldFallbackPollRef = useRef(shouldFallbackPoll);
+  const prevFallbackPollRef = useRef(shouldFallbackPoll);
+  useEffect(() => {
+    shouldFallbackPollRef.current = shouldFallbackPoll;
+  }, [shouldFallbackPoll]);
+
+  const fetchImmediate = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const summary = await apiFetch<CheckInProgressView>(
+        `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-ins/progress`,
+        { signal, retryOnTransient: false, timeoutMs: 10_000 },
+      );
+      if (signal?.aborted) return;
+      setState({ summary, error: null });
+    } catch {
+      // Non-blocking background sync preserves previous progress summary.
+    }
+  }, [eventId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,7 +86,7 @@ export function useCheckInProgress(eventId: string, revision: number) {
         inFlight = false;
         const refreshNow = refreshPending;
         refreshPending = false;
-        if (canPoll()) {
+        if (canPoll() && (refreshNow || shouldFallbackPollRef.current)) {
           const delay = Math.max(retryAt - Date.now(), refreshNow ? 0 : POLL_INTERVAL_MS);
           timer = window.setTimeout(refresh, delay);
         }
@@ -85,6 +109,22 @@ export function useCheckInProgress(eventId: string, revision: number) {
       window.removeEventListener('offline', clearTimer);
     };
   }, [eventId]);
+
+  useEffect(() => {
+    const wasPolling = prevFallbackPollRef.current;
+    prevFallbackPollRef.current = shouldFallbackPoll;
+    if (!wasPolling && shouldFallbackPoll) {
+      refreshRef.current?.();
+    }
+  }, [shouldFallbackPoll]);
+
+  useEventStream({
+    module: 'realtime.checkin',
+    topics: eventId ? [`event:${eventId}:checkins`] : [],
+    enabled: Boolean(eventId),
+    onEvent: () => void fetchImmediate(),
+    onResync: () => void fetchImmediate(),
+  });
 
   useEffect(() => {
     if (lastRevisionRef.current === revision) return;

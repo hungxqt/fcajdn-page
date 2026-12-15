@@ -29,7 +29,10 @@ use crate::{
         events::{self, EventStatus},
         speaker_session_feedbacks::{self, AdminSessionFeedbackRow},
     },
-    services::{begin_locking_tx, event_staff},
+    services::{
+        begin_locking_tx, event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     settings::{AppSettings, FeedbackSettings},
 };
 
@@ -335,6 +338,23 @@ pub async fn upsert_event_feedback(
     .await?;
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Analytics,
+        event.pid,
+        format!("event:{}:feedback", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::publish_throttled(
+        ctx,
+        RealtimeModule::Analytics,
+        "admin:analytics",
+        EventAudience::AdminOnly,
+        std::time::Duration::from_secs(3),
+    );
     Ok((saved, inserted))
 }
 
@@ -439,6 +459,7 @@ pub async fn upsert_session_feedback(
         return Err(AppError::NotFound);
     }
 
+    let speaker_user_id = speaker_part.user_id;
     // Validate event status & open window.
     if event_status == EventStatus::Cancelled {
         return Err(AppError::FeedbackUnavailable {
@@ -527,6 +548,29 @@ pub async fn upsert_session_feedback(
     .await?;
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Analytics,
+        event.pid,
+        format!("event:{}:feedback", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::SpeakerProposals,
+        "me:submissions",
+        EventAudience::User(speaker_user_id),
+    );
+    realtime::publish_throttled(
+        ctx,
+        RealtimeModule::Analytics,
+        "admin:analytics",
+        EventAudience::AdminOnly,
+        std::time::Duration::from_secs(3),
+    );
     Ok((saved, submission.pid, inserted))
 }
 

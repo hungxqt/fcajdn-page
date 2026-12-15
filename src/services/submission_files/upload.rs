@@ -19,7 +19,10 @@ use crate::{
             self, FileStatus, NewPendingFileParams, RejectionReason, MAX_DECLARED_SIZE_BYTES,
         },
     },
-    services::begin_locking_tx,
+    services::{
+        begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     settings::AppSettings,
 };
 
@@ -578,12 +581,25 @@ pub async fn complete_upload(
         .await?;
 
     // ADR-022 bait-and-switch defense: promoting a new file resets prior Admin slide-share approval.
+    let prev_shared = sub.speaker_share_slides && sub.admin_share_slides_approved;
+    let prev_public = sub.speaker_allow_public_slides && sub.admin_public_slides_approved;
     let updated_sub = sub
         .into_active_model()
         .reset_admin_slide_sharing(&tx, now_fixed)
         .await?;
 
     tx.commit().await?;
+
+    realtime::notify_submission_changed(ctx, event.pid, &[part.user_id], prev_shared, prev_public);
+    if prev_shared {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::EventResources,
+            event.pid,
+            format!("event:{}:resources", event.pid),
+            EventAudience::Public,
+        );
+    }
 
     tracing::info!(
         file_pid = %promoted.pid,
@@ -676,6 +692,8 @@ pub async fn delete_file(
         .mark_deleted(&tx, now_fixed)
         .await?;
 
+    let prev_shared = sub.speaker_share_slides && sub.admin_share_slides_approved;
+    let prev_public = sub.speaker_allow_public_slides && sub.admin_public_slides_approved;
     let updated_sub = if was_active {
         sub.into_active_model()
             .reset_admin_slide_sharing(&tx, now_fixed)
@@ -687,6 +705,23 @@ pub async fn delete_file(
     };
 
     tx.commit().await?;
+
+    realtime::notify_submission_changed(
+        ctx,
+        event.pid,
+        &[part.user_id],
+        was_active && prev_shared,
+        was_active && prev_public,
+    );
+    if was_active && prev_shared {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::EventResources,
+            event.pid,
+            format!("event:{}:resources", event.pid),
+            EventAudience::Public,
+        );
+    }
 
     tracing::info!(
         file_pid = %f_pid,

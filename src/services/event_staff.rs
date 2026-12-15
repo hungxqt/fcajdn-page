@@ -37,7 +37,10 @@ use crate::{
         events::{self, EventStatus},
         user_avatars::AvatarStatus,
     },
-    services::begin_locking_tx,
+    services::{
+        begin_locking_tx,
+        realtime::{self, ControlSignal, EventAudience, RealtimeModule},
+    },
     settings::AppSettings,
 };
 
@@ -388,6 +391,25 @@ pub async fn assign_or_update_staff(
         .ok_or_else(|| AppError::Internal("hydrated staff item missing".into()))?;
     tx.commit().await?;
 
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        event.pid,
+        format!("event:{}:staff", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "me:staff",
+        EventAudience::User(target_user.id),
+    );
+    realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(target_user.id));
+    realtime::notify_audit_logged(ctx);
+
     tracing::info!(
         event_pid = %event.pid,
         assignment_pid = %item.assignment.pid,
@@ -517,6 +539,25 @@ pub async fn revoke_staff(
         .pop()
         .ok_or_else(|| AppError::Internal("hydrated staff item missing".into()))?;
     tx.commit().await?;
+
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        event.pid,
+        format!("event:{}:staff", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "me:staff",
+        EventAudience::User(target_user.id),
+    );
+    realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(target_user.id));
+    realtime::notify_audit_logged(ctx);
 
     tracing::info!(
         event_pid = %event.pid,

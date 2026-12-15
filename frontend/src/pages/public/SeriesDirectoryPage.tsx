@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, Layers, MapPin } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../../components/ui/Alert';
 import { Badge, Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
@@ -14,19 +15,41 @@ export function SeriesDirectoryPage() {
   const [series, setSeries] = useState<EventSeriesView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
+
+  const loadSeries = useCallback((signal?: AbortSignal, silent = false) => {
+    listPublicSeries(false, signal)
+      .then((res) => {
+        if (!signal?.aborted) {
+          setSeries(res.data);
+          setError(null);
+          hasLoadedRef.current = true;
+        }
+      })
+      .catch((err) => {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          if (!(silent && hasLoadedRef.current)) {
+            setError(getFriendlyErrorMessage(err));
+          }
+        }
+      })
+      .finally(() => {
+        if (!signal?.aborted && !silent) setLoading(false);
+      });
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    listPublicSeries(false, controller.signal)
-      .then((res) => setSeries(res.data))
-      .catch((err) => {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
-          setError(getFriendlyErrorMessage(err));
-        }
-      })
-      .finally(() => setLoading(false));
+    loadSeries(controller.signal, false);
     return () => controller.abort();
-  }, []);
+  }, [loadSeries]);
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:series', 'public:events'],
+    onEvent: () => loadSeries(undefined, true),
+    onResync: () => loadSeries(undefined, true),
+  });
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { ApiError, apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
@@ -86,6 +87,10 @@ export function useAdminRegistrationsQueue() {
   const [overLimitItem, setOverLimitItem] = useState<AdminRegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const reqIdRef = useRef(0);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
   const [eventOptions, setEventOptions] = useState<QueueEvent[]>([]);
   const [eventOptionsFailed, setEventOptionsFailed] = useState(false);
   const [eventDetail, setEventDetail] = useState<QueueEvent | null>(null);
@@ -197,6 +202,68 @@ export function useAdminRegistrationsQueue() {
     Promise.resolve().then(() => void load());
     return () => { reqIdRef.current += 1; };
   }, [load]);
+
+  const reloadSilent = useCallback(async () => {
+    if (!resultRef.current) {
+      await load();
+      return;
+    }
+    const reqId = ++reqIdRef.current;
+    try {
+      const response = await apiFetch<AdminRegistrationListResponse>(
+        '/api/v1/admin/registrations',
+        {
+          query: {
+            ...(eventIdParam ? { event_id: eventIdParam } : {}),
+            status,
+            ...(staleFilterActive && staleHoursValid !== null
+              ? { stale_hours: staleHoursValid }
+              : {}),
+            ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
+            ...(occupation ? { occupation_status: occupation } : {}),
+            ...(experienceBand ? { cloud_experience_band: experienceBand } : {}),
+            ...(hasLinks ? { has_links: hasLinks } : {}),
+            sort,
+            page,
+            page_size: 20,
+          },
+        },
+      );
+      if (reqId !== reqIdRef.current) return;
+      setResult(response);
+      setNowMs(Date.now());
+      setLoadError(null);
+    } catch {
+      // Non-blocking background sync preserves filters, pagination, and bulk selection.
+    }
+  }, [
+    eventIdParam,
+    experienceBand,
+    hasLinks,
+    load,
+    occupation,
+    page,
+    qParam,
+    sort,
+    staleFilterActive,
+    staleHoursValid,
+    status,
+  ]);
+
+  useEventStream({
+    module: 'realtime.review_queue',
+    topics: ['admin:registrations', ...(eventIdParam ? [`event:${eventIdParam}:registrations`] : [])],
+    onEvent: () => void reloadSilent(),
+    onResync: () => void reloadSilent(),
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: eventIdParam ? [`event:${eventIdParam}:detail`] : [],
+    enabled: Boolean(eventIdParam),
+    onEvent: () => void reloadSilent(),
+    onResync: () => void reloadSilent(),
+  });
 
   const updateParam = (patch: Record<string, string | null>) => {
     setSelectedIds([]);

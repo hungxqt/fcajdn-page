@@ -72,6 +72,7 @@ use crate::{
         email_notifications::{self as email_svc, mask_email},
         email_ownership_policies, outbox as outbox_svc,
         rate_limiter::RateLimiter,
+        realtime::{self, EventAudience, RealtimeModule},
     },
     settings::AppSettings,
     views::notifications::AdminEmailView,
@@ -1337,6 +1338,12 @@ async fn dispatch_auth_operational(
     };
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Announcements,
+        "admin:notifications",
+        EventAudience::AdminOnly,
+    );
 
     let args = AuthEmailArgs {
         user_id: user_id_num,
@@ -1528,6 +1535,12 @@ async fn dispatch_event_audience_fanout(
 
     tx.commit().await?;
     outbox_svc::enqueue_after_commit(ctx, outbox_id).await;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Announcements,
+        "admin:notifications",
+        EventAudience::AdminOnly,
+    );
 
     Ok(json!({
         "kind": "fanout_queued",
@@ -2061,6 +2074,12 @@ async fn dispatch_single_recipient_notification(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Announcements,
+        "admin:notifications",
+        EventAudience::AdminOnly,
+    );
     if let Err(err) = email_svc::enqueue(ctx, email_row.id).await {
         tracing::warn!(
             email_notification_id = email_row.id,
@@ -2541,6 +2560,12 @@ pub async fn resend_notification(
     validate_existing_row_eligibility(&tx, &row, &user, event_opt.as_ref()).await?;
     let updated = reset_locked_email_row_in_tx(&tx, &settings, row, &user.email).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Announcements,
+        "admin:notifications",
+        EventAudience::AdminOnly,
+    );
 
     if let Err(err) = email_svc::enqueue(ctx, updated.id).await {
         tracing::warn!(

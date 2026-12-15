@@ -2,6 +2,7 @@ import { Check, X } from 'lucide-react';
 import { BatchReviewModal } from '../../../components/admin/BatchReviewModal';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
+import { LiveStatusBadge } from '../../../components/ui/LiveStatusBadge';
 import { Modal } from '../../../components/ui/Modal';
 import { QueueFilters } from './QueueFilters';
 import { QueueTable } from './QueueTable';
@@ -34,7 +35,10 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     <div className="flex min-w-0 flex-col gap-4">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Attendee review queue</h1>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <h1 className="page-title">Attendee review queue</h1>
+            <LiveStatusBadge module="realtime.review_queue" showWhenPaused={false} />
+          </div>
           <p className="page-subtitle">
             Review applications and choose who attends.
           </p>

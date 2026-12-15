@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { MemberActivityTimeline } from '../../components/members/MemberActivityTimeline';
 import { MemberProfileHeader } from '../../components/members/MemberProfileHeader';
 import { ShareCardDialog } from '../../components/share/ShareCardDialog';
@@ -20,6 +21,10 @@ export function MemberProfilePage() {
   const [notFound, setNotFound] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(null);
+  const profileRef = useRef(profile);
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
 
   const pageTitle = profile
     ? `Member: ${profile.name}`
@@ -29,27 +34,32 @@ export function MemberProfilePage() {
   useDocumentTitle(pageTitle, { fallbackTitle: 'Member profile' });
 
   const loadProfile = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       if (!memberId) {
         setNotFound(true);
         setLoading(false);
         return;
       }
-      setNotFound(false);
-      setLoadError(null);
+      const skipSpinner = silent && profileRef.current !== null;
+      if (!skipSpinner) {
+        setNotFound(false);
+        setLoadError(null);
+      }
       try {
         const res = await getPublicMemberProfile(memberId, { signal });
         if (signal?.aborted) return;
         setProfile(res);
+        setNotFound(false);
+        setLoadError(null);
       } catch (err) {
         if (signal?.aborted) return;
         if (err instanceof ApiError && err.status === 404) {
           setNotFound(true);
-        } else {
+        } else if (!skipSpinner) {
           setLoadError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -65,6 +75,16 @@ export function MemberProfilePage() {
     });
     return () => controller.abort();
   }, [loadProfile]);
+
+  const resolvedMemberId = profile?.id ?? memberId ?? '';
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: resolvedMemberId ? [`member:${resolvedMemberId}`] : [],
+    enabled: Boolean(resolvedMemberId),
+    onEvent: () => void loadProfile(undefined, true),
+    onResync: () => void loadProfile(undefined, true),
+  });
 
   if (loading) {
     return (

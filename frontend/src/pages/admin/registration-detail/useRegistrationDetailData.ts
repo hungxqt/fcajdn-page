@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import type { AdminRegistrationView } from '../../../types/api';
@@ -23,26 +24,52 @@ export function useRegistrationDetailData() {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [confirmOverLimit, setConfirmOverLimit] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const regRef = useRef(registration);
+  useEffect(() => {
+    regRef.current = registration;
+  }, [registration]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (silent = false) => {
     if (!registrationId) return;
     await Promise.resolve();
-    setLoading(true);
-    setLoadError(null);
+    const skipSpinner = silent && regRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       const response = await apiFetch<AdminRegistrationView>(`/api/v1/admin/registrations/${encodeURIComponent(registrationId)}`);
       setRegistration(response);
+      setLoadError(null);
       setNowMs(Date.now());
     } catch (error) {
-      setLoadError(getFriendlyErrorMessage(error));
+      if (!skipSpinner) setLoadError(getFriendlyErrorMessage(error));
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [registrationId]);
 
   useEffect(() => {
     Promise.resolve().then(() => void load());
   }, [load]);
+
+  const regEventId = registration?.event?.id ?? null;
+
+  useEventStream({
+    module: 'realtime.review_queue',
+    topics: ['admin:registrations', ...(regEventId ? [`event:${regEventId}:registrations`] : [])],
+    enabled: Boolean(registrationId),
+    onEvent: () => void load(true),
+    onResync: () => void load(true),
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: regEventId ? [`event:${regEventId}:detail`] : [],
+    enabled: Boolean(regEventId),
+    onEvent: () => void load(true),
+    onResync: () => void load(true),
+  });
 
   return {
     user, registrationId, registration, setRegistration, loading, loadError, approveNote, setApproveNote,

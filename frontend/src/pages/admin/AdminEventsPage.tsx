@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import { useEventStream } from "../../hooks/useEventStream";
 import {
   AdminFilterBar,
   AdminFilterField,
@@ -88,6 +89,11 @@ export function AdminEventsPage() {
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
+  const silentControllerRef = useRef<AbortController | null>(null);
 
   if (qParam !== syncedQParam) {
     setSyncedQParam(qParam);
@@ -150,8 +156,59 @@ export function AdminEventsPage() {
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      silentControllerRef.current?.abort();
+    };
   }, [status, sort, page, qParam, refreshKey]);
+
+  const reloadSilent = useCallback(() => {
+    if (!resultRef.current) {
+      setRefreshKey((k) => k + 1);
+      return;
+    }
+    silentControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentControllerRef.current = controller;
+    apiFetch<ListResponse<AdminEventSummaryView>>("/api/v1/admin/events", {
+      query: {
+        status: status === "all" ? undefined : status,
+        sort,
+        q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
+        page,
+        page_size: 20,
+      },
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setResult(res);
+          setErrorMsg(null);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+      })
+      .finally(() => {
+        if (silentControllerRef.current === controller) {
+          silentControllerRef.current = null;
+        }
+      });
+  }, [page, qParam, sort, status]);
+
+  useEventStream({
+    module: "realtime.admin_dashboard",
+    topics: ["admin:events"],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
+
+  useEventStream({
+    module: "realtime.public_events",
+    topics: ["public:events"],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);

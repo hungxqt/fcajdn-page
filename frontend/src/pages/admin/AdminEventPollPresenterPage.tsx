@@ -11,12 +11,13 @@ import {
   Users,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
+import { LiveStatusBadge } from '../../components/ui/LiveStatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -46,6 +47,15 @@ export function AdminEventPollPresenterPage() {
 
   const getIntervalMs = useCallback(() => 3_000, []);
 
+  const realtimeConfig = useMemo(
+    () => ({
+      module: 'realtime.live_qa' as const,
+      topics: [`event:${eventId}:polls`],
+      fallbackOnlyWhenRealtimeEnabled: true,
+    }),
+    [eventId],
+  );
+
   const { data, loading, error, isReconnecting, refresh } =
     useConditionalPoll<AdminEventPollsOverviewView>({
       enabled: Boolean(eventId),
@@ -53,6 +63,7 @@ export function AdminEventPollPresenterPage() {
       getIntervalMs,
       jitterMs: 250,
       resetKey: eventId,
+      realtime: realtimeConfig,
     });
 
   useDocumentTitle(
@@ -225,8 +236,9 @@ export function AdminEventPollPresenterPage() {
             <Link to={exitHref}>Exit</Link>
           </Button>
           <div>
-            <div className="text-xs uppercase tracking-wider text-text-subtle">
-              Live Polls Stage
+            <div className="ui-flex ui-items-center ui-gap-2 text-xs uppercase tracking-wider text-text-subtle">
+              <span>Live Polls Stage</span>
+              <LiveStatusBadge module="realtime.live_qa" showWhenPaused={false} />
             </div>
             <div className="text-base font-semibold text-text-inverse">
               {data?.event_title ?? 'Event'}

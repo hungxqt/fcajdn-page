@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { HandHeart, Undo2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -60,6 +61,13 @@ export function MyVolunteerAssignmentsSection({ nowMs }: MyVolunteerAssignmentsS
     });
     return () => controller.abort();
   }, [loadAssignments]);
+
+  useEventStream({
+    module: 'realtime.volunteers',
+    topics: ['me:volunteers'],
+    onEvent: () => void loadAssignments(),
+    onResync: () => void loadAssignments(),
+  });
 
   if (!loaded || assignments.length === 0) {
     return null;

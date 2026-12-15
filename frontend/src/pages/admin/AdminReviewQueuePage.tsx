@@ -11,7 +11,9 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { NativeSelect } from '../../components/ui/NativeSelect';
+import { LiveStatusBadge } from '../../components/ui/LiveStatusBadge';
 import { StatusBadge } from '../../components/ui/status-badge';
+import { useEventStream } from '../../hooks/useEventStream';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { computeEffectiveSubmissionStatus, formatEventDateTime, submissionStatusLabel } from '../../lib/format';
@@ -63,6 +65,11 @@ export function AdminReviewQueuePage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const focusAfterPage = useRef<number | null>(null);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
+  const silentControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -100,8 +107,50 @@ export function AdminReviewQueuePage() {
       .then((response) => { if (response && !controller.signal.aborted) setResult(response); })
       .catch((error) => { if (!(error instanceof DOMException && error.name === 'AbortError') && !controller.signal.aborted) setErrorMsg(getFriendlyErrorMessage(error)); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      silentControllerRef.current?.abort();
+    };
   }, [eventId, page, qParam, sort, status]);
+
+  const reloadSilent = useCallback(() => {
+    silentControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentControllerRef.current = controller;
+    void apiFetch<ListResponse<AdminSpeakerSubmissionSummaryView>>('/api/v1/admin/speaker-submissions', {
+      query: {
+        event_id: eventId || undefined,
+        reviewable: status === 'can_review' ? true : undefined,
+        status: status === 'all' || status === 'can_review' ? undefined : status,
+        q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
+        sort,
+        page,
+        page_size: 20,
+      },
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (!controller.signal.aborted) {
+          setResult(response);
+          setErrorMsg(null);
+        }
+      })
+      .catch(() => {
+        // Ignore silent background sync errors.
+      })
+      .finally(() => {
+        if (silentControllerRef.current === controller) {
+          silentControllerRef.current = null;
+        }
+      });
+  }, [eventId, page, qParam, sort, status]);
+
+  useEventStream({
+    module: 'realtime.review_queue',
+    topics: ['admin:submissions', ...(eventId ? [`event:${eventId}:submissions`] : [])],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
 
   useEffect(() => {
     if (loading || result?.meta.page !== page || focusAfterPage.current !== page) return;
@@ -155,9 +204,12 @@ export function AdminReviewQueuePage() {
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
       <header>
-        <h1 ref={headingRef} tabIndex={-1} className="page-title scroll-mt-24 focus-visible:shadow-focus">
-          Speaker review queue
-        </h1>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+          <h1 ref={headingRef} tabIndex={-1} className="page-title scroll-mt-24 focus-visible:shadow-focus">
+            Speaker review queue
+          </h1>
+          <LiveStatusBadge module="realtime.review_queue" showWhenPaused={false} />
+        </div>
         <p className="page-subtitle">Review speaker proposals by event, view attached slides, and respond to applicants.</p>
       </header>
       <Card compact>

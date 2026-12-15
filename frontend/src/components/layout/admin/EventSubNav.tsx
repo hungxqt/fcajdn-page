@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { useEventStream } from '@/hooks/useEventStream';
 import { apiFetch } from '@/lib/api';
 import type { EventView } from '@/types/api';
 import { cn } from '@/lib/utils';
@@ -21,19 +22,36 @@ function EventPageLinks({ eventId, currentKey, search }: {
   const [title, setTitle] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
 
+  const loadTitle = useCallback(
+    (signal?: AbortSignal) => {
+      apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
+        signal,
+      })
+        .then((event) => {
+          if (!signal?.aborted) {
+            setTitle(event.title);
+            setLoadError(false);
+          }
+        })
+        .catch(() => {
+          if (!signal?.aborted) setLoadError(true);
+        });
+    },
+    [eventId],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
-
-    apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
-      signal: controller.signal,
-    })
-      .then((event) => setTitle(event.title))
-      .catch(() => {
-        if (!controller.signal.aborted) setLoadError(true);
-      });
-
+    loadTitle(controller.signal);
     return () => controller.abort();
-  }, [eventId]);
+  }, [loadTitle]);
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:detail`],
+    onEvent: () => loadTitle(),
+    onResync: () => loadTitle(),
+  });
 
   const items = [
     { key: 'event-details', label: 'Event details', path: `/admin/events/${encodeURIComponent(eventId)}` },

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { HorizontalDistributionList } from '../../components/analytics/HorizontalDistributionList';
 import { ImpactMetricTile } from '../../components/analytics/ImpactMetricTile';
 import { PeriodTrendChart } from '../../components/analytics/PeriodTrendChart';
@@ -49,6 +50,10 @@ export function CommunityImpactPage() {
   const [data, setData] = useState<PublicCommunityImpactView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const heroHeadingId = useId();
   const trendHeadingId = useId();
@@ -57,26 +62,35 @@ export function CommunityImpactPage() {
   const seriesCaptionId = useId();
   const tagsHeadingId = useId();
 
-  const loadImpact = useCallback(async (signal?: AbortSignal) => {
-    await Promise.resolve();
-    if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await getPublicCommunityImpact({
-        window: windowFilter,
-        granularity,
-        signal,
-      });
-      setData(result);
-    } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
-        setError(getFriendlyErrorMessage(err));
+  const loadImpact = useCallback(
+    async (signal?: AbortSignal, silent = false) => {
+      await Promise.resolve();
+      if (signal?.aborted) return;
+      const skipSpinner = silent && dataRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setError(null);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [windowFilter, granularity]);
+      try {
+        const result = await getPublicCommunityImpact({
+          window: windowFilter,
+          granularity,
+          signal,
+        });
+        if (!signal?.aborted) {
+          setData(result);
+          setError(null);
+        }
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
+          setError(getFriendlyErrorMessage(err));
+        }
+      } finally {
+        if (!skipSpinner) setLoading(false);
+      }
+    },
+    [windowFilter, granularity],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -87,6 +101,13 @@ export function CommunityImpactPage() {
     });
     return () => controller.abort();
   }, [loadImpact]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['community:impact'],
+    onEvent: () => void loadImpact(undefined, true),
+    onResync: () => void loadImpact(undefined, true),
+  });
 
   const timelineData =
     data?.timeline.map((point) => ({

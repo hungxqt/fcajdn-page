@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Check, Share2, Sparkles } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Card';
@@ -41,11 +42,18 @@ function EventPhotoGalleryInner({
   const [takedownPhoto, setTakedownPhoto] = useState<EventPhotoItemView | null>(null);
   const [takedownNotice, setTakedownNotice] = useState<string | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const galleryRef = useRef(gallery);
+  useEffect(() => {
+    galleryRef.current = gallery;
+  }, [gallery]);
 
   const loadPhotos = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && galleryRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const res = await getPublicEventPhotos(
           eventId,
@@ -54,6 +62,7 @@ function EventPhotoGalleryInner({
         );
         if (signal?.aborted) return;
         setGallery(res);
+        setError(null);
         setHiddenOrNotFound(false);
         if (res.total > 0) {
           setKnownNonEmptyAlbum(true);
@@ -65,17 +74,24 @@ function EventPhotoGalleryInner({
           setGallery(null);
           setHiddenOrNotFound(true);
           setKnownNonEmptyAlbum(false);
-        } else {
+        } else if (!skipSpinner) {
           setError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
     },
     [eventId, featuredOnly, page],
   );
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: [`event:${eventId}:photos`],
+    onEvent: () => void loadPhotos(undefined, true),
+    onResync: () => void loadPhotos(undefined, true),
+  });
 
   useEffect(() => {
     const controller = new AbortController();

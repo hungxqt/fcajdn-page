@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, CalendarPlus, List, RotateCcw, Search } from 'lucide-react';
 import { apiFetch, buildPublicCalendarFeedUrl } from '@/lib/api';
@@ -8,6 +8,7 @@ import { hasMinSearchTermLength, replaceControlCharsWithSpace } from '@/lib/sear
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type { EventSeriesSummaryView, EventSummaryView, ListResponse, LocationType } from '@/types/api';
 import { useOptionalAuth } from '@/context/AuthContext';
+import { useEventStream } from '@/hooks/useEventStream';
 import { RecommendedEventsSection } from '@/components/events/RecommendedEventsSection';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -112,6 +113,7 @@ export function EventsDiscoveryPage() {
 
   const [list, setList] = useState<LoadedList | null>(null);
   const listRef = useRef<LoadedList | null>(null);
+  const silentControllerRef = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -181,6 +183,56 @@ export function EventsDiscoveryPage() {
       });
     return () => controller.abort();
   }, [apiQuery, page, retry, view]);
+
+  const reloadListSilent = useCallback(async () => {
+    if (view === 'calendar') return;
+    const key = `${apiQuery}\u0000${retry}`;
+    const pagesToFetch = Math.max(1, listRef.current?.key === key ? listRef.current.loadedPages : page);
+    silentControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentControllerRef.current = controller;
+    try {
+      const pages: EventSummaryView[][] = [];
+      let meta: ListResponse<EventSummaryView>['meta'] | null = null;
+      let loadedPages = 0;
+      for (let p = 1; p <= pagesToFetch; p += 1) {
+        const response = await apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
+          query: {
+            status: 'all',
+            page: p,
+            page_size: LIST_PAGE_SIZE,
+            sort: '-starts_at',
+            q: apiQuery || undefined,
+          },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        pages.push(response.data);
+        meta = response.meta;
+        loadedPages = p;
+        if (response.meta.page >= response.meta.total_pages) break;
+      }
+      const nextState: LoadedList = { key, pages, meta, loadedPages };
+      listRef.current = nextState;
+      setList(nextState);
+    } catch (reason: unknown) {
+      if (reason instanceof DOMException && reason.name === 'AbortError') return;
+    } finally {
+      if (silentControllerRef.current === controller) {
+        silentControllerRef.current = null;
+      }
+    }
+  }, [apiQuery, page, retry, view]);
+
+  useEffect(() => () => silentControllerRef.current?.abort(), []);
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:events'],
+    enabled: view !== 'calendar',
+    onEvent: () => void reloadListSilent(),
+    onResync: () => void reloadListSilent(),
+  });
 
   // Show only up to the page in the URL, so Back to a smaller `page` shows fewer rows (cached pages
   // beyond it come back on Forward without a new request).

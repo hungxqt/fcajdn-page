@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CheckCheck, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { emitNotificationsChanged } from '../../lib/notificationEvents';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Alert } from '../../components/ui/Alert';
@@ -38,11 +39,18 @@ export function NotificationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyAll, setBusyAll] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
 
   const load = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && resultRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const res = await listMyNotifications({
           unread_only: unreadOnly,
@@ -52,15 +60,16 @@ export function NotificationsPage() {
         });
         if (!signal?.aborted) {
           setResult(res);
+          setError(null);
           emitNotificationsChanged(res.unread_count);
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -77,6 +86,13 @@ export function NotificationsPage() {
     });
     return () => controller.abort();
   }, [load]);
+
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: ['me:notifications'],
+    onEvent: () => void load(undefined, true),
+    onResync: () => void load(undefined, true),
+  });
 
   const handleMarkRead = async (item: UserNotificationView) => {
     if (item.read) return;

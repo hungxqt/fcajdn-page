@@ -174,7 +174,7 @@ async fn handle_cors(State(ctx): State<Arc<AppContext>>, req: Request, next: Nex
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
                 HeaderValue::from_static(
-                    "Content-Type, X-CSRF-Token, X-Step-Up-Token, X-Login-Attempt-Id, X-Auth-Attempt, If-Match, If-None-Match, Upload-Attempt-ID",
+                    "Content-Type, X-CSRF-Token, X-Step-Up-Token, X-Login-Attempt-Id, X-Auth-Attempt, If-Match, If-None-Match, Upload-Attempt-ID, Last-Event-ID",
                 ),
             );
             r.headers_mut().insert(
@@ -585,6 +585,8 @@ pub(crate) async fn is_kiosk_locked_request_allowed<C: sea_orm::ConnectionTrait>
             | (&Method::GET, "/api/v1/auth/csrf")
             | (&Method::POST, "/api/v1/auth/logout")
             | (&Method::POST, "/api/v1/auth/renew")
+            | (&Method::GET, "/api/v1/config/realtime")
+            | (&Method::GET, "/api/v1/events/stream")
     ) {
         return Ok(true);
     }

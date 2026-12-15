@@ -28,6 +28,7 @@ pub mod lucky_draw;
 pub mod members;
 pub mod networking_directory;
 pub mod notifications;
+pub mod realtime;
 pub mod recaps;
 pub mod recommendations;
 pub mod registrations;

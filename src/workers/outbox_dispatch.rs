@@ -6,7 +6,7 @@ use std::{future::Future, time::Duration};
 
 use async_trait::async_trait;
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker, Error, Result};
-use sea_orm::DbErr;
+use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -261,6 +261,29 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
                 Ok(())
             }
             Ok(_) => {
+                if matches!(outcome, Outcome::Complete) {
+                    let user_ids: Vec<i64> = db
+                        .query_all_raw(Statement::from_sql_and_values(
+                            DbBackend::Postgres,
+                            "SELECT DISTINCT user_id FROM user_notifications WHERE outbox_event_id = $1::bigint",
+                            vec![id.into()],
+                        ))
+                        .await
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|row| row.try_get::<i64>("", "user_id").ok())
+                        .collect();
+                    crate::services::realtime::notify_user_notifications_created(
+                        &self.ctx, &user_ids,
+                    );
+                    crate::services::realtime::publish_throttled(
+                        &self.ctx,
+                        crate::services::realtime::RealtimeModule::Announcements,
+                        "admin:notifications",
+                        crate::services::realtime::EventAudience::AdminOnly,
+                        std::time::Duration::from_secs(2),
+                    );
+                }
                 log_run(id, Some(&claimed), label, error, started);
                 Ok(())
             }

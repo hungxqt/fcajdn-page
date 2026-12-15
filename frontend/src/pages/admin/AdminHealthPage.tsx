@@ -5,6 +5,8 @@ import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Badge, Card } from "../../components/ui/Card";
 import { LoadingState } from "../../components/ui/Feedback";
+import { LiveStatusBadge } from "../../components/ui/LiveStatusBadge";
+import { useEventStream } from "../../hooks/useEventStream";
 import { getAdminOpsHealth } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
 import { formatEventDateTime } from "../../lib/format";
@@ -234,9 +236,13 @@ export function AdminHealthPage() {
 
   const reqSeqRef = useRef(0);
   const activeControllerRef = useRef<AbortController | null>(null);
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const loadHealth = useCallback(
-    async (externalSignal?: AbortSignal, isManualRefresh = false) => {
+    async (externalSignal?: AbortSignal, isManualRefresh = false, silent = false) => {
       activeControllerRef.current?.abort();
       const controller = new AbortController();
       activeControllerRef.current = controller;
@@ -247,32 +253,36 @@ export function AdminHealthPage() {
       });
 
       const reqId = ++reqSeqRef.current;
+      const skipSpinner = silent && dataRef.current !== null;
 
       try {
         await Promise.resolve();
         if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
 
-        if (isManualRefresh) {
-          setRefreshing(true);
-        } else {
-          setLoading(true);
+        if (!skipSpinner) {
+          if (isManualRefresh) {
+            setRefreshing(true);
+          } else {
+            setLoading(true);
+          }
+          setErrorMsg(null);
         }
-        setErrorMsg(null);
 
         const res = await getAdminOpsHealth(controller.signal);
         if (controller.signal.aborted || reqId !== reqSeqRef.current) {
           return;
         }
         setData(res);
+        setErrorMsg(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (controller.signal.aborted || reqId !== reqSeqRef.current) {
           return;
         }
-        setErrorMsg(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setErrorMsg(getFriendlyErrorMessage(err));
       } finally {
         externalSignal?.removeEventListener("abort", onExternalAbort);
-        if (!controller.signal.aborted && reqId === reqSeqRef.current) {
+        if (!controller.signal.aborted && reqId === reqSeqRef.current && !skipSpinner) {
           setLoading(false);
           setRefreshing(false);
         }
@@ -295,6 +305,13 @@ export function AdminHealthPage() {
       controller.abort();
     };
   }, [loadHealth]);
+
+  useEventStream({
+    module: "realtime.admin_dashboard",
+    topics: ["admin:health"],
+    onEvent: () => void loadHealth(undefined, false, true),
+    onResync: () => void loadHealth(undefined, false, true),
+  });
 
   if (loading && !data) {
     return <LoadingState label="Checking system status..." />;
@@ -383,9 +400,12 @@ export function AdminHealthPage() {
     <div className="ui-flex-col ui-gap-6 min-w-0">
       <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div>
-          <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
-            System status
-          </h1>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+              System status
+            </h1>
+            <LiveStatusBadge module="realtime.admin_dashboard" showWhenPaused={false} />
+          </div>
           <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted tabular-nums">
             Last checked:{" "}
             <strong>{formatEventDateTime(data.generated_at)}</strong>

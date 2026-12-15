@@ -29,6 +29,7 @@ import { AdminEventFeedbackTab } from "../../../components/feedback/AdminEventFe
 import { CuratedRegistrationControls } from "./CuratedRegistrationControls";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
+import { LiveStatusBadge } from "../../../components/ui/LiveStatusBadge";
 import { AdminEventSectionNav } from "./AdminEventSectionNav";
 import { getVisibleEventSectionGroups } from "./eventSectionGroups";
 
@@ -120,9 +121,12 @@ export function AdminEventDetailView({
   return (
     <AdminPage className="gap-3! sm:gap-4!">
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-        <Button asChild variant="outline" size="sm">
-          <Link to="/admin/events">← Admin events</Link>
-        </Button>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/admin/events">← Admin events</Link>
+          </Button>
+          <LiveStatusBadge showWhenPaused={false} />
+        </div>
         <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
           <Button asChild variant="outline" size="sm">
             <Link

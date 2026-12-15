@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use loco_rs::app::AppContext;
 
 use crate::{
-    authz::Actor,
+    authz::{Actor, EventStaffRole},
     errors::AppError,
     models::{
         event_agenda_items::{
@@ -16,7 +16,10 @@ use crate::{
         },
         events::{EventStatus, Model},
     },
-    services::begin_locking_tx,
+    services::{
+        begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
 };
 
 use super::{
@@ -149,6 +152,28 @@ pub async fn replace_agenda(
     let items = validate_items(&guarded.event, items)?;
     let saved = AgendaItem::replace_for_event(&tx, guarded.event.id, items).await?;
     tx.commit().await?;
+    let audience = if guarded.status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid: guarded.event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        guarded.event.pid,
+        format!("event:{}:schedule", guarded.event.pid),
+        audience.clone(),
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        guarded.event.pid,
+        format!("event:{}:detail", guarded.event.pid),
+        audience,
+    );
     Ok(saved)
 }
 

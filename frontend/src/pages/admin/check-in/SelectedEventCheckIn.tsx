@@ -18,6 +18,7 @@ import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Checkbox } from '../../../components/ui/Checkbox';
 import { LoadingState } from '../../../components/ui/Feedback';
+import { LiveStatusBadge } from '../../../components/ui/LiveStatusBadge';
 import { Toggle } from '../../../components/ui/Toggle';
 import { CheckInResult } from '../../../components/check-in/CheckInResult';
 import { QrScannerPanel } from '../../../components/check-in/QrScannerPanel';
@@ -152,6 +153,7 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
             <div className="min-w-0">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <Badge tone={eventStatusBadgeTone(selectedEvent.status)}>{eventStatusLabel(selectedEvent.status)}</Badge>
+                <LiveStatusBadge module="realtime.checkin" showWhenPaused={false} />
                 {isOffline ? (
                   <Badge tone="outline">
                     <CloudOff className="size-3.5" aria-hidden="true" />

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { LoadingState } from '../ui/Feedback';
 import { AttributionFunnelSection } from './AttributionFunnelSection';
@@ -16,21 +17,31 @@ export function AdminEventAttributionTab({ event, isGlobalAdmin }: AdminEventAtt
   const [overview, setOverview] = useState<EventAttributionOverviewView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const overviewRef = useRef(overview);
+  useEffect(() => {
+    overviewRef.current = overview;
+  }, [overview]);
 
-  const loadAttribution = useCallback(async (signal?: AbortSignal) => {
+  const loadAttribution = useCallback(async (signal?: AbortSignal, silent = false) => {
     await Promise.resolve();
     if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && overviewRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const data = await getAdminEventAttribution(event.id, signal);
-      setOverview(data);
+      if (!signal?.aborted) {
+        setOverview(data);
+        setError(null);
+      }
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [event.id]);
 
@@ -43,6 +54,13 @@ export function AdminEventAttributionTab({ event, isGlobalAdmin }: AdminEventAtt
     });
     return () => controller.abort();
   }, [loadAttribution]);
+
+  useEventStream({
+    module: 'realtime.analytics',
+    topics: [`event:${event.id}:attribution`],
+    onEvent: () => void loadAttribution(undefined, true),
+    onResync: () => void loadAttribution(undefined, true),
+  });
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-5">

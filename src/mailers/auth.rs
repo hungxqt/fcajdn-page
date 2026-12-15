@@ -260,6 +260,7 @@ mod tests {
             step_up: Default::default(),
             chatops: Default::default(),
             community_impact: Default::default(),
+            realtime: Default::default(),
         }
     }
 

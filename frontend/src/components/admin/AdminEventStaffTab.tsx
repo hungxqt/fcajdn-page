@@ -1,6 +1,7 @@
 import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -62,11 +63,18 @@ export function AdminEventStaffTab({ eventId, canAssign = true }: { eventId: str
 
   const [revokeTarget, setRevokeTarget] = useState<AdminEventStaffView | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
 
   const loadStaff = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && resultRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await listAdminEventStaff(eventId, {
           status: statusFilter,
@@ -76,14 +84,15 @@ export function AdminEventStaffTab({ eventId, canAssign = true }: { eventId: str
         });
         if (!signal?.aborted) {
           setResult(res);
+          setLoadError(null);
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoadError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -100,6 +109,13 @@ export function AdminEventStaffTab({ eventId, canAssign = true }: { eventId: str
     });
     return () => controller.abort();
   }, [loadStaff]);
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: [`event:${eventId}:staff`],
+    onEvent: () => void loadStaff(undefined, true),
+    onResync: () => void loadStaff(undefined, true),
+  });
 
   const handleAssign = async (e: FormEvent) => {
     e.preventDefault();

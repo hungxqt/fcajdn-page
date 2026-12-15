@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../../hooks/useEventStream';
 import {
   AlertTriangle,
   ArrowDown,
@@ -124,21 +125,29 @@ export function AdminEventPrepTab({
   const [deleting, setDeleting] = useState(false);
 
   const isReadOnly = eventStatus === 'cancelled';
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const loadChecklist = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && dataRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await getAdminEventPrepChecklist(eventId, signal);
         if (signal?.aborted) return;
         setData(res);
+        setLoadError(null);
         onSummaryChange?.(res.summary);
       } catch (err) {
         if (signal?.aborted) return;
-        setLoadError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -155,6 +164,13 @@ export function AdminEventPrepTab({
     });
     return () => controller.abort();
   }, [loadChecklist]);
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: [`event:${eventId}:prep`],
+    onEvent: () => void loadChecklist(undefined, true),
+    onResync: () => void loadChecklist(undefined, true),
+  });
 
   const applyTaskPatchToState = useCallback(
     (updatedTask: PrepTaskView) => {

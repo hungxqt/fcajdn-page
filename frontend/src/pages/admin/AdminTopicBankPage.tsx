@@ -1,5 +1,6 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   AdminFilterBar,
   AdminFilterField,
@@ -111,6 +112,7 @@ export function AdminTopicBankPage() {
   const [speakerItems, setSpeakerItems] = useState<AdminTopicSpeakerInterestView[]>([]);
   const [speakersLoading, setSpeakersLoading] = useState(false);
   const [speakersError, setSpeakersError] = useState<string | null>(null);
+  const silentControllerRef = useRef<AbortController | null>(null);
 
   const current = listState?.key === listKey ? listState : undefined;
 
@@ -139,8 +141,45 @@ export function AdminTopicBankPage() {
       .catch((err: unknown) => {
         if (!signal.aborted) setListState({ key: listKey, error: getFriendlyErrorMessage(err) });
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      silentControllerRef.current?.abort();
+    };
   }, [listKey, page, query, refresh, setSearchParams, sort, status]);
+
+  const reloadSilent = useCallback(() => {
+    silentControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentControllerRef.current = controller;
+    void listAdminTopicRequests({
+      status,
+      q: query || undefined,
+      sort,
+      page,
+      page_size: PAGE_SIZE,
+      signal: controller.signal,
+    })
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setListState({ key: listKey, result });
+        }
+      })
+      .catch(() => {
+        // Ignore silent background sync errors.
+      })
+      .finally(() => {
+        if (silentControllerRef.current === controller) {
+          silentControllerRef.current = null;
+        }
+      });
+  }, [listKey, page, query, sort, status]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['public:topics'],
+    onEvent: reloadSilent,
+    onResync: reloadSilent,
+  });
 
   useEffect(() => {
     if (!detailsTopic) return;

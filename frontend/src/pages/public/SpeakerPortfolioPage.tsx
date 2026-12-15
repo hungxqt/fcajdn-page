@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Calendar, Clock, Code2, Download, ExternalLink, FileText, MapPin, Mic, Video } from 'lucide-react';
 import { PublicSpeakerAvatar } from '../../components/speakers/PublicSpeakerAvatar';
 import { Alert } from '../../components/ui/Alert';
@@ -29,6 +30,10 @@ export function SpeakerPortfolioPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const portfolioRef = useRef(portfolio);
+  useEffect(() => {
+    portfolioRef.current = portfolio;
+  }, [portfolio]);
 
   const pageTitle = portfolio
     ? `Speaker: ${portfolio.speaker.name}`
@@ -39,35 +44,65 @@ export function SpeakerPortfolioPage() {
         : null;
   useDocumentTitle(pageTitle, { fallbackTitle: 'Speaker portfolio' });
 
-  useEffect(() => {
-    if (!speakerId) return;
-    const controller = new AbortController();
-    let active = true;
-    Promise.resolve().then(async () => {
-      if (!active) return;
-      setLoading(true);
-      setNotFound(false);
-      setLoadError(null);
+  const loadPortfolio = useCallback(
+    async (signal?: AbortSignal, silent = false) => {
+      if (!speakerId) return;
+      const skipSpinner = silent && portfolioRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setNotFound(false);
+        setLoadError(null);
+      }
       try {
-        const res = await getSpeakerPortfolio(speakerId, controller.signal);
-        if (!active) return;
+        const res = await getSpeakerPortfolio(speakerId, signal);
+        if (signal?.aborted) return;
         setPortfolio(res);
+        setNotFound(false);
+        setLoadError(null);
       } catch (err) {
-        if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
+        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
         if (err instanceof ApiError && err.status === 404) {
           setNotFound(true);
-        } else {
+        } else if (!skipSpinner) {
           setLoadError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (active) setLoading(false);
+        if (!signal?.aborted && !skipSpinner) setLoading(false);
+      }
+    },
+    [speakerId],
+  );
+
+  useEffect(() => {
+    if (!speakerId) return;
+    const controller = new AbortController();
+    void Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadPortfolio(controller.signal, false);
       }
     });
     return () => {
-      active = false;
       controller.abort();
     };
-  }, [speakerId]);
+  }, [speakerId, loadPortfolio]);
+
+  const resolvedSpeakerId = portfolio?.speaker?.id ?? speakerId ?? '';
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: resolvedSpeakerId ? [`member:${resolvedSpeakerId}`] : [],
+    enabled: Boolean(resolvedSpeakerId),
+    onEvent: () => void loadPortfolio(undefined, true),
+    onResync: () => void loadPortfolio(undefined, true),
+  });
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:events'],
+    enabled: Boolean(resolvedSpeakerId),
+    onEvent: () => void loadPortfolio(undefined, true),
+    onResync: () => void loadPortfolio(undefined, true),
+  });
 
   const handleDownloadSlide = async (eventId: string, submissionId: string) => {
     setDownloadingId(submissionId);

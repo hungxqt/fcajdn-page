@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Calendar, ClipboardCheck, MapPin, QrCode, Search, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -32,6 +33,10 @@ export function MyStaffEventsPage() {
   const [result, setResult] = useState<ListResponse<StaffEventSummaryView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const resultRef = useRef(result);
+  useEffect(() => {
+    resultRef.current = result;
+  }, [result]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -42,9 +47,12 @@ export function MyStaffEventsPage() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (signal?: AbortSignal, silent = false) => {
+    const skipSpinner = silent && resultRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await listMyStaffEvents({
         status: statusFilter === 'all' ? undefined : statusFilter,
@@ -56,14 +64,15 @@ export function MyStaffEventsPage() {
       });
       if (!signal?.aborted) {
         setResult(res);
+        setError(null);
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (!signal?.aborted) {
+      if (!signal?.aborted && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && !skipSpinner) {
         setLoading(false);
       }
     }
@@ -78,6 +87,13 @@ export function MyStaffEventsPage() {
     });
     return () => controller.abort();
   }, [load]);
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['me:staff'],
+    onEvent: () => void load(undefined, true),
+    onResync: () => void load(undefined, true),
+  });
 
   return (
     <AccountFrame>

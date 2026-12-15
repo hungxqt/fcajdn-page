@@ -530,3 +530,11 @@ settings:
     requeue_after_seconds: 60
     delivery_retention_days: 60
     purge_batch_size: 1000
+  realtime:
+    channel_capacity: 2048
+    replay_buffer_size: 512
+    heartbeat_seconds: 20
+    max_stream_lifetime_seconds: 600
+    max_total_connections: 1000
+    max_connections_per_user: 6
+    max_connections_per_ip: 24

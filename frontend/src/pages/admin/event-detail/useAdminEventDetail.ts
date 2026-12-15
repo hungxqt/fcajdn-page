@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { apiFetch, deleteAdminEvent, downloadApiFile } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
@@ -154,6 +155,18 @@ export function useAdminEventDetail() {
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const eventRef = useRef(event);
+  const attendeesRef = useRef(attendees);
+  const submissionsRef = useRef(submissions);
+  useEffect(() => {
+    eventRef.current = event;
+  }, [event]);
+  useEffect(() => {
+    attendeesRef.current = attendees;
+  }, [attendees]);
+  useEffect(() => {
+    submissionsRef.current = submissions;
+  }, [submissions]);
   const loadNotificationSummary = useCallback(async (id: string) => {
     if (!isCurrentEvent(id)) return;
     try {
@@ -165,16 +178,20 @@ export function useAdminEventDetail() {
       // A summary failure does not prevent viewing or updating the event.
     }
   }, [isCurrentEvent]);
-  const loadEvent = useCallback(async () => {
+  const loadEvent = useCallback(async (silent = false) => {
     if (!eventId) return;
     await Promise.resolve();
-    setLoading(true);
-    setLoadError(null);
+    const skipSpinner = silent && eventRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       if (isGlobalAdminRef.current) {
         const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
         if (!ev?.id || !isCurrentEvent(ev.id)) return;
         setEvent(ev);
+        setLoadError(null);
         if (ev.status !== 'published') setAttendeeStaleOnly(false);
         if (ev.status !== 'draft') {
           void loadNotificationSummary(ev.id);
@@ -183,7 +200,7 @@ export function useAdminEventDetail() {
         const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
         if (!ev?.id || !isCurrentEvent(ev.id)) return;
         if (!ev.viewer?.staff_role) {
-          setLoadError('Access denied: you are not assigned as staff for this event.');
+          if (!skipSpinner) setLoadError('Access denied: you are not assigned as staff for this event.');
           return;
         }
         setEvent({
@@ -198,12 +215,13 @@ export function useAdminEventDetail() {
           rsvp_reconfirmation_deadline_hours: null,
           rsvp_reconfirmation_sent_at: null,
         });
+        setLoadError(null);
         if (ev.status !== 'published') setAttendeeStaleOnly(false);
       }
     } catch (err) {
-      setLoadError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [eventId, isCurrentEvent, loadNotificationSummary]);
   useEffect(() => {
@@ -222,10 +240,11 @@ export function useAdminEventDetail() {
     return () => window.clearTimeout(timer);
   }, [attendeeSearchInput, attendeeQ]);
   const canLoadOrganizerData = isGlobalAdmin || event?.viewer?.staff_role === 'co_organizer';
-  const loadAttendees = useCallback(async () => {
+  const loadAttendees = useCallback(async (silent = false) => {
     if (!eventId || !canLoadOrganizerData) return;
     await Promise.resolve();
-    setAttendeesLoading(true);
+    const skipSpinner = silent && attendeesRef.current !== null;
+    if (!skipSpinner) setAttendeesLoading(true);
     try {
       const res = await apiFetch<AttendeeListResponse>(
         `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`,
@@ -243,9 +262,9 @@ export function useAdminEventDetail() {
       );
       setAttendees(res);
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) setActionError(getFriendlyErrorMessage(err));
     } finally {
-      setAttendeesLoading(false);
+      if (!skipSpinner) setAttendeesLoading(false);
     }
   }, [eventId, canLoadOrganizerData, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
   const handleExportRosterCsv = async () => {
@@ -268,10 +287,11 @@ export function useAdminEventDetail() {
       setExportingCsv(false);
     }
   };
-  const loadEventSubmissions = useCallback(async () => {
+  const loadEventSubmissions = useCallback(async (silent = false) => {
     if (!eventId || !canLoadOrganizerData) return;
     await Promise.resolve();
-    setSubsLoading(true);
+    const skipSpinner = silent && submissionsRef.current !== null;
+    if (!skipSpinner) setSubsLoading(true);
     try {
       const res = await apiFetch<ListResponse<AdminSpeakerSubmissionSummaryView>>(
         '/api/v1/admin/speaker-submissions',
@@ -286,11 +306,80 @@ export function useAdminEventDetail() {
       );
       setSubmissions(res);
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) setActionError(getFriendlyErrorMessage(err));
     } finally {
-      setSubsLoading(false);
+      if (!skipSpinner) setSubsLoading(false);
     }
   }, [eventId, canLoadOrganizerData, subPage]);
+  const resolvedEventId = event?.id ?? eventId ?? '';
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:detail`, `event:${resolvedEventId}:schedule`] : [],
+    enabled: Boolean(resolvedEventId),
+    onEvent: () => {
+      void loadEvent(true);
+      void loadEventSubmissions(true);
+    },
+    onResync: () => {
+      void loadEvent(true);
+      void loadEventSubmissions(true);
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.review_queue',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:registrations`] : [],
+    enabled: Boolean(resolvedEventId && canLoadOrganizerData),
+    onEvent: () => {
+      void loadAttendees(true);
+      void loadEvent(true);
+    },
+    onResync: () => {
+      void loadAttendees(true);
+      void loadEvent(true);
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.checkin',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:checkins`] : [],
+    enabled: Boolean(resolvedEventId && canLoadOrganizerData),
+    onEvent: () => {
+      void loadAttendees(true);
+      void loadEvent(true);
+    },
+    onResync: () => {
+      void loadAttendees(true);
+      void loadEvent(true);
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.review_queue',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:submissions`] : [],
+    enabled: Boolean(resolvedEventId && canLoadOrganizerData),
+    onEvent: () => {
+      void loadEventSubmissions(true);
+      void loadEvent(true);
+    },
+    onResync: () => {
+      void loadEventSubmissions(true);
+      void loadEvent(true);
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:announcements`] : [],
+    enabled: Boolean(resolvedEventId && isGlobalAdmin && event?.status !== 'draft'),
+    onEvent: () => {
+      if (resolvedEventId) void loadNotificationSummary(resolvedEventId);
+    },
+    onResync: () => {
+      if (resolvedEventId) void loadNotificationSummary(resolvedEventId);
+    },
+  });
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {

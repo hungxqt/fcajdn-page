@@ -230,6 +230,17 @@ GRANT SELECT, INSERT, UPDATE ON community_resources, community_resource_reports,
 REVOKE DELETE ON community_resources, community_resource_reports, resource_access_counters FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE community_resources_id_seq, community_resource_reports_id_seq TO app_runtime;
 
+-- System-wide Realtime Feature Flags: seeded via migration/runtime upsert, never deleted in runtime.
+DO $$
+BEGIN
+  IF to_regclass('system_feature_flags') IS NOT NULL THEN
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE ON system_feature_flags TO app_runtime';
+    EXECUTE 'REVOKE DELETE ON system_feature_flags FROM app_runtime';
+    EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE system_feature_flags_id_seq TO app_runtime';
+  END IF;
+END
+$$;
+
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;
 

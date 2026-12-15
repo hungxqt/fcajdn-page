@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Sparkles } from 'lucide-react';
 import { Badge, Card } from '@/components/ui/Card';
+import { useEventStream } from '@/hooks/useEventStream';
 import { COMMUNITY_PARTNER_TIER_META } from '@/lib/sponsors';
 import { listCommunityPartners } from '@/lib/sponsorsApi';
 import { toSafeHttpsHref } from '@/lib/validation';
@@ -19,25 +20,40 @@ export function CommunityPartnersSection({
     null,
   );
 
+  const loadPartners = useCallback((signal?: AbortSignal, silent = false) => {
+    listCommunityPartners(signal)
+      .then((data) => {
+        if (!signal?.aborted) {
+          setFetchedPartners(data);
+        }
+      })
+      .catch(() => {
+        if (!signal?.aborted && !silent) {
+          setFetchedPartners([]);
+        }
+      });
+  }, []);
+
   useEffect(() => {
     if (initialPartners !== undefined) {
       return undefined;
     }
     const controller = new AbortController();
-    Promise.resolve()
-      .then(() => listCommunityPartners(controller.signal))
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setFetchedPartners(data);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setFetchedPartners([]);
-        }
-      });
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        loadPartners(controller.signal, false);
+      }
+    });
     return () => controller.abort();
-  }, [initialPartners]);
+  }, [initialPartners, loadPartners]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['public:sponsors'],
+    enabled: initialPartners === undefined,
+    onEvent: () => loadPartners(undefined, true),
+    onResync: () => loadPartners(undefined, true),
+  });
 
   const partners = initialPartners !== undefined ? initialPartners : fetchedPartners;
   const validPartners = (partners ?? []).filter(

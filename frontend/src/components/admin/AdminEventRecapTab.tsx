@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ExternalLink, FileText, Save, Video } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { TextareaField, TextInput } from '../ui/FormFields';
+import { RemoteUpdateNotice } from '../ui/RemoteUpdateNotice';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
+import { useRealtimeDirtyNotice } from '../../hooks/useRealtimeDirtyNotice';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { updateAdminEventRecap } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -35,8 +37,42 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
   const [saving, setSaving] = useState(false);
 
   const canManageRecap = event.status === 'published' || event.status === 'completed';
+  const [prevSyncedRecap, setPrevSyncedRecap] = useState(initialRecap);
+  const [prevSyncedRecording, setPrevSyncedRecording] = useState(initialRecordingUrl);
   const isDirty =
-    recapMarkdown !== initialRecap || recordingUrl !== initialRecordingUrl;
+    recapMarkdown !== prevSyncedRecap || recordingUrl !== prevSyncedRecording;
+  const dirtyRef = useRef(isDirty);
+  useEffect(() => {
+    dirtyRef.current = isDirty;
+  }, [isDirty]);
+
+  useEffect(() => {
+    if (
+      !dirtyRef.current &&
+      (initialRecap !== prevSyncedRecap || initialRecordingUrl !== prevSyncedRecording)
+    ) {
+      setRecapMarkdown(initialRecap);
+      setRecordingUrl(initialRecordingUrl);
+      setPrevSyncedRecap(initialRecap);
+      setPrevSyncedRecording(initialRecordingUrl);
+    }
+  }, [initialRecap, initialRecordingUrl, prevSyncedRecap, prevSyncedRecording]);
+
+  const {
+    hasRemoteUpdate: hasRemoteRecapUpdate,
+    dismiss: dismissRemoteRecapUpdate,
+    markSynced: markRecapSynced,
+    syncNow: syncLatestRecap,
+  } = useRealtimeDirtyNotice({
+    module: 'realtime.event_details',
+    topics: [`event:${event.id}:detail`],
+    enabled: Boolean(event.id),
+    isDirty: canManageRecap && isDirty && !saving,
+    onCleanUpdate: async () => {
+      await onUpdated();
+    },
+  });
+
   const { dialog: unsavedDialog } = useUnsavedChangesGuard(canManageRecap && isDirty && !saving);
 
   const safePreviewRecordingHref = toSafeHttpsHref(recordingUrl, RESOURCE_URL_MAX_LENGTH);
@@ -70,6 +106,9 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
         recap_markdown: recapMarkdown.trim() || null,
         recording_url: recordingUrl.trim() || null,
       });
+      setPrevSyncedRecap(recapMarkdown);
+      setPrevSyncedRecording(recordingUrl);
+      markRecapSynced();
       setSaveSuccess('Event recap and recording updated.');
       await onUpdated();
     } catch (err) {
@@ -82,6 +121,20 @@ export function AdminEventRecapTab({ event, onUpdated }: AdminEventRecapTabProps
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
+      <RemoteUpdateNotice
+        visible={hasRemoteRecapUpdate}
+        message="Event recap or recording was updated elsewhere. Your unsaved edits were preserved."
+        onSyncLatest={() =>
+          syncLatestRecap(async () => {
+            await onUpdated();
+            setRecapMarkdown(event.recap_markdown ?? '');
+            setRecordingUrl(event.recording_url ?? '');
+            setPrevSyncedRecap(event.recap_markdown ?? '');
+            setPrevSyncedRecording(event.recording_url ?? '');
+          })
+        }
+        onDismiss={dismissRemoteRecapUpdate}
+      />
       <Card compact>
         <h2 className="section-title mb-1">Post-event recap &amp; main recording</h2>
         <p className="text-sm text-subtle m-0">

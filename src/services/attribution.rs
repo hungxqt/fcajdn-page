@@ -13,7 +13,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, AccountStatus, Actor, Role},
+    authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
     models::{
         _entities::users,
@@ -24,7 +24,10 @@ use crate::{
             self, validate_partner_category, validate_referral_code_slug, validate_referral_label,
         },
     },
-    services::{begin_locking_tx, event_staff},
+    services::{
+        begin_locking_tx, event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     views::{
         attribution::{
             AttributionCampaignRowView, AttributionFunnelRowView, AttributionSummaryView,
@@ -640,6 +643,26 @@ pub async fn create_referral_code(
 
     tx.commit().await?;
 
+    if let Some(ev_pid) = event_pid_opt {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::Analytics,
+            ev_pid,
+            format!("event:{ev_pid}:attribution"),
+            EventAudience::EventStaff {
+                event_pid: ev_pid,
+                min_role: EventStaffRole::CoOrganizer,
+            },
+        );
+    }
+    realtime::publish(
+        ctx,
+        RealtimeModule::Analytics,
+        "admin:analytics",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
+
     Ok(ReferralCodeView {
         id: inserted.pid,
         code: inserted.code,
@@ -749,6 +772,26 @@ pub async fn update_referral_code(
     AuditModel::record_in_tx(&tx, actor.id, updated.pid, payload).await?;
 
     tx.commit().await?;
+
+    if let Some(ev_pid) = event_pid_opt {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::Analytics,
+            ev_pid,
+            format!("event:{ev_pid}:attribution"),
+            EventAudience::EventStaff {
+                event_pid: ev_pid,
+                min_role: EventStaffRole::CoOrganizer,
+            },
+        );
+    }
+    realtime::publish(
+        ctx,
+        RealtimeModule::Analytics,
+        "admin:analytics",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
 
     load_referral_code_view_by_id(&ctx.db, code_id, event_id_scope).await
 }

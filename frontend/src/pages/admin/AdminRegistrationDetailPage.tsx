@@ -36,7 +36,7 @@ export function AdminRegistrationDetailPage() {
           tone="destructive"
           title="Could not load registration details"
           action={
-            <Button size="sm" variant="secondary" onClick={load}>
+            <Button size="sm" variant="secondary" onClick={() => void load()}>
               Try again
             </Button>
           }
