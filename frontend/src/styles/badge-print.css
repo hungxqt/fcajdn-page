@@ -270,6 +270,11 @@
     display: none !important;
   }
 
+  .badge-print-portal,
+  .badge-print-portal * {
+    visibility: visible !important;
+  }
+
   .badge-print-portal {
     display: block !important;
     position: static !important;
