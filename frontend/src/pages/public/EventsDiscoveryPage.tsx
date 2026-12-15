@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { CalendarDays, CalendarPlus, List, RotateCcw, Search } from 'lucide-react';
 import { apiFetch, buildPublicCalendarFeedUrl } from '@/lib/api';
 import { eventDateKey } from '@/lib/eventFormat';
@@ -9,7 +9,8 @@ import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type { EventSeriesSummaryView, EventSummaryView, ListResponse, LocationType } from '@/types/api';
 import { useOptionalAuth } from '@/context/AuthContext';
 import { useEventStream } from '@/hooks/useEventStream';
-import { RecommendedEventsSection } from '@/components/events/RecommendedEventsSection';
+import { useEventRecommendations } from '@/components/events/useEventRecommendations';
+import { ACCOUNT_PATHS } from '@/lib/redirect';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -120,6 +121,7 @@ export function EventsDiscoveryPage() {
   const [subscribeDialogOpen, setSubscribeDialogOpen] = useState(false);
   const searchQuery = apiSearchQuery(search);
   const [apiQuery, setApiQuery] = useState(searchQuery);
+  const listKey = `${apiQuery}\u0000${retry}`;
 
   useEffect(() => {
     if (searchQuery === apiQuery) return undefined;
@@ -131,7 +133,7 @@ export function EventsDiscoveryPage() {
   // and appended, so Load more costs one request and a `?page=N` link at most MAX_DEEP_LINK_PAGES.
   useEffect(() => {
     if (view === 'calendar') return undefined;
-    const key = `${apiQuery}\u0000${retry}`;
+    const key = listKey;
     const current = listRef.current?.key === key ? listRef.current : null;
     const start = current?.loadedPages ?? 0;
     const target = Math.min(page, Math.max(start + 1, MAX_DEEP_LINK_PAGES));
@@ -182,7 +184,7 @@ export function EventsDiscoveryPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [apiQuery, page, retry, view]);
+  }, [apiQuery, listKey, page, view]);
 
   const reloadListSilent = useCallback(async () => {
     if (view === 'calendar') return;
@@ -236,7 +238,7 @@ export function EventsDiscoveryPage() {
 
   // Show only up to the page in the URL, so Back to a smaller `page` shows fewer rows (cached pages
   // beyond it come back on Forward without a new request).
-  const shownPages = Math.min(page, list?.loadedPages ?? 0);
+  const shownPages = list?.key === listKey ? Math.min(page, list.loadedPages) : 0;
   const events = useMemo(() => {
     const seen = new Set<string>();
     const rows: EventSummaryView[] = [];
@@ -306,6 +308,16 @@ export function EventsDiscoveryPage() {
     Boolean(month) ||
     Boolean(seriesFilter) ||
     Boolean(tagFilter);
+
+  const showPersonalization = view === 'list' && !hasFilters;
+  const user = auth?.user ?? null;
+  const recommendations = useEventRecommendations(user, 6, showPersonalization && Boolean(auth && auth.status !== 'loading'));
+  const optedOut = recommendations?.mode === 'opted_out' || user?.personalization_enabled === false;
+  const recommendationReasons = useMemo(() => {
+    return new Map(optedOut ? [] : recommendations?.data.map(({ id, reasons }) => [id, reasons]));
+  }, [recommendations, optedOut]);
+  const hasInterests = recommendations?.has_profile_interests ?? Boolean(user?.technical_interests?.length);
+  const promptForInterests = !optedOut && !hasInterests;
 
   const publicFeedUrl = buildPublicCalendarFeedUrl({
     series: seriesFilter || undefined,
@@ -443,13 +455,6 @@ export function EventsDiscoveryPage() {
         ) : null}
 
         <div className="min-w-0 pt-7 md:pt-8">
-          <RecommendedEventsSection
-            variant="discovery"
-            authReady={Boolean(auth && auth.status !== 'loading')}
-            user={auth?.user ?? null}
-            limit={6}
-            hidden={view !== 'list' || search.trim().length > 0 || Boolean(month)}
-          />
           {view === 'calendar' ? (
             <Suspense fallback={<ListSkeleton />}>
               <EventsCalendar
@@ -467,10 +472,23 @@ export function EventsDiscoveryPage() {
                 <RotateCcw className="size-ext-16" aria-hidden="true" /> Reload
               </Button>
             </div>
-          ) : (loading || searchPending) && events.length === 0 ? (
+          ) : (searchPending || loading) && events.length === 0 ? (
             <ListSkeleton />
           ) : (
             <>
+              <div className="mb-4 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm text-text-muted">
+                <p role="status" className="ui-m-0">
+                  {visibleEvents.length.toLocaleString('en-US')} {visibleEvents.length === 1 ? 'event' : 'events'} loaded
+                </p>
+                {showPersonalization && user ? (
+                  <Link
+                    to={`${ACCOUNT_PATHS.profile}#${promptForInterests ? 'technical-interests' : 'personalization'}`}
+                    className="inline-flex min-h-9 items-center rounded-sm font-medium text-text-strong underline underline-offset-4 focus-visible:outline-hidden focus-visible:shadow-focus"
+                  >
+                    {promptForInterests ? 'Set interests in Profile' : 'Personalization preferences'}
+                  </Link>
+                ) : null}
+              </div>
               {visibleEvents.length === 0 ? (
                 <div role="status" aria-live="polite" className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
                   <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
@@ -484,16 +502,13 @@ export function EventsDiscoveryPage() {
                   {hasFilters ? <Button variant="outline" onClick={clearFilters}>Clear filters</Button> : null}
                 </div>
               ) : (
-                <>
-                  <p role="status" aria-live="polite" className="ui-m-0 ui-mb-ext-16 text-xs text-text-muted">
-                    Showing {visibleEvents.length.toLocaleString('en-US')} events
-                  </p>
-                  <DateGroupedEventList
-                    events={visibleEvents}
-                    headingLevel={2}
-                    sortDirection="upcoming-first"
-                  />
-                </>
+                <DateGroupedEventList
+                  events={visibleEvents}
+                  headingLevel={2}
+                  sortDirection="upcoming-first"
+                  discovery
+                  recommendationReasons={recommendationReasons}
+                />
               )}
               {hasMorePages ? (
                 <div className="grid place-items-center pt-7">

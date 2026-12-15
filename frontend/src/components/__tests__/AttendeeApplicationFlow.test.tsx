@@ -642,8 +642,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     );
     expect(await screen.findByRole('option', { name: 'Pending review (3)' })).toBeInTheDocument();
     expect(screen.queryByText('Pending applications')).not.toBeInTheDocument();
-    expect(screen.getByText('49 / 50')).toBeInTheDocument();
-    expect(screen.getByText('target')).toBeInTheDocument();
+    expect(screen.getByText('49/50')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review applications' })).toHaveAttribute('href', '/admin/registrations?event_id=ev-1&status=pending');
     eventDetail.unmount();
 
     // 2. AdminRegistrationsQueuePage with own_application
@@ -655,8 +655,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Attendee review queue')).toBeInTheDocument();
-    const quickApproveBtn = screen.getByRole('button', { name: /Quick approve/i });
-    expect(quickApproveBtn).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /Review application from/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Quick approve/i })).toBeNull();
     expect(screen.getByText(/cannot approve your own application/i)).toBeInTheDocument();
     queue.unmount();
 

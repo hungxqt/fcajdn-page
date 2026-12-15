@@ -1,8 +1,8 @@
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy';
 import type { RowSelectionState, SortingState } from '@tanstack/react-table';
-import { Ban, ChevronRight } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Ban } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { ApplicantProfileDialog } from '../../../components/admin/ApplicantProfileDialog';
 import { DataTable } from '../../../components/admin/data-table/DataTable';
 import { useAdminMobileLayout } from '../../../components/admin/useAdminMobileLayout';
@@ -19,8 +19,8 @@ import { moderationBlockedReasonLabel } from '../../../lib/moderationHints';
 import type { AdminRegistrationView } from '../../../types/api';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
 
-// Status holds one badge; Actions fits Approve + Review at 1024 px with the admin sidebar.
-const QUEUE_COLUMN_WIDTHS = { status: 'w-40', applied_at: 'w-26', actions: 'w-44' };
+import { rememberQueuePosition, takeQueuePosition } from './queueNavigation';
+const QUEUE_COLUMN_WIDTHS = { status: 'w-40', applied_at: 'w-26', actions: 'w-26' };
 
 function answerCount(item: AdminRegistrationView) {
   const count = item.application?.answers?.length ?? 0;
@@ -59,6 +59,11 @@ function Waiting({ item }: { item: AdminRegistrationView }) {
 
 export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
   const navigate = useNavigate();
+  const { key, search, state } = useLocation();
+  const navigationType = useNavigationType();
+  const reviewButtons = useRef(new Map<string, HTMLButtonElement>());
+  const emptyQueue = useRef<HTMLDivElement>(null);
+  const restoredKey = useRef<string | null>(null);
   const mobile = useAdminMobileLayout();
   const {
     status,
@@ -66,10 +71,8 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
     result,
     loading,
     loadError,
-    approvingId,
     load,
     updateParam,
-    handleQuickApprove,
     showSelection,
     canSelectRow,
     effectiveSelectedIds,
@@ -89,10 +92,45 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
   const activeIndex = active ? rows.findIndex((item) => item.id === active.id) : -1;
 
   const openRow = (item: AdminRegistrationView) => setActiveId(item.id);
-  const actionFor = useCallback((item: AdminRegistrationView) => {
-    if (item.status === 'pending' && item.review.can_approve) return () => void handleQuickApprove(item);
-    return undefined;
-  }, [handleQuickApprove]);
+  const review = useCallback((id: string) => {
+    const index = result?.data.findIndex((item) => item.id === id) ?? -1;
+    if (index < 0) return;
+    navigate(`/admin/registrations/${encodeURIComponent(id)}`, {
+      state: rememberQueuePosition(key, search, { id, index, scrollY: window.scrollY }),
+    });
+  }, [key, navigate, result, search]);
+
+  useEffect(() => {
+    if (loading || loadError || !result || restoredKey.current === key) return;
+    const frame = window.requestAnimationFrame(() => {
+      restoredKey.current = key;
+      const position = takeQueuePosition(key, search, state, navigationType === 'POP');
+      if (!position) return;
+      const row = result.data.find((item) => item.id === position.id) ??
+        result.data[Math.min(position.index, result.data.length - 1)];
+      const target = row ? reviewButtons.current.get(row.id) : emptyQueue.current;
+      if (!target) return;
+      window.scrollTo({ top: position.scrollY, behavior: 'instant' });
+      target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [key, loading, loadError, navigationType, result, search, state]);
+
+  const reviewButton = useCallback((item: AdminRegistrationView, className: string) => (
+    <Button
+      ref={(node) => {
+        if (node) reviewButtons.current.set(item.id, node);
+        else reviewButtons.current.delete(item.id);
+      }}
+      size="sm"
+      className={className}
+      aria-label={`Review application from ${item.applicant.name}`}
+      onClick={() => review(item.id)}
+    >
+      Review
+    </Button>
+  ), [review]);
 
   const columns = useMemo<ColumnDef<AdminRegistrationView>[]>(() => {
     const applicant: ColumnDef<AdminRegistrationView> = {
@@ -132,35 +170,29 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
         id: 'actions', header: 'Actions', enableSorting: false,
         cell: ({ row: { original: item } }) => (
           <div className="ui-flex ui-items-center gap-1 whitespace-nowrap" onClick={(event) => event.stopPropagation()}>
-            {item.status === 'pending' && item.event.status === 'published' ? (
-              <Button size="sm" className="px-2" aria-label="Quick approve"
-                title={approveBlockedReasonLabel(item.review.approve_blocked_reason) ?? undefined}
-                disabled={!actionFor(item) || approvingId !== null} loading={approvingId === item.id} onClick={actionFor(item)}>
-                Approve
-              </Button>
-            ) : null}
-            <Button size="sm" className="px-2" variant="outline" onClick={() => navigate(`/admin/registrations/${item.id}`)}>Review</Button>
+            {reviewButton(item, 'px-2')}
           </div>
         ),
       },
     ];
-  }, [actionFor, approvingId, eventIdParam, navigate, status]);
+  }, [eventIdParam, reviewButton, status]);
 
   if (loading && !result) return <LoadingState label="Loading attendee review queue..." />;
   if (loadError) return <Alert tone="destructive" title="Could not load the review queue" action={<Button size="sm" variant="secondary" onClick={load}>Try again</Button>}>{loadError}</Alert>;
-  if (!result || rows.length === 0) return <EmptyState title={status === 'pending' ? 'No registrations pending review' : 'No registrations in this section'} description="When users submit applications or the filters change, the list appears here." />;
+  if (!result || rows.length === 0) return <div ref={emptyQueue} tabIndex={-1}><EmptyState title={status === 'pending' ? 'No registrations pending review' : 'No registrations in this section'} description="When users submit applications or the filters change, the list appears here." /></div>;
 
   const sorting: SortingState = [{ id: 'applied_at', desc: sort.startsWith('-') }];
   return <ApprovalSplitWorkbench
     hasSelection={Boolean(active)}
     showInspector={false}
+    decisionShortcutLabel="Open application for review"
     inspector={null}
     inspectorOpen={drawerOpen}
     onInspectorOpenChange={setDrawerOpen}
     announcement={undefined}
     shortcuts={{
-      approve: active ? actionFor(active) : undefined,
-      reject: active ? () => navigate(`/admin/registrations/${active.id}`) : undefined,
+      approve: active ? () => review(active.id) : undefined,
+      reject: active ? () => review(active.id) : undefined,
       next: () => { const next = rows[Math.min(rows.length - 1, activeIndex + 1)]; if (next) setActiveId(next.id); },
       previous: () => { const previous = rows[Math.max(0, activeIndex - 1)]; if (previous) setActiveId(previous.id); },
     }}
@@ -215,14 +247,7 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
                     />
                   </div>
                 ) : null}
-                <button
-                  type="button"
-                  className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-1 border-0 bg-transparent p-0 text-left outline-hidden focus-visible:shadow-focus"
-                  onClick={() => openRow(item)}
-                >
-                  <strong className="truncate text-text-strong" title={item.applicant.name}>{item.applicant.name}</strong>
-                  <ChevronRight className="size-ext-16 shrink-0" aria-hidden="true" />
-                </button>
+                <strong className="min-w-0 truncate text-text-strong" title={item.applicant.name}>{item.applicant.name}</strong>
               </div>
               {!eventIdParam ? <div className="truncate text-sm text-text-muted" title={item.event.title}>{item.event.title}</div> : null}
               <div className="mt-1 flex min-w-0 items-center gap-2">
@@ -230,11 +255,7 @@ export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
                 <Waiting item={item} />
               </div>
               <div className="mt-1 flex flex-wrap items-center gap-2">
-                {item.status === 'pending' && item.event.status === 'published' && actionFor(item) ? (
-                  <Button size="sm" className="min-h-11" aria-label="Quick approve" disabled={approvingId !== null}
-                    loading={approvingId === item.id} onClick={actionFor(item)}>Approve</Button>
-                ) : null}
-                <Button size="sm" className="min-h-11" variant="outline" onClick={() => navigate(`/admin/registrations/${item.id}`)}>Review</Button>
+                {reviewButton(item, 'min-h-11')}
                 {blockedReason ? <Badge tone="outline">{blockedReason}</Badge> : null}
               </div>
             </article>

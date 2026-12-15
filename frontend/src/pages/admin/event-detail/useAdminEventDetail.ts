@@ -133,8 +133,11 @@ export function useAdminEventDetail() {
   }, []);
   const [attendees, setAttendees] = useState<AttendeeListResponse | null>(null);
   const [attendeesLoading, setAttendeesLoading] = useState(false);
+  const [attendeesError, setAttendeesError] = useState<string | null>(null);
+  const attendeeRequest = useRef(0);
   const [csvInclude, setCsvInclude] = useState<'confirmed' | 'all'>('confirmed');
   const [exportingCsv, setExportingCsv] = useState(false);
+  const exportInFlight = useRef(false);
   // Submissions for this event
   const [submissions, setSubmissions] =
     useState<ListResponse<AdminSpeakerSubmissionSummaryView> | null>(null);
@@ -242,9 +245,12 @@ export function useAdminEventDetail() {
   const canLoadOrganizerData = isGlobalAdmin || event?.viewer?.staff_role === 'co_organizer';
   const loadAttendees = useCallback(async (silent = false) => {
     if (!eventId || !canLoadOrganizerData) return;
+    const request = ++attendeeRequest.current;
     await Promise.resolve();
+    if (!isCurrentEvent(eventId) || request !== attendeeRequest.current) return;
     const skipSpinner = silent && attendeesRef.current !== null;
     if (!skipSpinner) setAttendeesLoading(true);
+    setAttendeesError(null);
     try {
       const res = await apiFetch<AttendeeListResponse>(
         `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`,
@@ -260,15 +266,16 @@ export function useAdminEventDetail() {
           },
         },
       );
-      setAttendees(res);
+      if (isCurrentEvent(eventId) && request === attendeeRequest.current) setAttendees(res);
     } catch (err) {
-      if (!skipSpinner) setActionError(getFriendlyErrorMessage(err));
+      if (isCurrentEvent(eventId) && request === attendeeRequest.current && !skipSpinner) setAttendeesError(getFriendlyErrorMessage(err));
     } finally {
-      if (!skipSpinner) setAttendeesLoading(false);
+      if (isCurrentEvent(eventId) && request === attendeeRequest.current && !skipSpinner) setAttendeesLoading(false);
     }
-  }, [eventId, canLoadOrganizerData, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
+  }, [eventId, isCurrentEvent, canLoadOrganizerData, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
   const handleExportRosterCsv = async () => {
-    if (!eventId) return;
+    if (!eventId || exportInFlight.current) return;
+    exportInFlight.current = true;
     setExportingCsv(true);
     setActionError(null);
     setActionSuccess(null);
@@ -284,6 +291,7 @@ export function useAdminEventDetail() {
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
     } finally {
+      exportInFlight.current = false;
       setExportingCsv(false);
     }
   };
@@ -480,11 +488,11 @@ export function useAdminEventDetail() {
     }
   };
   return {
-    eventId, user, nowMs, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
+    eventId, user, isGlobalAdmin, nowMs, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
     setAttendeeStatus, reconfirmationStatus, setReconfirmationStatus, openFreedSeatPendingQueue,
     attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
     setAttendeeSearchInput, attendeeSort, setAttendeeSort,
-    setAttendeePage, attendees, attendeesLoading, loadAttendees, loadEvent, csvInclude, setCsvInclude,
+    setAttendeePage, attendees, attendeesLoading, attendeesError, loadAttendees, loadEvent, csvInclude, setCsvInclude,
     exportingCsv, submissions, setSubPage, subsLoading, notifSummary, loadNotificationSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,

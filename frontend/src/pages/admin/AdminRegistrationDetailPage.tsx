@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { ApplicantInspectorPanel } from '../../components/admin/workbench/ApplicantInspectorPanel';
 import { Alert } from '../../components/ui/Alert';
@@ -12,8 +12,25 @@ import { RegistrationOverview } from './registration-detail/RegistrationOverview
 import { RegistrationReviewPanels } from './registration-detail/RegistrationReviewPanels';
 import { useRegistrationDetailPage } from './registration-detail/useRegistrationDetailPage';
 
+import { queueReturnLocation } from './registrations-queue/queueNavigation';
+
 export function AdminRegistrationDetailPage() {
-  const controller = useRegistrationDetailPage();
+  const { registrationId } = useParams<{ registrationId: string }>();
+  return <RegistrationDetail key={registrationId} registrationId={registrationId} />;
+}
+
+function RegistrationDetail({ registrationId }: { registrationId: string | undefined }) {
+  const { state } = useLocation();
+  const queueReturn = queueReturnLocation(state);
+  const backLink = (
+    <Button asChild size="sm" variant="outline" className="w-fit">
+      <Link {...queueReturn} replace>
+        <ArrowLeft className="size-ext-16" aria-hidden="true" />
+        Back to queue
+      </Link>
+    </Button>
+  );
+  const controller = useRegistrationDetailPage(registrationId);
   const { loading, registration, loadError, load } = controller;
 
   useDocumentTitle(
@@ -28,10 +45,7 @@ export function AdminRegistrationDetailPage() {
   if (loadError) {
     return (
       <div className="flex flex-col gap-4">
-        <Link to="/admin/registrations" className="btn btn-outline btn-sm w-fit">
-          <ArrowLeft size={14} />
-          <span>Back to review queue</span>
-        </Link>
+        {backLink}
         <Alert
           tone="destructive"
           title="Could not load registration details"
@@ -48,18 +62,13 @@ export function AdminRegistrationDetailPage() {
   }
 
   if (!registration) {
-    return <EmptyState title="Registration not found" />;
+    return <div className="flex flex-col gap-4">{backLink}<EmptyState title="Registration not found" /></div>;
   }
 
   const derived = getRegistrationDetailDerived(controller, registration);
   return (
     <div className="mx-auto ui-flex ui-w-full max-w-5xl ui-flex-col ui-gap-6">
-      <Button asChild size="sm" variant="outline" className="w-fit">
-        <Link to="/admin/registrations">
-          <ArrowLeft className="size-ext-16" aria-hidden="true" />
-          Back to queue
-        </Link>
-      </Button>
+      {backLink}
       <ApplicantInspectorPanel
         title={registration.applicant.name}
         subtitle={registration.applicant.email}

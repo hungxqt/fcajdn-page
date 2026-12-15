@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { useEventStream } from '../../../hooks/useEventStream';
 import { apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import type { AdminRegistrationView } from '../../../types/api';
 
-export function useRegistrationDetailData() {
-  const { registrationId } = useParams<{ registrationId: string }>();
+export function useRegistrationDetailData(registrationId: string | undefined) {
   const user = useSafeAuthUser();
   const [registration, setRegistration] = useState<AdminRegistrationView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -35,6 +33,7 @@ export function useRegistrationDetailData() {
     const skipSpinner = silent && regRef.current !== null;
     if (!skipSpinner) {
       setLoading(true);
+      setConfirmOverLimit(false);
       setLoadError(null);
     }
     try {
@@ -70,6 +69,24 @@ export function useRegistrationDetailData() {
     onEvent: () => void load(true),
     onResync: () => void load(true),
   });
+
+  const approvalDeadline = registration?.status === 'pending' && registration.event.status === 'published'
+    ? Date.parse(registration.event.starts_at)
+    : null;
+  useEffect(() => {
+    if (approvalDeadline === null || !Number.isFinite(approvalDeadline)) return;
+    let timer: number;
+    const updateAtStart = () => {
+      const now = Date.now();
+      if (now >= approvalDeadline) {
+        setNowMs(now);
+      } else {
+        timer = window.setTimeout(updateAtStart, Math.min(approvalDeadline - now, 2_147_483_647));
+      }
+    };
+    timer = window.setTimeout(updateAtStart, Math.min(Math.max(0, approvalDeadline - Date.now()), 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [approvalDeadline]);
 
   return {
     user, registrationId, registration, setRegistration, loading, loadError, approveNote, setApproveNote,

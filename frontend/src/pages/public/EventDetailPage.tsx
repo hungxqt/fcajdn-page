@@ -18,6 +18,7 @@ import { ProgramTab } from '../../components/events/ProgramTab';
 import { RegistrationApplicationModal } from '../../components/events/RegistrationApplicationModal';
 import { SpeakerCard } from '../../components/events/SpeakerCard';
 import { StickyRegisterBar } from '../../components/events/StickyRegisterBar';
+import { APPLICATION_REVIEW_NOTICE, APPLY_TO_ATTEND, type ParticipationAction } from '../../components/events/attendeeApplicationCopy';
 import { EventAnnouncementsTab } from '../../components/announcements/EventAnnouncementsTab';
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { useAuth } from '../../context/AuthContext';
@@ -71,6 +72,31 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const downloadingIcsRef = useRef(false);
   const icsAbortRef = useRef<AbortController | null>(null);
   const [applyModalOpen, setApplyModalOpen] = useState(false);
+  const [inlineAction, setInlineAction] = useState<HTMLElement | null>(null);
+  const [offscreenAction, setOffscreenAction] = useState<HTMLElement | null>(null);
+  const applicationOpener = useRef<HTMLElement | null>(null);
+  const applicationFocusTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (!inlineAction || typeof IntersectionObserver === 'undefined') return;
+    const rootStyle = getComputedStyle(document.documentElement);
+    const headerHeight = rootStyle.getPropertyValue('--layout-header-height-mobile').trim() || '0px';
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!active || !entry) return;
+      if (entry.isIntersecting && document.activeElement?.closest('[data-slot="sticky-register-bar"]')) {
+        inlineAction.focus({ preventScroll: true });
+      }
+      setOffscreenAction(entry.isIntersecting ? null : inlineAction);
+    }, { rootMargin: `-${headerHeight} 0px 0px`, threshold: 0 });
+    observer.observe(inlineAction);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [inlineAction]);
+
+  useEffect(() => () => window.clearTimeout(applicationFocusTimer.current), []);
   const [applyFormError, setApplyFormError] = useState<string | null>(null);
   const [applyFieldErrors, setApplyFieldErrors] = useState<Record<string, string>>({});
   const [applyMissingProfile, setApplyMissingProfile] = useState<string[] | null>(null);
@@ -367,6 +393,7 @@ function EventDetail({ eventId }: { eventId?: string }) {
     const missing = profile && !profile.complete && profile.missing_fields.length > 0
       ? missingProfileLabels(profile.missing_fields)
       : null;
+    applicationOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setApplyFormError(null); setApplyMissingProfile(missing);
     setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setApplyModalOpen(true);
   }, [awaitingApplicationRefresh, user]);
@@ -519,33 +546,49 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const speakerApproved = speakerParticipation?.status === 'approved';
   const ticketPath = `/me/events/${encodeURIComponent(event.id)}#ticket`;
 
+  const canApply = canAttend && !speakerApproved;
+  const canPropose = canSpeak && !attendeeStatus;
+  const applyAgain = attendeeStatus === 'not_selected'
+    || Boolean(lastClosedReg && lastClosedReg.closed_reason !== 'converted_to_speaker');
   const mobileStatus = isRestricted
     ? 'Access revoked'
     : attendeeStatus
       ? attendeeCheckedIn && attendeeStatus === 'registered' ? 'Checked in' : attendeeLabel(attendeeStatus)
       : speakerParticipation
         ? `Speaker proposal: ${speakerParticipation.status}`
-        : !user && canAttend
-          ? 'Sign in to register'
-          : canAttend || canSpeak ? 'Choose a role' : null;
-  // Use the strongest available action across both roles.
-  const mobileAction = attendeeStatus === 'registered'
-    ? <Button asChild size="lg"><Link to={ticketPath}>View ticket</Link></Button>
-    : speakerApproved && speakerParticipation?.submission_id
-      ? <Button asChild size="lg"><Link to={`/me/submissions/${encodeURIComponent(speakerParticipation.submission_id)}`}>View speaker ticket</Link></Button>
-      : isRestricted
-        ? null
-        : canAttend && !speakerApproved
-          ? user
-            ? <Button size="lg" loading={actionBusy} onClick={openApplyModal}>{attendeeStatus === 'not_selected' ? 'Apply again' : 'Register to attend'}</Button>
-            : <Button asChild size="lg"><Link to={loginPath(eventPath)}>Register to attend</Link></Button>
-          : canSpeak && user && !attendeeStatus
-            ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>Submit a speaker proposal</Link></Button>
-            : !user && canSpeak
-              ? <Button asChild size="lg"><Link to={loginPath(eventPath)}>Sign in to participate</Link></Button>
-              : null;
+        : canApply && canPropose ? 'Choose a role' : undefined;
+  const speakerTicketPath = speakerApproved && speakerParticipation.submission_id
+    ? `/me/submissions/${encodeURIComponent(speakerParticipation.submission_id)}` : null;
+  let mobileAction: React.ReactNode = null;
+  let observedAction: ParticipationAction | undefined;
+  if (attendeeStatus === 'registered') {
+    observedAction = 'attendee-ticket';
+    mobileAction = <Button asChild size="lg"><Link to={ticketPath}>View ticket</Link></Button>;
+  } else if (speakerTicketPath) {
+    observedAction = 'speaker-ticket';
+    mobileAction = <Button asChild size="lg"><Link to={speakerTicketPath}>View speaker ticket</Link></Button>;
+  } else if (canApply) {
+    observedAction = 'attendee';
+    mobileAction = user
+      ? <Button size="lg" loading={actionBusy} onClick={openApplyModal}>{applyAgain ? 'Apply again' : APPLY_TO_ATTEND}</Button>
+      : <Button asChild size="lg"><Link to={loginPath(eventPath)}>{APPLY_TO_ATTEND}</Link></Button>;
+  } else if (canPropose) {
+    observedAction = 'speaker';
+    mobileAction = user
+      ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>{speakerParticipation ? 'Submit a new speaker proposal' : 'Submit a speaker proposal'}</Link></Button>
+      : <Button asChild size="lg"><Link to={loginPath(eventPath)}>Sign in to participate</Link></Button>;
+  }
   const isCompleted = event.status === 'completed';
-  const showMobileBar = !isCompleted && Boolean(mobileAction || attendeeStatus || speakerParticipation || isRestricted);
+  const hasMobileBar = !isCompleted && Boolean(mobileAction || mobileStatus);
+  const showMobileBar = !mobileAction || Boolean(inlineAction && offscreenAction === inlineAction);
+  const reviewNotice = observedAction === 'attendee' ? APPLICATION_REVIEW_NOTICE : undefined;
+
+  const closeApplication = () => {
+    setApplyModalOpen(false);
+    const opener = applicationOpener.current;
+    if (opener?.isConnected && !opener.closest('[inert]')) return;
+    applicationFocusTimer.current = window.setTimeout(() => inlineAction?.focus(), 0);
+  };
 
   const aboutSection = (
     <section aria-labelledby="event-description">
@@ -725,7 +768,7 @@ function EventDetail({ eventId }: { eventId?: string }) {
   return (
     <div
       data-slot="event-detail-page"
-      className={`mx-auto grid w-full max-w-(--layout-container-max) grid-cols-1 ui-gap-6 pt-7 lg:grid-cols-12 ${showMobileBar ? 'event-detail-scroll-safe' : ''}`}
+      className="mx-auto grid w-full max-w-(--layout-container-max) grid-cols-1 ui-gap-6 pt-7 lg:grid-cols-12"
     >
       <header className="min-w-0 ui-flex ui-flex-col ui-gap-4 lg:col-span-7">
         {event.viewer?.can_manage && user?.role === 'admin' ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
@@ -804,11 +847,12 @@ function EventDetail({ eventId }: { eventId?: string }) {
           event={event} user={user} locationPathWithSearch={eventPath}
           canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
           canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
-          attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
+          attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg} checkedIn={attendeeCheckedIn}
           isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
           reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
           canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
           reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
+          observedAction={observedAction} onActionElement={setInlineAction}
           onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
           onCancelAttendee={() => setCancelConfirmOpen(true)}
           onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
@@ -821,15 +865,17 @@ function EventDetail({ eventId }: { eventId?: string }) {
         {secondarySections}
       </div>
 
-      {showMobileBar && mobileStatus ? (
+      {hasMobileBar ? (
         <StickyRegisterBar
+          visible={showMobileBar}
           status={mobileStatus}
+          reviewNotice={reviewNotice}
           description={attendeeStatus === 'expired' && !isRestricted ? attendeeDescription(attendeeStatus) : undefined}
         >
           {mobileAction}
         </StickyRegisterBar>
       ) : null}
-      {applyModalOpen && user ? <RegistrationApplicationModal key={user.id} open={applyModalOpen} eventTitle={event.title} user={user} questions={event.intake_questions ?? []} draftKey={event.id} isReapply={Boolean(attendeeParticipation?.status === 'rejected' || lastClosedReg?.status === 'cancelled' || lastClosedReg?.status === 'rejected')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(resumeApplyPath(location.pathname, location.search)))} onClose={() => setApplyModalOpen(false)} onSubmit={handleApplyAttendee} /> : null}
+      {applyModalOpen && user ? <RegistrationApplicationModal key={user.id} open={applyModalOpen} eventTitle={event.title} user={user} questions={event.intake_questions ?? []} draftKey={event.id} isReapply={Boolean(attendeeParticipation?.status === 'rejected' || lastClosedReg?.status === 'cancelled' || lastClosedReg?.status === 'rejected')} submitting={actionBusy} formError={applyFormError} fieldErrors={applyFieldErrors} missingProfileItems={applyMissingProfile} onUpdateProfile={() => navigate(profileRedirectPath(resumeApplyPath(location.pathname, location.search)))} onClose={closeApplication} onSubmit={handleApplyAttendee} /> : null}
       <CancelRegistrationModal
         open={cancelConfirmOpen}
         eventTitle={event.title}

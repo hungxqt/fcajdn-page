@@ -1,9 +1,10 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { captureAttributionFromUrl } from '@/lib/attribution';
 import { isAccountPath } from '@/lib/redirect';
 import { useAuth } from '@/context/AuthContext';
 import AdminLayout from './admin/AdminLayout';
+import { BottomActionsSlotContext } from './BottomActionsSlotContext';
 import { MobileBottomNav } from './MobileBottomNav';
 import { SiteFooter } from './SiteFooter';
 import { SkipLink } from './SkipLink';
@@ -12,6 +13,7 @@ import { TopNav } from './TopNav';
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
   const { isAdmin, kioskLockedEventId } = useAuth();
+  const [bottomActionsSlot, setBottomActionsSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     captureAttributionFromUrl(pathname, search);
   }, [pathname, search]);
@@ -55,9 +57,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         tabIndex={-1}
         className={`mx-auto w-full min-w-0 max-w-(--layout-container-max) flex-1 px-ext-16 py-6 md:px-7 md:py-8 lg:px-ext-32 ${hasMobileBottomNav ? 'shell-main-with-bottom-nav' : ''}`}
       >
-        {inAdminArea ? <AdminLayout>{children}</AdminLayout> : children}
+        <BottomActionsSlotContext.Provider value={bottomActionsSlot}>
+          {inAdminArea ? <AdminLayout>{children}</AdminLayout> : children}
+        </BottomActionsSlotContext.Provider>
       </main>
       <SiteFooter />
+      {/* Keep the sticky bar's space after the footer, including while the inline action is visible. */}
+      <div ref={setBottomActionsSlot} className="contents" />
       <MobileBottomNav />
     </div>
   );

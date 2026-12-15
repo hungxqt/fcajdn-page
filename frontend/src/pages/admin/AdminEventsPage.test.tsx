@@ -103,13 +103,12 @@ describe('AdminEventsPage remove event flow', () => {
     const row = within(titleLink.closest('tr')!);
     expect(row.getByText('2 / 4')).toBeInTheDocument();
     expect(row.queryByText('Off')).not.toBeInTheDocument();
-    const details = row.getByRole('link', { name: 'Details' });
+    const details = row.getByRole('link', { name: 'Details for ' + title });
     expect(details).toHaveAttribute('href', '/admin/events/ev-long');
     expect(details.parentElement).toHaveClass('whitespace-nowrap');
-    expect(row.getByRole('button', { name: 'Duplicate ' + title })).not.toHaveTextContent('Duplicate');
-    expect(row.getByRole('button', { name: 'Remove ' + title }))
-      .not.toHaveClass('text-status-error-text');
-    expect(row.queryByRole('link', { name: 'Edit ' + title })).not.toBeInTheDocument();
+    expect(row.getByRole('button', { name: 'More actions for ' + title })).toBeInTheDocument();
+    expect(row.queryByRole('link', { name: 'Edit ' + title })).toBeNull();
+    expect(row.queryByRole('menuitem', { name: 'Remove' })).not.toBeInTheDocument();
   });
 
   it('keeps mobile titles clamped and reveals the speaker count and secondary actions on demand', async () => {
@@ -131,9 +130,9 @@ describe('AdminEventsPage remove event flow', () => {
     const summary = screen.getByText('Details and actions');
     expect(summary.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(summary);
-    expect(screen.getByText('Speakers: 1 · 2 pending review')).toBeInTheDocument();
+    expect(screen.getByText('Speakers: 1')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Edit ' + title })).toHaveAttribute('href', '/admin/events/ev-mobile/edit');
-    expect(screen.getByRole('button', { name: 'Remove ' + title })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More actions for ' + title })).toBeInTheDocument();
   });
 
   it('renders Remove actions across all statuses, cancels cleanly, and removes confirmed events from the list', async () => {
@@ -174,12 +173,18 @@ describe('AdminEventsPage remove event flow', () => {
     expect(container.querySelector('[style]')).toBeNull();
 
     for (const title of ['Draft Event', 'Published Event', 'Completed Event', 'Canceled Event']) {
-      expect(screen.getByRole('button', { name: `Remove ${title}` })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: `More actions for ${title}` })).toBeInTheDocument();
     }
 
     // Cancel leaves the event untouched and returns focus to trigger
-    const pubRemoveBtn = screen.getByRole('button', { name: 'Remove Published Event' });
-    fireEvent.click(pubRemoveBtn);
+    const pubRemoveBtn = screen.getByRole('button', { name: 'More actions for Published Event' });
+    fireEvent.keyDown(pubRemoveBtn, { key: 'Enter' });
+    const removeAction = await screen.findByRole('menuitem', { name: 'Remove' });
+    fireEvent.keyDown(removeAction, { key: 'Escape' });
+    await waitFor(() => expect(pubRemoveBtn).toHaveFocus());
+    expect(deletedIds).toEqual([]);
+    fireEvent.keyDown(pubRemoveBtn, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }));
     const firstDialog = await screen.findByRole('dialog');
     const keepBtn = within(firstDialog).getByRole('button', { name: 'Keep event' });
     expect(keepBtn).toHaveFocus();
@@ -192,7 +197,8 @@ describe('AdminEventsPage remove event flow', () => {
     expect(deletedIds).toEqual([]);
 
     // Confirm removal deletes the event and removes it from the rendered list
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Published Event' }));
+    fireEvent.keyDown(pubRemoveBtn, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }));
     const confirmDialog = await screen.findByRole('dialog');
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Remove permanently' }));
 
@@ -265,7 +271,8 @@ describe('AdminEventsPage remove event flow', () => {
     expect(top.parentElement).toHaveFocus();
     fireEvent.click(within(top).getByRole('button', { name: 'Next' }));
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove Last Page Two Event' }));
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'More actions for Last Page Two Event' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove permanently' }));
 

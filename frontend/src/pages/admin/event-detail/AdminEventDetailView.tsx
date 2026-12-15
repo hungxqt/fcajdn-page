@@ -59,6 +59,7 @@ export function AdminEventDetailView({
     setAttendeePage,
     attendees,
     attendeesLoading,
+    attendeesError,
     loadAttendees,
     loadEvent,
     csvInclude,
@@ -97,12 +98,13 @@ export function AdminEventDetailView({
   const sectionId = useId();
   if (!event) return null;
   const seatsAvailable = Math.max(0, event.capacity - (event.registered_count ?? 0));
-  const pendingCount = attendees?.summary?.pending ?? event.pending_application_count ?? 0;
+  const pendingCount = attendees?.summary?.pending ??
+    (model.isGlobalAdmin ? event.pending_application_count : undefined);
   const releasedCount =
     (attendees?.summary?.reconfirmation_counts?.released ?? 0) +
     (attendees?.summary?.reconfirmation_counts?.auto_released ?? 0);
   const showFreedSeatCallout =
-    event.status === "published" && seatsAvailable > 0 && pendingCount > 0 && releasedCount > 0;
+    event.status === "published" && seatsAvailable > 0 && (pendingCount ?? 0) > 0 && releasedCount > 0;
   const isAdmin = model.user?.role === "admin";
   const canManagePartners =
     isAdmin || event.viewer?.staff_role === "co_organizer";
@@ -113,7 +115,7 @@ export function AdminEventDetailView({
     prepOverdueCount: model.prepOverdueCount,
   });
   const visibleTabs = sectionGroups.flatMap((group) => group.items);
-  const canReviewAttendees = event.status === "published";
+  const canReviewAttendees = event.status === "published" && (!model.user || isAdmin || event.viewer?.staff_role === "co_organizer");
   const stalePendingCount =
     attendees?.summary?.stale_pending_count ??
     event.stale_pending_count ??
@@ -150,6 +152,9 @@ export function AdminEventDetailView({
 
       <AdminEventHeaderStats
         event={event}
+        pendingCount={pendingCount}
+        canReviewApplications={canReviewAttendees}
+        canManageEvent={!model.user || isAdmin}
         onOpenClone={(trigger) => {
           cloneTriggerRef.current = trigger;
           setCloneOpen(true);
@@ -250,6 +255,8 @@ export function AdminEventDetailView({
               event={event}
               attendees={attendees}
               attendeesLoading={attendeesLoading}
+              attendeesError={attendeesError}
+              onRetryAttendees={() => void loadAttendees()}
               attendeeStatus={attendeeStatus}
               reconfirmationStatus={reconfirmationStatus}
               attendeeStaleOnly={attendeeStaleOnly}

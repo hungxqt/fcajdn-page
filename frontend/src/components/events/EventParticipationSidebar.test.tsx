@@ -76,7 +76,7 @@ describe('EventParticipationSidebar speaker conversion', () => {
   it('hides attendee apply and the withdrawn alert for an approved speaker', () => {
     renderSidebar(speaker('approved'), closedReg('converted_to_speaker'));
     expect(screen.queryByRole('button', { name: 'Apply again' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Register to attend' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Apply to attend' })).toBeNull();
     expect(screen.queryByText(/previous application was withdrawn/)).toBeNull();
     expect(screen.getByText('You are speaking at this event. Your speaker ticket replaces an attendee registration.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'View speaker ticket' })).toBeTruthy();
@@ -84,13 +84,13 @@ describe('EventParticipationSidebar speaker conversion', () => {
 
   it('keeps attendee registration available while the speaker proposal is pending', () => {
     renderSidebar(speaker('pending'), null);
-    expect(screen.getByRole('button', { name: 'Register to attend' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Apply to attend' })).toBeTruthy();
     expect(screen.queryByText(/You are speaking at this event/)).toBeNull();
   });
 
   it('blocks cross-role attendee apply when speaker participation is restricted, and offers apply again when not restricted', () => {
     renderSidebar(speaker('revoked'), closedReg('converted_to_speaker'));
-    expect(screen.queryByRole('button', { name: 'Register to attend' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Apply to attend' })).toBeNull();
     expect(screen.getByText(/participation access for this event was revoked/i)).toBeTruthy();
 
     // When explicit restriction is false (e.g. legacy speaker revoke or lifted restriction), apply flow is restored.
@@ -128,7 +128,7 @@ describe('EventParticipationSidebar speaker conversion', () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('button', { name: 'Register to attend' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Apply to attend' })).toBeTruthy();
   });
 
   it('keeps the withdrawn alert and Apply again for a user withdrawal', () => {
@@ -193,7 +193,7 @@ describe('EventParticipationSidebar ticket entry', () => {
         />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('link', { name: 'Sign in to participate' }).getAttribute('href'))
+    expect(screen.getByRole('link', { name: 'Apply to attend' }).getAttribute('href'))
       .toBe('/login?next=%2Fevents%2Fevent-1%3Ftab%3Dx');
   });
 

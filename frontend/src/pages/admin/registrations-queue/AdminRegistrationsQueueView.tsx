@@ -3,7 +3,6 @@ import { BatchReviewModal } from '../../../components/admin/BatchReviewModal';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { LiveStatusBadge } from '../../../components/ui/LiveStatusBadge';
-import { Modal } from '../../../components/ui/Modal';
 import { QueueFilters } from './QueueFilters';
 import { QueueTable } from './QueueTable';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
@@ -14,7 +13,6 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     staleFilterActive,
     updateParam,
     actionSuccess,
-    actionError,
     selectionNotice,
     showSelection,
     effectiveSelectedIds,
@@ -67,7 +65,6 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
       ) : null}
 
       {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
-      {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
       {selectionNotice ? <Alert tone="info">{selectionNotice}</Alert> : null}
 
       <QueueFilters model={model} />
@@ -145,17 +142,6 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
         onConflictRefresh={() => void load()}
       />
 
-      <Modal
-        open={Boolean(model.overLimitItem)}
-        title="Approve above the capacity target?"
-        onClose={() => { if (model.approvingId === null) model.setOverLimitItem(null); }}
-        footer={<>
-          <Button variant="secondary" disabled={model.approvingId !== null} onClick={() => model.setOverLimitItem(null)}>Cancel</Button>
-          <Button loading={model.approvingId !== null} onClick={() => { if (model.overLimitItem) void model.handleQuickApprove(model.overLimitItem, true); }}>Confirm approval</Button>
-        </>}
-      >
-        {model.overLimitItem ? <p className="ui-m-0">Approving <strong>{model.overLimitItem.applicant.name}</strong> for "{model.overLimitItem.event.title}" exceeds the event target or venue limit. Capacity is advisory; confirm only if the organizers accept the over-capacity warning.</p> : null}
-      </Modal>
     </div>
   );
 }
