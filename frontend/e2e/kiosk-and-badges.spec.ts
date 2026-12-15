@@ -91,7 +91,9 @@ test.describe('P3-F02 Kiosk Mode & Name Badge Export E2E', () => {
       await page.getByRole('button', { name: 'Check in ticket' }).click();
 
       await expect(page.getByTestId('kiosk-result-overlay')).toContainText('Welcome, Nguyễn Gia Bảo!');
-      await expect(page.getByRole('status')).toContainText('Checked in Nguyễn Gia Bảo');
+      await expect(
+        page.locator('[role="status"]', { hasText: 'Checked in Nguyễn Gia Bảo' }),
+      ).toHaveCount(1);
       await expect(page.getByTestId('kiosk-result-overlay')).toHaveCount(0, { timeout: 6000 });
 
       // Masked guest lookup for guest2 (<3 chars yields no results; 3+ chars displays masked email and admits).

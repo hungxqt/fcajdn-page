@@ -111,7 +111,7 @@ export function KioskLockModal({
                   key={digit}
                   type="button"
                   variant="outline"
-                  className="min-h-12 text-lg font-semibold tabular-nums"
+                  className="min-h-ext-48 text-lg font-semibold tabular-nums"
                   onClick={() => appendDigit(digit)}
                   disabled={submitting}
                 >
@@ -121,7 +121,7 @@ export function KioskLockModal({
               <Button
                 type="button"
                 variant="outline"
-                className="min-h-12 text-xs font-medium"
+                className="min-h-ext-48 text-xs font-medium"
                 onClick={() => {
                   setError(null);
                   setPin('');
@@ -133,7 +133,7 @@ export function KioskLockModal({
               <Button
                 type="button"
                 variant="outline"
-                className="min-h-12 text-lg font-semibold tabular-nums"
+                className="min-h-ext-48 text-lg font-semibold tabular-nums"
                 onClick={() => appendDigit('0')}
                 disabled={submitting}
               >
@@ -142,7 +142,7 @@ export function KioskLockModal({
               <Button
                 type="button"
                 variant="outline"
-                className="min-h-12"
+                className="min-h-ext-48"
                 aria-label="Backspace digit"
                 onClick={() => setPin((prev) => prev.slice(0, -1))}
                 disabled={submitting || pin.length === 0}
@@ -154,7 +154,7 @@ export function KioskLockModal({
             <Button
               type="submit"
               variant="primary"
-              className="min-h-12 w-full text-base"
+              className="min-h-ext-48 w-full text-base"
               disabled={submitting || pin.length < 6}
             >
               <LockOpen className="size-5" aria-hidden="true" />
@@ -177,7 +177,7 @@ export function KioskLockModal({
             <Button
               type="submit"
               variant="primary"
-              className="min-h-12 w-full text-base"
+              className="min-h-ext-48 w-full text-base"
               disabled={submitting || !password}
             >
               <KeyRound className="size-5" aria-hidden="true" />

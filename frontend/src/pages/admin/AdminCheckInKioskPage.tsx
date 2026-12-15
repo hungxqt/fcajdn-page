@@ -90,7 +90,7 @@ export function AdminCheckInKioskPage() {
     return (
       <div className="mx-auto flex max-w-2xl flex-col gap-4 p-8">
         <Alert tone="info">Select an event from the Check-In Console to launch kiosk mode.</Alert>
-        <Button asChild variant="primary" className="min-h-12 w-fit">
+        <Button asChild variant="primary" className="min-h-ext-48 w-fit">
           <Link to="/admin/check-in">Go to Check-in Console</Link>
         </Button>
       </div>
@@ -570,7 +570,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
         <div className="flex flex-wrap items-center gap-2">
           {!isSessionLocked ? (
             <>
-              <Button asChild variant="outline" className="min-h-12 bg-surface-base text-text-strong">
+              <Button asChild variant="outline" className="min-h-ext-48 bg-surface-base text-text-strong">
                 <Link to={`/admin/check-in?event=${encodeURIComponent(eventId)}`}>
                   <ArrowLeft className="size-4" aria-hidden="true" />
                   Exit kiosk
@@ -580,7 +580,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
                 <Button
                   type="button"
                   variant="outline"
-                  className="min-h-12 bg-surface-base text-text-strong"
+                  className="min-h-ext-48 bg-surface-base text-text-strong"
                   onClick={() => setSettingsOpen(true)}
                 >
                   <Settings className="size-4" aria-hidden="true" />
@@ -590,7 +590,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
               <Button
                 type="button"
                 variant="primary"
-                className="min-h-12 px-5"
+                className="min-h-ext-48 px-5"
                 disabled={!config?.has_exit_pin}
                 onClick={handleLockKiosk}
               >
@@ -602,7 +602,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
             <Button
               type="button"
               variant="outline"
-              className="min-h-12 bg-surface-base px-5 text-text-strong"
+              className="min-h-ext-48 bg-surface-base px-5 text-text-strong"
               onClick={() => setLockModalOpen(true)}
             >
               <LockOpen className="size-4" aria-hidden="true" />
@@ -684,7 +684,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
                 <Button
                   type="submit"
                   variant="primary"
-                  className="min-h-12 w-full text-base"
+                  className="min-h-ext-48 w-full text-base"
                   disabled={submitting || !manualInput.trim()}
                 >
                   {submitting ? 'Checking in…' : 'Check in ticket'}
@@ -703,7 +703,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
                 <Button
                   type="button"
                   variant="outline"
-                  className="min-h-12 w-full text-base"
+                  className="min-h-ext-48 w-full text-base"
                   onClick={() => setLookupOpen(true)}
                 >
                   <Search className="size-5" aria-hidden="true" />
