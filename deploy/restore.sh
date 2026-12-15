@@ -2,20 +2,28 @@
 # Restore a custom-format pg_dump archive into a separate database, reapply hardening and
 # per-DB search_path settings, verify design 19.3, 19.3.6, and 19.6 invariants, and run the sweeps + ops_report.
 #
-#   deploy/restore.sh <dump-file> [--env-file deploy/.env.prod.local] [--target-db event_platform_restore] [--allow-overwrite-primary]
+#   deploy/restore.sh <dump-file> [--compose-file deploy/docker-compose.prod.yml] [--project-directory DIR] [--project-name NAME] [--env-file deploy/.env.prod.local] [--target-db event_platform_restore] [--allow-overwrite-primary]
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
 dump_file=""
+compose_file="deploy/docker-compose.prod.yml"
+compose_file_explicit=0
+project_dir=""
+project_name=""
 env_file="deploy/.env.prod.local"
+env_file_explicit=0
 target_db="event_platform_restore"
 allow_primary=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --env-file) env_file="$2"; shift 2 ;;
+    --compose-file) compose_file="$2"; compose_file_explicit=1; shift 2 ;;
+    --project-directory) project_dir="$2"; shift 2 ;;
+    --project-name) project_name="$2"; shift 2 ;;
+    --env-file) env_file="$2"; env_file_explicit=1; shift 2 ;;
     --target-db) target_db="$2"; shift 2 ;;
     --allow-overwrite-primary) allow_primary=1; shift ;;
     -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
@@ -32,29 +40,88 @@ done
 
 [ -n "$dump_file" ] || { sed -n '2,6p' "$0" >&2; exit 2; }
 [ -f "$dump_file" ] || { echo "dump file not found: $dump_file" >&2; exit 2; }
-[ -f "$env_file" ] || { echo "env file not found: $env_file" >&2; exit 2; }
+
+if [ "$env_file_explicit" = 0 ] && { [ "$compose_file_explicit" = 1 ] || [ -n "$project_dir" ]; }; then
+  [ -f "$env_file" ] || env_file=""
+fi
+if [ -n "$env_file" ]; then
+  [ -f "$env_file" ] || { echo "env file not found: $env_file" >&2; exit 2; }
+fi
+
+compose_args=()
+[ -n "$project_dir" ] && compose_args+=(--project-directory "$project_dir")
+[ -n "$project_name" ] && compose_args+=(-p "$project_name")
+IFS=',' read -ra _rs_cfs <<< "$compose_file"
+for cf in "${_rs_cfs[@]}"; do
+  cf="${cf#"${cf%%[![:space:]]*}"}"
+  cf="${cf%"${cf##*[![:space:]]}"}"
+  [ -n "$cf" ] || continue
+  cf_path="$cf"
+  if [[ "$cf_path" != /* ]] && [ -n "$project_dir" ]; then
+    cf_path="${project_dir%/}/${cf_path}"
+  fi
+  [ -f "$cf_path" ] || { echo "compose file not found: $cf_path" >&2; exit 2; }
+  compose_args+=(-f "$cf_path")
+done
+[ -n "$env_file" ] && compose_args+=(--env-file "$env_file")
+
+compose() {
+  docker compose "${compose_args[@]}" "$@"
+}
 
 env_val() {
   sed -n "s/^$1=//p" "$env_file" | head -n1 | tr -d '\r'
 }
 
-pg_db="$(env_val POSTGRES_DB)"
+cfg_val() {
+  local svc="$1" key="$2"
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$cfg_json" | jq -r --arg s "$svc" --arg k "$key" '.services[$s].environment[$k] // "" | tostring'
+  else
+    printf '%s' "$cfg_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); v=d.get("services",{}).get(sys.argv[1],{}).get("environment",{}).get(sys.argv[2]); print("" if v is None else str(v))' "$svc" "$key"
+  fi
+}
+
+if [ -n "$env_file" ]; then
+  pg_db="$(env_val POSTGRES_DB)"
+  superuser="$(env_val POSTGRES_SUPERUSER)"
+  pg_pw="$(env_val POSTGRES_PASSWORD)"
+  owner_pw="$(env_val APP_OWNER_PASSWORD)"
+  runtime_pw="$(env_val APP_RUNTIME_PASSWORD)"
+  queue_pw="$(env_val APP_QUEUE_PASSWORD)"
+  db_host="$(env_val DB_HOST)"
+  db_port="$(env_val DB_PORT)"
+  sslmode="$(env_val DB_SSLMODE)"
+else
+  cfg_json="$(compose config --format json)"
+  pg_db="$(cfg_val postgres POSTGRES_DB)"
+  superuser="$(cfg_val postgres POSTGRES_USER)"
+  pg_pw="$(cfg_val postgres POSTGRES_PASSWORD)"
+  owner_pw="$(cfg_val postgres APP_OWNER_PASSWORD)"
+  runtime_pw="$(cfg_val postgres APP_RUNTIME_PASSWORD)"
+  queue_pw="$(cfg_val postgres APP_QUEUE_PASSWORD)"
+  db_host="$(cfg_val db-grants PGHOST)"
+  [ -n "$db_host" ] || db_host="$(cfg_val api DB_HOST)"
+  db_port="$(cfg_val db-grants PGPORT)"
+  [ -n "$db_port" ] || db_port="$(cfg_val api DB_PORT)"
+  sslmode="$(cfg_val db-grants PGSSLMODE)"
+  [ -n "$sslmode" ] || sslmode="$(cfg_val api DB_SSLMODE)"
+  if [ -z "$db_host" ] || [ -z "$db_port" ] || [ -z "$sslmode" ]; then
+    api_db_url="$(cfg_val api DATABASE_URL)"
+    [ -n "$db_host" ] || db_host="$(printf '%s' "$api_db_url" | sed -n 's#^[^@]*@\([^:/?]*\).*#\1#p')"
+    [ -n "$db_port" ] || db_port="$(printf '%s' "$api_db_url" | sed -n 's#^[^@]*@[^:/?]*:\([0-9][0-9]*\).*#\1#p')"
+    [ -n "$sslmode" ] || sslmode="$(printf '%s' "$api_db_url" | sed -n 's#.*[?&]sslmode=\([^&]*\).*#\1#p')"
+  fi
+fi
+
 pg_db="${pg_db:-event_platform}"
-superuser="$(env_val POSTGRES_SUPERUSER)"
 superuser="${superuser:-db_admin}"
-pg_pw="$(env_val POSTGRES_PASSWORD)"
-owner_pw="$(env_val APP_OWNER_PASSWORD)"
-runtime_pw="$(env_val APP_RUNTIME_PASSWORD)"
-queue_pw="$(env_val APP_QUEUE_PASSWORD)"
-db_host="$(env_val DB_HOST)"
 db_host="${db_host:-postgres}"
-db_port="$(env_val DB_PORT)"
 db_port="${db_port:-5432}"
-sslmode="$(env_val DB_SSLMODE)"
 sslmode="${sslmode:-require}"
 
 [ -n "$pg_pw" ] && [ -n "$owner_pw" ] && [ -n "$runtime_pw" ] && [ -n "$queue_pw" ] || {
-  echo "database passwords missing in $env_file" >&2; exit 2
+  echo "database passwords missing (pass --env-file or inline Compose secrets override)" >&2; exit 2
 }
 
 if [ "$db_host" != "postgres" ]; then
@@ -74,14 +141,12 @@ if [[ ! "$target_db" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
   exit 2
 fi
 
-compose() {
-  docker compose -f deploy/docker-compose.prod.yml --env-file "$env_file" "$@"
-}
-
 if [ -z "${IMAGE_TAG:-}" ]; then
   running_img="$(compose ps --format '{{.Image}}' api 2>/dev/null | head -n1 || true)"
-  if [ -n "$running_img" ] && [[ "$running_img" == *:* ]]; then
-    export IMAGE_TAG="${running_img##*:}"
+  last_part="${running_img##*/}"
+  if [ -n "$running_img" ] && [[ "$last_part" == *:* ]]; then
+    export IMAGE_TAG="${last_part#*:}"
+    export APP_IMAGE="$running_img"
   fi
 fi
 

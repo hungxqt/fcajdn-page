@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Decide whether a commit range needs a production build + deploy (docs/CI_CD_PIPELINE.md §3).
+# Decide whether a commit range needs a build + deploy, or compute the deterministic hash
+# of all deployable files for a commit (docs/CI_CD_PIPELINE.md).
 #
 #   deploy/ci/deploy-paths.sh <base-sha|""> <head-sha>
+#   deploy/ci/deploy-paths.sh --tree-hash <commit-sha>
 #
 # Prints `true` or `false` on stdout; the matching (deployable) files go to stderr for the log.
 # Only backend and frontend *source* changes deploy: everything that ends up inside the runtime image
@@ -10,9 +12,6 @@
 #
 # An empty or unknown base (first run, history rewritten, state missing) means "deploy".
 set -euo pipefail
-
-base="${1:-}"
-head="${2:?usage: deploy-paths.sh <base-sha> <head-sha>}"
 
 is_deployable() {
   case "$1" in
@@ -27,6 +26,35 @@ is_deployable() {
   esac
   return 1
 }
+
+calc_sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  else
+    echo "::error::Neither sha256sum nor shasum is available" >&2
+    return 1
+  fi
+}
+
+if [ "${1:-}" = "--tree-hash" ]; then
+  target="${2:?usage: deploy-paths.sh --tree-hash <commit-sha>}"
+  sha="$(git rev-parse --verify "${target}^{commit}")"
+  git ls-tree -r --full-tree "$sha" \
+    | while IFS=$'\t' read -r meta path; do
+        [ -n "$path" ] || continue
+        if is_deployable "$path"; then
+          printf '%s\t%s\n' "$meta" "$path"
+        fi
+      done \
+    | LC_ALL=C sort \
+    | calc_sha256_stdin
+  exit 0
+fi
+
+base="${1:-}"
+head="${2:?usage: deploy-paths.sh <base-sha> <head-sha>}"
 
 if [ -z "$base" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
   echo "no usable base commit ('${base:-<empty>}'); treating as full deploy" >&2

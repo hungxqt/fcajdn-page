@@ -1,0 +1,72 @@
+# Continuous delivery to the Development environment (`https://dev-page.awsfcaj.tech`).
+#
+#   push/merge to develop ──► plan (runner: dev) ──► build (GitHub-hosted) ──► deploy (runner: dev)
+#
+# Dev never updates `:latest`, isolates Postgres/MinIO/Compose project (`event-platform-dev`),
+# renders GitHub Environment `dev` secrets into `docker-compose.dev.secrets.yml` (mode 0600, no `.env`),
+# and writes verified release manifests to `.deploy-state/releases/<deployable_hash>.json` so Production
+# can promote the tested digest without rebuilding.
+name: Deploy Dev
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA to deploy to Dev (empty = current develop). Older SHA = rollback."
+        required: false
+        default: ""
+        type: string
+      maintenance:
+        description: "Stop-then-migrate maintenance release (stop app, drain DB, backup, migrate)"
+        type: boolean
+        default: false
+      force:
+        description: "Deploy even when no deployable source changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Serialize Dev deployments; never cancel an active deployment when a newer commit arrives.
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    name: Deploy to Dev
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/develop')
+    uses: ./.github/workflows/reusable-deploy.yml
+    with:
+      environment: dev
+      runner_labels: '["self-hosted", "linux", "dev"]'
+      target_branch: develop
+      compose_project: event-platform-dev
+      deployment_directory: ${{ vars.DEV_DEPLOY_DIR || '/opt/fcajdn-page-dev' }}
+      compose_files: deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml
+      env_file: ""
+      state_file: ${{ vars.DEV_DEPLOY_STATE_FILE || '.deploy-state/dev.json' }}
+      peer_state_file: ${{ vars.PROD_DEPLOY_STATE_ABS || '/opt/fcajdn-page/.deploy-state/production.json' }}
+      storage_provider: minio
+      base_url: ${{ vars.DEV_DEPLOY_BASE_URL || 'https://dev-page.awsfcaj.tech' }}
+      public_url: https://dev-page.awsfcaj.tech
+      keep_images: ${{ vars.DEV_DEPLOY_KEEP_IMAGES || '3' }}
+      smoke_run_storage_probe: ${{ vars.DEV_SMOKE_RUN_STORAGE_PROBE || '0' }}
+      smoke_mailpit_url: ${{ vars.DEV_SMOKE_MAILPIT_URL || 'http://127.0.0.1:28025' }}
+      smoke_curl_opts: ${{ vars.DEV_SMOKE_CURL_OPTS || '-k --connect-to dev-page.awsfcaj.tech:443:127.0.0.1:18443' }}
+      backup_before_deploy: ${{ vars.DEV_BACKUP_BEFORE_DEPLOY || 'false' }}
+      m5_gate_mode: ${{ vars.DEV_M5_GATE_MODE || 'auto' }}
+      publish_latest: false
+      enable_promote: false
+      ref: ${{ inputs.ref || '' }}
+      maintenance: ${{ inputs.maintenance == true }}
+      force: ${{ inputs.force == true }}
+      promote_digest: ""
+      manual: ${{ github.event_name == 'workflow_dispatch' }}
+      default_sha: ${{ github.sha }}
+    secrets: inherit

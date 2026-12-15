@@ -23,7 +23,7 @@ name: Cache warm
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - Cargo.lock
       - Cargo.toml

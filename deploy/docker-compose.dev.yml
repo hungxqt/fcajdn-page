@@ -1,0 +1,196 @@
+# Development environment override for `deploy/docker-compose.prod.yml` (base).
+# Usage on the Dev host (/opt/fcajdn-page-dev) without any external `.env` file:
+#   docker compose \
+#     -f deploy/docker-compose.prod.yml \
+#     -f deploy/docker-compose.dev.yml \
+#     -f docker-compose.dev.secrets.yml \
+#     up -d
+#
+# All non-secret Dev settings are declared directly below. Secrets (DB passwords,
+# CSRF/Unsubscribe/MFA keys, MinIO credentials) live solely in the server-only
+# `docker-compose.dev.secrets.yml` (chmod 600, gitignored, generated from GitHub
+# Environment `dev` Secrets during CD or initial setup). Never commit secrets here.
+name: event-platform-dev
+
+x-dev-app-env: &dev-app-env
+  LOCO_ENV: production
+  HOST: https://dev-page.awsfcaj.tech
+  FRONTEND_URL: https://dev-page.awsfcaj.tech
+  CONTACT_URL: https://www.facebook.com/groups/1829595901579920
+  LOG_LEVEL: info
+  CHATOPS_ENABLED: "false"
+  CHATOPS_ENCRYPTION_KEY: ""
+  GOOGLE_OAUTH_ENABLED: "false"
+  GOOGLE_OAUTH_CLIENT_ID: ""
+  GOOGLE_OAUTH_CLIENT_SECRET: ""
+  GOOGLE_OAUTH_REDIRECT_URI: ""
+  GOOGLE_OAUTH_STATE_ENCRYPTION_KEY: ""
+  CORS_ENABLED: "false"
+  CORS_ALLOW_ORIGINS: ""
+  MAILER_HOST: mailpit
+  MAILER_PORT: "1025"
+  MAILER_TLS: none
+  MAILER_USER: dev
+  MAILER_PASSWORD: dev
+  MAIL_FROM: "FCAJ Da Nang Dev <no-reply@dev-page.awsfcaj.tech>"
+  MAIL_DOMAIN: dev-page.awsfcaj.tech
+  STORAGE_BUCKET: event-platform-dev-slides
+  STORAGE_REGION: us-east-1
+  STORAGE_ENDPOINT: https://dev-page.awsfcaj.tech
+  STORAGE_PUBLIC_ORIGIN: https://dev-page.awsfcaj.tech
+  STORAGE_MISSING_OBJECT_AS_404: "true"
+  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+  SSL_CERT_DIR: /etc/ssl/proxy-certs
+  DB_MAX_CONNECTIONS: "10"
+  QUEUE_MAX_CONNECTIONS: "3"
+  QUEUE_NUM_WORKERS: "1"
+  METRICS_SCRAPE_TOKEN: ""
+  BACKUP_FRESHNESS_REQUIRED: "false"
+  MAIL_WEBHOOK_ENABLED: "false"
+  MAIL_WEBHOOK_SECRET: ""
+  MAIL_WEBHOOK_REPLAY_WINDOW_SECONDS: "300"
+  # Required under LOCO_ENV=production solely for cleartext Mailpit on internal `backend` network.
+  # PostgreSQL and object storage keep TLS enabled (`sslmode=require` and `https://`).
+  ALLOW_INSECURE_LOCAL_TRANSPORT: "true"
+
+services:
+  postgres:
+    image: event-platform-postgres:${DEV_INFRA_TAG:-dev}
+    mem_limit: 512m
+    pids_limit: 256
+    environment:
+      POSTGRES_USER: db_admin
+      POSTGRES_DB: event_platform_dev
+
+  mailpit:
+    profiles: !reset []
+    mem_limit: 128m
+    pids_limit: 128
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports: !override
+      - "127.0.0.1:28025:8025"
+
+  proxy-certs:
+    image: event-platform-proxy:${DEV_INFRA_TAG:-dev}
+    environment:
+      PROXY_EXPORT_PUBLIC_CERT: "true"
+      PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
+
+  minio:
+    profiles: !reset []
+    mem_limit: 256m
+    pids_limit: 256
+    environment:
+      HOME: /tmp
+      MC_CONFIG_DIR: /tmp/.mc
+      MINIO_API_CORS_ALLOW_ORIGIN: https://dev-page.awsfcaj.tech
+      MINIO_BROWSER: "off"
+
+  minio-init:
+    profiles: !reset []
+    environment:
+      HOME: /tmp
+      MC_CONFIG_DIR: /tmp/.mc
+      STORAGE_BUCKET: event-platform-dev-slides
+
+  migrate:
+    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    build: !reset null
+    mem_limit: 256m
+    pids_limit: 256
+    environment:
+      <<: *dev-app-env
+      EVENT_DATA_WIPE_CONFIRM: ""
+      RUST_LOG: ""
+
+  db-grants:
+    image: event-platform-postgres:${DEV_INFRA_TAG:-dev}
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: app_owner
+      PGDATABASE: event_platform_dev
+      PGSSLMODE: require
+
+  doctor:
+    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    environment:
+      <<: *dev-app-env
+
+  api:
+    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    mem_limit: 512m
+    pids_limit: 1024
+    environment:
+      <<: *dev-app-env
+      BINDING: 0.0.0.0
+      PORT: "5150"
+      QUEUE_MAX_CONNECTIONS: "2"
+
+  worker:
+    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    mem_limit: 256m
+    pids_limit: 512
+    environment:
+      <<: *dev-app-env
+      DB_MAX_CONNECTIONS: "5"
+      QUEUE_MAX_CONNECTIONS: "3"
+      QUEUE_NUM_WORKERS: "1"
+
+  scheduler:
+    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    mem_limit: 128m
+    pids_limit: 256
+    environment:
+      <<: *dev-app-env
+      DB_MAX_CONNECTIONS: "2"
+      QUEUE_MAX_CONNECTIONS: "2"
+
+  proxy:
+    image: event-platform-proxy:${DEV_INFRA_TAG:-dev}
+    mem_limit: 128m
+    pids_limit: 256
+    environment:
+      PROXY_ROLE: app
+      PROXY_HTTPS_PORT: "443"
+      PROXY_AUTH_INIT_RATE: 300r/m
+      PROXY_AUTH_INIT_BURST: "100"
+      PROXY_AUTH_RATE: 120r/m
+      PROXY_AUTH_BURST: "60"
+      PROXY_AUTH_REGISTER_RATE: 30r/m
+      PROXY_AUTH_REGISTER_BURST: "10"
+      PROXY_AUTH_RESET_RATE: 20r/m
+      PROXY_AUTH_RESET_BURST: "5"
+      PROXY_API_RATE: 300r/m
+      PROXY_API_BURST: "50"
+      PROXY_WEBHOOK_RATE: 120r/m
+      PROXY_WEBHOOK_BURST: "30"
+      PROXY_STATIC_RATE: 100r/s
+      PROXY_STATIC_BURST: "200"
+      PROXY_HEALTH_ALLOW_CIDR: 127.0.0.1/32
+      PROXY_RESOLVER: 127.0.0.11
+      PROXY_MINIO_SERVER_NAME: ""
+      PROXY_MINIO_PATH_BUCKET: event-platform-dev-slides
+      PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
+    networks:
+      backend:
+        aliases:
+          - dev-page.awsfcaj.tech
+      edge:
+    ports: !override
+      - "127.0.0.1:18443:443"
+      - "127.0.0.1:18080:80"
+
+  minio-proxy:
+    image: event-platform-proxy:${DEV_INFRA_TAG:-dev}
+    profiles: !reset []
+    mem_limit: 64m
+    pids_limit: 128
+    environment:
+      PROXY_ROLE: minio-proxy
+      PROXY_RESOLVER: 127.0.0.11
+      PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
+    ports: !override
+      - "127.0.0.1:19443:9443"

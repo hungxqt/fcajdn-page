@@ -1,0 +1,477 @@
+# Reusable CD workflow shared by Dev (`develop`) and Production (`main`).
+# Separates:
+#   1. plan           (self-hosted target env) — git ancestry, path filter, state, promotion lookup
+#   2. build          (GitHub-hosted)          — promote digest or Buildx build+push :<sha12> (no :latest yet)
+#   3. deploy         (self-hosted target env) — host flock lock, pull digest, migrate, smoke, state, cross-cleanup
+#   4. publish_latest (GitHub-hosted)          — updates :latest ONLY after forward Production deploy succeeds
+name: Reusable Deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: "Target GitHub Environment name (dev or production)"
+        required: true
+        type: string
+      runner_labels:
+        description: "JSON array of self-hosted runner labels for plan and deploy jobs"
+        required: true
+        type: string
+      target_branch:
+        description: "Branch to track and deploy from (develop or main)"
+        required: true
+        type: string
+      compose_project:
+        description: "Docker Compose project name (event-platform-dev or event-platform-prod)"
+        required: true
+        type: string
+      deployment_directory:
+        description: "Persistent deployment directory on the VM outside GITHUB_WORKSPACE"
+        required: true
+        type: string
+      compose_files:
+        description: "Comma-separated Compose file path(s) relative to deployment_directory"
+        required: false
+        default: "docker-compose.local.yml"
+        type: string
+      env_file:
+        description: "Optional external env file path relative to deployment_directory (empty = none)"
+        required: false
+        default: ""
+        type: string
+      state_file:
+        description: "Deployment state JSON path (relative to deployment_directory or absolute)"
+        required: false
+        default: ""
+        type: string
+      peer_state_file:
+        description: "Sibling environment state JSON path (cross-state image protection + promotion manifest)"
+        required: false
+        default: ""
+        type: string
+      dockerhub_repository:
+        description: "Docker Hub repository name"
+        required: false
+        default: "tqhung0105/fcajdn-page"
+        type: string
+      storage_provider:
+        description: "Optional storage provider override (minio or s3)"
+        required: false
+        default: ""
+        type: string
+      base_url:
+        description: "Local reverse-proxy URL for post-deploy smoke checks"
+        required: false
+        default: ""
+        type: string
+      public_url:
+        description: "Public HTTPS URL displayed in GitHub Environment deployment status"
+        required: false
+        default: ""
+        type: string
+      keep_images:
+        description: "Minimum retained app image versions on host (>= 3)"
+        required: false
+        default: "3"
+        type: string
+      smoke_run_storage_probe:
+        description: "Set to '1' to execute storage probe during smoke test"
+        required: false
+        default: "0"
+        type: string
+      smoke_mailpit_url:
+        description: "Mailpit HTTP URL for smoke test ('off' skips check)"
+        required: false
+        default: "off"
+        type: string
+      smoke_curl_opts:
+        description: "Extra curl flags passed to deploy/smoke.sh via SMOKE_CURL_OPTS"
+        required: false
+        default: "-k"
+        type: string
+      backup_before_deploy:
+        description: "Pre-migration pg_dump before deploy (set exactly 'false' to skip on non-maintenance deploys)"
+        required: false
+        default: "true"
+        type: string
+      m5_gate_mode:
+        description: "M5 gate mode (auto or always)"
+        required: false
+        default: "auto"
+        type: string
+      publish_latest:
+        description: "Allow updating :latest after successful forward non-rollback deploy"
+        required: false
+        default: false
+        type: boolean
+      enable_promote:
+        description: "Allow reusing verified Dev release manifest digest or explicit promote_digest"
+        required: false
+        default: false
+        type: boolean
+      ref:
+        description: "Target commit SHA/ref to deploy (empty = default_sha)"
+        required: false
+        default: ""
+        type: string
+      maintenance:
+        description: "Run stop-then-migrate maintenance workflow"
+        required: false
+        default: false
+        type: boolean
+      force:
+        description: "Deploy even when no deployable files changed"
+        required: false
+        default: false
+        type: boolean
+      promote_digest:
+        description: "Explicit sha256 digest to promote without rebuilding"
+        required: false
+        default: ""
+        type: string
+      manual:
+        description: "Whether triggered by workflow_dispatch"
+        required: false
+        default: false
+        type: boolean
+      default_sha:
+        description: "Default commit SHA when ref input is empty"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DOCKERHUB_REPOSITORY: ${{ inputs.dockerhub_repository }}
+  COMPOSE_PROJECT_NAME: ${{ inputs.compose_project }}
+
+jobs:
+  plan:
+    name: Plan (${{ inputs.environment }})
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.plan.outputs.deploy }}
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      deployable_hash: ${{ steps.plan.outputs.deployable_hash }}
+      last_sha: ${{ steps.plan.outputs.last_sha }}
+      is_rollback: ${{ steps.plan.outputs.is_rollback }}
+      publish_latest: ${{ steps.plan.outputs.publish_latest }}
+      maintenance: ${{ steps.plan.outputs.maintenance }}
+      force: ${{ steps.plan.outputs.force }}
+      update_nginx: ${{ steps.plan.outputs.update_nginx }}
+      update_postgres: ${{ steps.plan.outputs.update_postgres }}
+      promote_digest: ${{ steps.plan.outputs.promote_digest }}
+      expected_image_revision: ${{ steps.plan.outputs.expected_image_revision }}
+      promotion_source: ${{ steps.plan.outputs.promotion_source }}
+    steps:
+      - name: Checkout deploy helpers and git history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          sparse-checkout: deploy/ci
+          persist-credentials: false
+
+      - name: Compute deploy plan and promotion manifest
+        id: plan
+        shell: bash
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          DEPLOY_DIR: ${{ inputs.deployment_directory }}
+          DEPLOY_STATE_FILE: ${{ inputs.state_file }}
+          PEER_STATE_FILE: ${{ inputs.peer_state_file }}
+          ENABLE_PROMOTE: ${{ inputs.enable_promote }}
+          PUBLISH_LATEST_ALLOWED: ${{ inputs.publish_latest }}
+          INPUT_MAINTENANCE: ${{ inputs.maintenance }}
+          INPUT_FORCE: ${{ inputs.force }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_PROMOTE_DIGEST: ${{ inputs.promote_digest }}
+          DEFAULT_SHA: ${{ inputs.default_sha }}
+          MANUAL: ${{ inputs.manual }}
+        run: bash deploy/ci/deploy-plan.sh
+
+  build:
+    name: Build or promote image (${{ inputs.environment }})
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      image_tag: ${{ steps.finalize.outputs.image_tag }}
+      image_digest: ${{ steps.finalize.outputs.image_digest }}
+      image_ref: ${{ steps.finalize.outputs.image_ref }}
+      reused: ${{ steps.inspect.outputs.exists }}
+      promoted: ${{ steps.inspect.outputs.promoted }}
+    steps:
+      - name: Checkout target commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Validate Docker Hub push credentials
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "${DOCKERHUB_USERNAME:-}" ] || { echo "::error::Secret DOCKERHUB_USERNAME is not set" >&2; exit 1; }
+          [ -n "${DOCKERHUB_TOKEN:-}" ] || { echo "::error::Secret DOCKERHUB_TOKEN is not set" >&2; exit 1; }
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Inspect promoted or existing Docker Hub image
+        id: inspect
+        shell: bash
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          DEPLOYABLE_HASH: ${{ needs.plan.outputs.deployable_hash }}
+          PROMOTE_DIGEST: ${{ needs.plan.outputs.promote_digest }}
+          EXPECTED_IMAGE_REVISION: ${{ needs.plan.outputs.expected_image_revision }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${PROMOTE_DIGEST:-}" ]; then
+            echo "Inspecting promoted digest ${DOCKERHUB_REPOSITORY}@${PROMOTE_DIGEST}"
+            docker buildx imagetools inspect "${DOCKERHUB_REPOSITORY}@${PROMOTE_DIGEST}" >/dev/null
+            docker pull --quiet "${DOCKERHUB_REPOSITORY}@${PROMOTE_DIGEST}"
+
+            img_tree="$(docker image inspect "${DOCKERHUB_REPOSITORY}@${PROMOTE_DIGEST}" --format '{{index .Config.Labels "dev.fcajdn.deployable-hash"}}' 2>/dev/null || true)"
+            img_rev="$(docker image inspect "${DOCKERHUB_REPOSITORY}@${PROMOTE_DIGEST}" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
+
+            if [ -n "$img_tree" ]; then
+              if [ "$img_tree" != "$DEPLOYABLE_HASH" ]; then
+                echo "::error::Promoted image deployable-hash '$img_tree' does not match target '$DEPLOYABLE_HASH'" >&2
+                exit 1
+              fi
+            elif [ -n "$img_rev" ] && [ -n "${EXPECTED_IMAGE_REVISION:-}" ]; then
+              if [ "$img_rev" != "$EXPECTED_IMAGE_REVISION" ]; then
+                echo "::error::Promoted image revision '$img_rev' does not match expected '$EXPECTED_IMAGE_REVISION'" >&2
+                exit 1
+              fi
+            else
+              echo "::error::Promoted image ${DOCKERHUB_REPOSITORY}@${PROMOTE_DIGEST} lacks deployable-hash/revision verification labels" >&2
+              exit 1
+            fi
+
+            tag_digest="$(docker buildx imagetools inspect "${DOCKERHUB_REPOSITORY}:${TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+            if [ "$tag_digest" != "$PROMOTE_DIGEST" ]; then
+              echo "Tagging promoted digest as ${DOCKERHUB_REPOSITORY}:${TAG} without rebuilding"
+              docker buildx imagetools create --prefer-index=false \
+                -t "${DOCKERHUB_REPOSITORY}:${TAG}" \
+                "${DOCKERHUB_REPOSITORY}@${PROMOTE_DIGEST}"
+            fi
+
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "promoted=true" >> "$GITHUB_OUTPUT"
+            echo "digest=$PROMOTE_DIGEST" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          digest="$(docker buildx imagetools inspect "${DOCKERHUB_REPOSITORY}:${TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+          if [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "Reusing existing immutable image ${DOCKERHUB_REPOSITORY}:${TAG}@${digest}"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+            echo "digest=" >> "$GITHUB_OUTPUT"
+            echo "No existing image for ${DOCKERHUB_REPOSITORY}:${TAG}; building from source."
+          fi
+
+      - name: Build and push application image
+        id: docker_build
+        if: steps.inspect.outputs.exists != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ inputs.dockerhub_repository }}:${{ needs.plan.outputs.tag }}
+          build-args: BUILD_SHA=${{ needs.plan.outputs.tag }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            dev.fcajdn.deployable-hash=${{ needs.plan.outputs.deployable_hash }}
+          cache-from: type=gha,scope=event-platform
+          cache-to: type=gha,scope=event-platform,mode=max
+          no-cache-filters: runtime
+
+      - name: Resolve and verify image digest
+        id: finalize
+        shell: bash
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          DEPLOYABLE_HASH: ${{ needs.plan.outputs.deployable_hash }}
+          REUSED: ${{ steps.inspect.outputs.exists }}
+          PROMOTED: ${{ steps.inspect.outputs.promoted }}
+          PROMOTION_SOURCE: ${{ needs.plan.outputs.promotion_source }}
+          REUSED_DIGEST: ${{ steps.inspect.outputs.digest }}
+          BUILT_DIGEST: ${{ steps.docker_build.outputs.digest }}
+        run: |
+          set -euo pipefail
+
+          if [ "$REUSED" = "true" ]; then
+            digest="$REUSED_DIGEST"
+          else
+            digest="$BUILT_DIGEST"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              digest="$(docker buildx imagetools inspect "${DOCKERHUB_REPOSITORY}:${TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+            fi
+          fi
+
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to resolve valid sha256 digest for ${DOCKERHUB_REPOSITORY}:${TAG} (got: '$digest')" >&2
+            exit 1
+          fi
+
+          docker buildx imagetools inspect "${DOCKERHUB_REPOSITORY}@${digest}" >/dev/null
+          image_ref="${DOCKERHUB_REPOSITORY}:${TAG}@${digest}"
+
+          {
+            echo "image_tag=$TAG"
+            echo "image_digest=$digest"
+            echo "image_ref=$image_ref"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Build artifact (${{ inputs.environment }})"
+            echo "- commit: \`$SHA\`"
+            echo "- deployable hash: \`$DEPLOYABLE_HASH\`"
+            echo "- image: \`$image_ref\`"
+            echo "- reused existing image: \`$REUSED\` (promoted: \`$PROMOTED\`, source: \`$PROMOTION_SOURCE\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    needs: [plan, build]
+    if: needs.plan.outputs.deploy == 'true' && needs.build.result == 'success'
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 60
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ inputs.public_url }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout deployment tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.target_branch }}
+          fetch-depth: 0
+          sparse-checkout: deploy
+          persist-credentials: false
+
+      - name: Deploy ${{ inputs.environment }} stack
+        shell: bash
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          DEPLOY_DIR: ${{ inputs.deployment_directory }}
+          DEPLOY_COMPOSE_FILES: ${{ inputs.compose_files }}
+          DEPLOY_ENV_FILE: ${{ inputs.env_file }}
+          DEPLOY_STATE_FILE: ${{ inputs.state_file }}
+          PEER_STATE_FILE: ${{ inputs.peer_state_file }}
+          DEPLOY_STORAGE_PROVIDER: ${{ inputs.storage_provider }}
+          DEPLOY_BASE_URL: ${{ inputs.base_url }}
+          DEPLOY_KEEP_IMAGES: ${{ inputs.keep_images }}
+          SMOKE_RUN_STORAGE_PROBE: ${{ inputs.smoke_run_storage_probe }}
+          SMOKE_MAILPIT_URL: ${{ inputs.smoke_mailpit_url }}
+          SMOKE_CURL_OPTS: ${{ inputs.smoke_curl_opts }}
+          BACKUP_BEFORE_DEPLOY: ${{ inputs.backup_before_deploy }}
+          M5_GATE_MODE: ${{ inputs.m5_gate_mode }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          TAG: ${{ needs.build.outputs.image_tag }}
+          IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+          IMAGE_REF: ${{ needs.build.outputs.image_ref }}
+          DEPLOYABLE_HASH: ${{ needs.plan.outputs.deployable_hash }}
+          EXPECTED_IMAGE_REVISION: ${{ needs.plan.outputs.expected_image_revision }}
+          PLAN_LAST_SHA: ${{ needs.plan.outputs.last_sha }}
+          IS_ROLLBACK: ${{ needs.plan.outputs.is_rollback }}
+          MAINTENANCE: ${{ needs.plan.outputs.maintenance }}
+          FORCE: ${{ needs.plan.outputs.force }}
+          UPDATE_NGINX: ${{ needs.plan.outputs.update_nginx }}
+          UPDATE_POSTGRES: ${{ needs.plan.outputs.update_postgres }}
+          # Pull-only credentials (push token DOCKERHUB_TOKEN is intentionally never passed to deploy runner).
+          DOCKERHUB_PULL_USERNAME: ${{ secrets.DOCKERHUB_PULL_USERNAME }}
+          DOCKERHUB_PULL_TOKEN: ${{ secrets.DOCKERHUB_PULL_TOKEN }}
+          # Dev environment secrets (evaluated only inside GitHub Environment `dev`; unused on `production`).
+          DEV_POSTGRES_PASSWORD: ${{ secrets.DEV_POSTGRES_PASSWORD }}
+          DEV_APP_OWNER_PASSWORD: ${{ secrets.DEV_APP_OWNER_PASSWORD }}
+          DEV_APP_RUNTIME_PASSWORD: ${{ secrets.DEV_APP_RUNTIME_PASSWORD }}
+          DEV_APP_QUEUE_PASSWORD: ${{ secrets.DEV_APP_QUEUE_PASSWORD }}
+          DEV_CSRF_SECRET: ${{ secrets.DEV_CSRF_SECRET }}
+          DEV_UNSUBSCRIBE_TOKEN_SECRET: ${{ secrets.DEV_UNSUBSCRIBE_TOKEN_SECRET }}
+          DEV_MFA_ENCRYPTION_KEY: ${{ secrets.DEV_MFA_ENCRYPTION_KEY }}
+          DEV_MINIO_ROOT_USER: ${{ secrets.DEV_MINIO_ROOT_USER }}
+          DEV_MINIO_ROOT_PASSWORD: ${{ secrets.DEV_MINIO_ROOT_PASSWORD }}
+          DEV_STORAGE_ACCESS_KEY_ID: ${{ secrets.DEV_STORAGE_ACCESS_KEY_ID }}
+          DEV_STORAGE_SECRET_ACCESS_KEY: ${{ secrets.DEV_STORAGE_SECRET_ACCESS_KEY }}
+        run: bash deploy/ci/run-deploy.sh
+
+  publish_latest:
+    name: Update :latest tag (${{ inputs.environment }})
+    needs: [plan, build, deploy]
+    if: >-
+      inputs.publish_latest == true &&
+      needs.plan.outputs.publish_latest == 'true' &&
+      needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Validate Docker Hub push credentials
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "${DOCKERHUB_USERNAME:-}" ] || { echo "::error::Secret DOCKERHUB_USERNAME is not set" >&2; exit 1; }
+          [ -n "${DOCKERHUB_TOKEN:-}" ] || { echo "::error::Secret DOCKERHUB_TOKEN is not set" >&2; exit 1; }
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Point :latest to verified Production digest
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          latest_digest="$(docker buildx imagetools inspect "${DOCKERHUB_REPOSITORY}:latest" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+          if [ "$latest_digest" != "$IMAGE_DIGEST" ]; then
+            docker buildx imagetools create --prefer-index=false \
+              -t "${DOCKERHUB_REPOSITORY}:latest" \
+              "${DOCKERHUB_REPOSITORY}@${IMAGE_DIGEST}"
+            echo "Updated ${DOCKERHUB_REPOSITORY}:latest -> ${IMAGE_DIGEST} (commit ${SHA})"
+          else
+            echo "${DOCKERHUB_REPOSITORY}:latest already points to ${IMAGE_DIGEST}"
+          fi

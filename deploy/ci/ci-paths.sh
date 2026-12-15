@@ -71,7 +71,8 @@ while IFS= read -r f; do
   # Explicitly not exercised by CI. Anything else is unclassified and runs everything.
   case "$f" in
     docs/*|*.md|.agents/*|.claude/*|.gitignore|skills-lock.json|docker-compose.yml|.env.example|\
-    .github/dependabot.yml|.github/workflows/deploy.yml|deploy/*) known=1 ;;
+    .github/dependabot.yml|.github/workflows/deploy.yml|.github/workflows/deploy-dev.yml|\
+    .github/workflows/reusable-deploy.yml|.github/workflows/cache-cleanup.yml|deploy/*) known=1 ;;
   esac
 
   if [ "$known" = 0 ]; then

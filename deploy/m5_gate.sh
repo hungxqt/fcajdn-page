@@ -4,9 +4,9 @@
 # speaker_profiles remain intact unless explicitly approved under Q39).
 #
 # Usage:
-#   deploy/m5_gate.sh export        [--m5-dir DIR] [--db-url URL | --env-file FILE [--local] [--minio]]
-#   deploy/m5_gate.sh mark-clean-db [--m5-dir DIR] [--db-url URL | --env-file FILE [--local] [--minio]]
-#   deploy/m5_gate.sh verify        [--m5-dir DIR] [--db-url URL | --env-file FILE [--local] [--minio]] [--drop-legacy-tables] [--q39-approved]
+#   deploy/m5_gate.sh export        [--m5-dir DIR] [--db-url URL | --compose-file CSV [--project-directory DIR] [--project-name NAME] [--env-file FILE] [--local] [--minio]]
+#   deploy/m5_gate.sh mark-clean-db [--m5-dir DIR] [--db-url URL | --compose-file CSV [--project-directory DIR] [--project-name NAME] [--env-file FILE] [--local] [--minio]]
+#   deploy/m5_gate.sh verify        [--m5-dir DIR] [--db-url URL | --compose-file CSV [--project-directory DIR] [--project-name NAME] [--env-file FILE] [--local] [--minio]] [--drop-legacy-tables] [--q39-approved]
 #
 # Subcommands:
 #   export         Exports immutable events(id, pid, speaker_id) manifest CSV + md5 metadata,
@@ -42,7 +42,11 @@ esac
 m5_dir="deploy/artifacts/m5"
 db_url=""
 compose_file="deploy/docker-compose.prod.yml"
+compose_file_explicit=0
+project_dir=""
+project_name=""
 env_file="deploy/.env.prod.local"
+env_file_explicit=0
 local_profile=0
 minio_profile=0
 drop_legacy_tables=0
@@ -52,8 +56,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --m5-dir) m5_dir="$2"; shift 2 ;;
     --db-url) db_url="$2"; shift 2 ;;
-    --compose-file) compose_file="$2"; shift 2 ;;
-    --env-file) env_file="$2"; shift 2 ;;
+    --compose-file) compose_file="$2"; compose_file_explicit=1; shift 2 ;;
+    --project-directory) project_dir="$2"; shift 2 ;;
+    --project-name) project_name="$2"; shift 2 ;;
+    --env-file) env_file="$2"; env_file_explicit=1; shift 2 ;;
     --local) local_profile=1; shift ;;
     --minio) minio_profile=1; shift ;;
     --drop-legacy-tables) drop_legacy_tables=1; shift ;;
@@ -63,11 +69,27 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$env_file_explicit" = 0 ] && { [ "$compose_file_explicit" = 1 ] || [ -n "$project_dir" ]; }; then
+  [ -f "$env_file" ] || env_file=""
+fi
+
 compose_cmd() {
-  local args=()
+  local args=() cf cf_path
+  [ -n "$project_dir" ] && args+=(--project-directory "$project_dir")
+  [ -n "$project_name" ] && args+=(-p "$project_name")
   [ "$local_profile" = 1 ] && args+=(--profile local)
   [ "$minio_profile" = 1 ] && args+=(--profile minio)
-  args+=(-f "$compose_file")
+  IFS=',' read -ra _m5_cfs <<< "$compose_file"
+  for cf in "${_m5_cfs[@]}"; do
+    cf="${cf#"${cf%%[![:space:]]*}"}"
+    cf="${cf%"${cf##*[![:space:]]}"}"
+    [ -n "$cf" ] || continue
+    cf_path="$cf"
+    if [[ "$cf_path" != /* ]] && [ -n "$project_dir" ]; then
+      cf_path="${project_dir%/}/${cf_path}"
+    fi
+    args+=(-f "$cf_path")
+  done
   [ -n "$env_file" ] && args+=(--env-file "$env_file")
   docker compose "${args[@]}" "$@"
 }

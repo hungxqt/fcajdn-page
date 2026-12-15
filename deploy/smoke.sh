@@ -21,8 +21,10 @@
 #                     listed event when Mailpit throw-away user logged in); fails if status="registered" (V56).
 #   SMOKE_REQUIRE_REGISTRATION_CHECK   set to "1" to fail if registration smoke check cannot complete 201 pending.
 #   SMOKE_RUN_STORAGE_PROBE  set to "1" to run `task submission_file_cleanup` via docker compose and check probe status.
-#   SMOKE_ENV_FILE    env file for storage probe when SMOKE_RUN_STORAGE_PROBE=1 (default: deploy/.env.prod.local).
-#   SMOKE_COMPOSE_FILE compose file for storage probe when SMOKE_RUN_STORAGE_PROBE=1 (default: deploy/docker-compose.prod.yml).
+#   SMOKE_ENV_FILE     env file for storage probe when SMOKE_RUN_STORAGE_PROBE=1 (default: deploy/.env.prod.local; "" for inline Compose).
+#   SMOKE_COMPOSE_FILE single Compose file for storage probe when SMOKE_COMPOSE_FILES is unset (default: deploy/docker-compose.prod.yml).
+#   SMOKE_COMPOSE_FILES comma-separated Compose file(s) for storage probe (overrides SMOKE_COMPOSE_FILE).
+#   SMOKE_PROJECT_DIR  optional Compose --project-directory for resolving relative Compose files.
 set -euo pipefail
 
 BASE="${1:-${SMOKE_BASE_URL:-}}"
@@ -32,6 +34,7 @@ if [ -z "$BASE" ]; then
 fi
 BASE="${BASE%/}"
 MAILPIT="${SMOKE_MAILPIT_URL:-}"
+[ "$MAILPIT" = "off" ] && MAILPIT=""
 MAIL_WAIT="${SMOKE_MAIL_WAIT:-40}"
 # shellcheck disable=SC2206
 CURL_OPTS=(-sS --max-time 20 ${SMOKE_CURL_OPTS:--k})
@@ -382,8 +385,29 @@ if [ "${SMOKE_RUN_STORAGE_PROBE:-0}" = "1" ]; then
   else
     env_file="deploy/.env.prod.local"
   fi
-  compose_file="${SMOKE_COMPOSE_FILE:-deploy/docker-compose.prod.yml}"
-  probe_compose_args=(--profile tools -f "$compose_file")
+  compose_files_raw="${SMOKE_COMPOSE_FILES:-${SMOKE_COMPOSE_FILE:-deploy/docker-compose.prod.yml}}"
+  project_dir="${SMOKE_PROJECT_DIR:-}"
+  probe_compose_args=(--profile tools)
+  [ -n "$project_dir" ] && probe_compose_args+=(--project-directory "$project_dir")
+  compose_ok=1
+  compose_count=0
+  IFS=',' read -ra _smoke_cfs <<< "$compose_files_raw"
+  for cf in "${_smoke_cfs[@]}"; do
+    cf="${cf#"${cf%%[![:space:]]*}"}"
+    cf="${cf%"${cf##*[![:space:]]}"}"
+    [ -n "$cf" ] || continue
+    cf_path="$cf"
+    if [[ "$cf_path" != /* ]] && [ -n "$project_dir" ]; then
+      cf_path="${project_dir%/}/${cf_path}"
+    fi
+    if [ -f "$cf_path" ]; then
+      probe_compose_args+=(-f "$cf_path")
+      compose_count=$((compose_count + 1))
+    else
+      compose_ok=0
+    fi
+  done
+  [ "$compose_count" -gt 0 ] || compose_ok=0
   env_ok=1
   if [ -n "$env_file" ]; then
     if [ -f "$env_file" ]; then
@@ -392,7 +416,7 @@ if [ "${SMOKE_RUN_STORAGE_PROBE:-0}" = "1" ]; then
       env_ok=0
     fi
   fi
-  if command -v docker >/dev/null 2>&1 && [ -f "$compose_file" ] && [ "$env_ok" = 1 ]; then
+  if command -v docker >/dev/null 2>&1 && [ "$compose_ok" = 1 ] && [ "$env_ok" = 1 ]; then
     if probe_out="$(docker compose "${probe_compose_args[@]}" run --rm --no-deps api task submission_file_cleanup 2>&1)"; then
       if printf '%s\n' "$probe_out" | grep -q 'storage_probe_failed'; then
         bad "storage_probe_failed reported by submission_file_cleanup"
@@ -414,7 +438,7 @@ if [ "${SMOKE_RUN_STORAGE_PROBE:-0}" = "1" ]; then
       bad "sponsor_logo_cleanup failed to execute"
     fi
   else
-    bad "SMOKE_RUN_STORAGE_PROBE=1 set, but docker or $compose_file / $env_file not available"
+    bad "SMOKE_RUN_STORAGE_PROBE=1 set, but docker or $compose_files_raw / ${env_file:-<none>} not available"
   fi
 else
   echo "storage probe skipped (set SMOKE_RUN_STORAGE_PROBE=1 to run submission_file_cleanup)"
