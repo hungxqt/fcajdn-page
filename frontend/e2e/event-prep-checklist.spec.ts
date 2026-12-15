@@ -9,7 +9,6 @@ import {
   assertNoHorizontalOverflow,
   attachCspAndErrorGuards,
   fillDateTime,
-  formatVietnamDatetimeLocal,
   loginViaUi,
   uniqueEmail,
 } from './helpers';
@@ -207,9 +206,7 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       await expect(copyPrepCheckbox).toBeChecked();
 
       const futureCloneStart = new Date(Date.now() + 45 * 24 * 60 * 60_000);
-      await cloneDialog
-        .locator('#clone-ev-starts-at')
-        .fill(formatVietnamDatetimeLocal(futureCloneStart));
+      await fillDateTime(adminPage, 'clone-ev-starts-at', futureCloneStart);
       await cloneDialog.getByRole('button', { name: /Create copy/i }).click();
 
       await adminPage.waitForURL(/\/admin\/events\/[^/]+\/edit$/);
