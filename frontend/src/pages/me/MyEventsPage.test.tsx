@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { eventWindow, mockMyEventsApi, registration, submission } from '../../test/myEventsFixtures';
 import { MyEventsPage } from './MyEventsPage';
 
@@ -11,10 +11,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function CurrentLocation() {
+  return <output aria-label="Current query">{useLocation().search}</output>;
+}
+
 function renderPage(path = '/me') {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <MyEventsPage />
+      <CurrentLocation />
     </MemoryRouter>,
   );
 }
@@ -155,9 +160,16 @@ describe('MyEventsPage', () => {
 
   it('opens on the Past tab for ?tab=past', async () => {
     mockMyEventsApi(fixture());
-    renderPage('/me?tab=past');
+    const user = userEvent.setup();
+    renderPage('/me?tab=past&source=account');
     expect(await screen.findByRole('link', { name: 'Event past-ev' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Past/ })).toHaveAttribute('aria-selected', 'true');
+    const pastTab = screen.getByRole('tab', { name: /^Past\s*1$/ });
+    expect(pastTab).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: /^Upcoming\s*4$/ }));
+    expect(screen.getByLabelText('Current query')).toHaveTextContent(/^\?source=account$/);
+    await user.click(pastTab);
+    expect(new URLSearchParams(screen.getByLabelText('Current query').textContent ?? '').get('tab')).toBe('past');
+    expect(screen.getByRole('link', { name: 'Browse events' })).toHaveAttribute('href', '/events');
   });
 
   it('shows empty states with a way to browse events', async () => {
@@ -165,11 +177,16 @@ describe('MyEventsPage', () => {
     const user = userEvent.setup();
     renderPage();
     expect(await screen.findByText('No upcoming events')).toBeInTheDocument();
-    const browse = screen.getAllByRole('link', { name: 'Browse events' });
-    expect(browse.length).toBeGreaterThan(0);
-    expect(browse.every((link) => link.getAttribute('href') === '/events')).toBe(true);
-    await user.click(screen.getByRole('tab', { name: /Past/ }));
+    const upcomingPanel = screen.getByRole('tabpanel', { name: /^Upcoming\s*0$/ });
+    const upcomingBrowse = screen.getByRole('link', { name: 'Browse events' });
+    expect(upcomingPanel).toContainElement(upcomingBrowse);
+    expect(upcomingBrowse).toHaveAttribute('href', '/events');
+    await user.click(screen.getByRole('tab', { name: /^Past\s*0$/ }));
     expect(await screen.findByText('No past events yet')).toBeInTheDocument();
+    const pastPanel = screen.getByRole('tabpanel', { name: /^Past\s*0$/ });
+    const pastBrowse = screen.getByRole('link', { name: 'Browse events' });
+    expect(pastPanel).toContainElement(pastBrowse);
+    expect(pastBrowse).toHaveAttribute('href', '/events');
   });
 
   it('loads every page of the lists', async () => {

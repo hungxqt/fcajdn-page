@@ -134,6 +134,7 @@ export function ApplicantProfileSection({
       return updated;
     });
     setSaved(false);
+    setFormError(null);
   };
 
   const submit = async (event: FormEvent) => {
@@ -169,8 +170,8 @@ export function ApplicantProfileSection({
   };
 
   return (
-    <Card id="applicant-profile">
-      <h2 className="section-title">Applicant profile</h2>
+    <Card id="applicant-profile" role="region" aria-labelledby="applicant-profile-heading">
+      <h2 id="applicant-profile-heading" className="section-title">Applicant profile</h2>
       <p className="text-sm text-text-muted">
         Organizers use this information to review attendee applications and speaker proposals.
       </p>
@@ -266,8 +267,11 @@ export function ApplicantProfileSection({
             onChange={(event) => update('facebook_url', event.target.value)}
           />
           {formError ? <Alert tone="destructive">{formError}</Alert> : null}
-          {saved ? <Alert tone="success">Profile saved.</Alert> : null}
-          <div className="ui-flex ui-justify-end">
+          {saved ? <Alert tone="success">Applicant profile saved.</Alert> : null}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span role="status" className="text-sm text-text-muted">
+              {dirty ? 'Unsaved applicant profile changes' : ''}
+            </span>
             <Button type="submit" loading={saving} disabled={saveBlocked}>Save applicant profile</Button>
           </div>
         </fieldset>

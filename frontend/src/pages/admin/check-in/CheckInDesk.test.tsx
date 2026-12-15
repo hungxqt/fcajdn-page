@@ -114,6 +114,8 @@ beforeEach(() => {
       return mocks.listEvents(options?.query?.page);
     }
     if (url === '/api/v1/events/event-1') return Promise.resolve(event);
+    const eventDetail = events.find((item) => url === `/api/v1/events/${item.id}`);
+    if (eventDetail) return Promise.resolve(eventDetail);
     if (url.endsWith('/check-ins/progress')) {
       return Promise.resolve({ checked_in_attendees: 0, confirmed_attendees: 0, checked_in_speakers: 0, approved_speakers: 0 });
     }
@@ -364,11 +366,56 @@ describe('check-in at the gate', () => {
     expect(search).not.toBeInTheDocument();
   });
 
-  it('keeps the chooser open when two events are in the check-in window', async () => {
-    events = [event, { ...event, id: 'event-2', title: 'Other event' }];
+  it('prioritizes two open gates, then upcoming gates, while keeping event history reachable', async () => {
+    const upcoming = (hours: number) => ({
+      ...event,
+      id: `future-${hours}`,
+      title: `Future event ${hours}`,
+      starts_at: new Date(Date.parse(event.starts_at) + hours * 3_600_000).toISOString(),
+      ends_at: new Date(Date.parse(event.ends_at) + hours * 3_600_000).toISOString(),
+    });
+    events = [upcoming(10), ...pastEvents(1), upcoming(4), event, { ...event, id: 'event-2', title: 'Other event' }];
     openPage('');
-    await screen.findByRole('button', { name: 'Select Other event' });
+    const list = within(await screen.findByRole('region', { name: 'Open and upcoming check-in' }));
+    expect(screen.queryByText(/Within each page/)).not.toBeInTheDocument();
+    expect(list.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Select Gate event', 'Select Other event', 'Select Future event 4', 'Select Future event 10',
+    ]);
+    expect(list.getByRole('button', { name: 'Select Other event' })).toHaveAccessibleDescription(/Check-in open Opened/);
+    expect(list.getByRole('button', { name: 'Select Future event 4' })).toHaveAccessibleDescription(/Check-in upcoming Opens/);
     expect(screen.queryByRole('button', { name: 'Express' })).not.toBeInTheDocument();
+    const history = within(screen.getByRole('region', { name: 'Other events and history' }));
+    const past = history.getByRole('button', { name: 'Select Past event 0' });
+    expect(past).toHaveAccessibleDescription(/Completed/);
+    fireEvent.click(past);
+    expect(await screen.findByRole('heading', { name: 'Past event 0' })).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('explains per-page priority when two open gates follow twenty future events', async () => {
+    const future = Array.from({ length: 20 }, (_, index) => ({
+      ...event,
+      id: `future-${index}`,
+      title: `Future event ${index}`,
+      starts_at: new Date(Date.parse(event.starts_at) + (20 - index) * 86_400_000).toISOString(),
+      ends_at: new Date(Date.parse(event.ends_at) + (20 - index) * 86_400_000).toISOString(),
+    }));
+    const gates = [event, { ...event, id: 'event-2', title: 'Other gate' }];
+    mocks.listEvents.mockResolvedValueOnce(eventPage(future, 1, 2, 22))
+      .mockResolvedValueOnce(eventPage(gates, 2, 2, 22))
+      .mockResolvedValueOnce(eventPage(gates, 2, 2, 22));
+    openPage('');
+
+    expect(await screen.findByRole('button', { name: 'Select Future event 0' })).toBeInTheDocument();
+    expect(screen.getByText(/Within each page, open check-in appears first/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Change event' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Select Gate event' })).not.toBeInTheDocument();
+    const [top] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    fireEvent.click(within(top).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('button', { name: 'Select Gate event' })).toHaveAccessibleDescription(/Check-in open/);
+    expect(screen.getByRole('button', { name: 'Select Other gate' })).toHaveAccessibleDescription(/Check-in open/);
+    expect(within(top).getByText(/Page 2 of 2/)).toBeInTheDocument();
+    expect(mocks.listEvents.mock.calls).toEqual([[1], [2], [2]]);
   });
 
   it('uses both event pagers and moves focus to the heading when the bottom pager loads a page', async () => {
@@ -382,6 +429,7 @@ describe('check-in at the gate', () => {
       .mockResolvedValueOnce(eventPage(events.slice(40), 3, 3, 41));
     await act(async () => { openPage(''); });
     expect(screen.getByRole('button', { name: 'Select Past event 0' })).toBeInTheDocument();
+    expect(screen.getByText('No open or upcoming check-in on this page.')).toBeInTheDocument();
     const heading = screen.getByRole('heading', { name: 'Choose event' });
     expect(screen.getByRole('heading', { level: 1, name: 'Event check-in' })).not.toHaveClass('sr-only');
     expect(screen.getByText(/Scan tickets, confirm results/)).toBeInTheDocument();
@@ -423,17 +471,38 @@ describe('check-in at the gate', () => {
   });
 
   it('leaves the first page selectable when proving uniqueness would require multiple additional pages', async () => {
-    const history = pastEvents(40);
+    const history = pastEvents(39);
+    const lastGate = { ...event, id: 'last-gate', title: 'Gate on the last page' };
+    events = [event, ...history, lastGate];
     mocks.listEvents.mockResolvedValueOnce(eventPage([event, ...history.slice(0, 19)], 1, 3, 41))
       .mockResolvedValueOnce(eventPage(history.slice(19, 39), 2, 3, 41))
-      .mockResolvedValueOnce(eventPage(history.slice(39), 3, 3, 41));
+      .mockResolvedValueOnce(eventPage([lastGate], 3, 3, 41))
+      .mockResolvedValueOnce(eventPage(history.slice(0, 20), 1, 2, history.length));
     openPage('');
 
-    const option = await screen.findByRole('button', { name: 'Select Gate event' });
+    expect(await screen.findByRole('button', { name: 'Select Gate event' })).toBeInTheDocument();
     expect(mocks.listEvents.mock.calls).toEqual([[1]]);
     expect(screen.queryByRole('button', { name: 'Express' })).not.toBeInTheDocument();
-    fireEvent.click(option);
-    expect(await screen.findByRole('button', { name: 'Change event' })).toBeInTheDocument();
+    const [top] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    const next = within(top).getByRole('button', { name: 'Next' });
+    fireEvent.click(next);
+    await within(top).findByText(/Page 2 of 3/);
+    fireEvent.click(next);
+    expect(await screen.findByRole('button', { name: 'Select Gate on the last page' }))
+      .toHaveAccessibleDescription(/Check-in open/);
+    expect(screen.getByText(/Within each page/)).toBeInTheDocument();
+    expect(within(top).getByText(/Page 3 of 3/)).toBeInTheDocument();
+    expect(next).toBeDisabled();
+    expect(mocks.listEvents.mock.calls).toEqual([[1], [2], [3]]);
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by event status' }), { target: { value: 'completed' } });
+    const past = await screen.findByRole('button', { name: 'Select Past event 0' });
+    expect(within(top).getByText(/Page 1 of 2/)).toBeInTheDocument();
+    expect(mocks.apiFetch).toHaveBeenCalledWith('/api/v1/admin/events', expect.objectContaining({
+      query: expect.objectContaining({ status: 'completed', page: 1 }),
+    }));
+    fireEvent.click(past);
+    expect(await screen.findByRole('heading', { name: 'Past event 0' })).toBeInTheDocument();
   });
 
   it('keeps the chooser usable when the optional second page fails', async () => {
@@ -761,9 +830,9 @@ describe('guest search at the check-in desk', () => {
     expect(await screen.findByText(/Đặng Guest checked in at/)).toBeVisible();
     expect(screen.queryByRole('button', { name: /^Check in / })).not.toBeInTheDocument();
     expect(vibrate).toHaveBeenCalledWith(60);
-    expect(history.mock.calls.length).toBeGreaterThan(historyBeforeAdmission);
     const historyRegion = within(screen.getByRole('region', { name: 'Check-in history' }));
     expect(await historyRegion.findByText('Guest search · Staff')).toBeVisible();
+    expect(history.mock.calls.length).toBeGreaterThan(historyBeforeAdmission);
   });
 
   it('disables an ineligible guest immediately and refreshes the results', async () => {

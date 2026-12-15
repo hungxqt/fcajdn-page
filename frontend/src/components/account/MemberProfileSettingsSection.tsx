@@ -98,12 +98,14 @@ export interface MemberProfileSettingsSectionProps {
   user: UserView | null;
   tagSuggestions?: TagSuggestionView[];
   saveBlocked?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function MemberProfileSettingsSection({
   user,
   tagSuggestions = [],
   saveBlocked = false,
+  onDirtyChange,
 }: MemberProfileSettingsSectionProps) {
   const userId = user?.id ?? 'me';
   const [loading, setLoading] = useState(true);
@@ -123,6 +125,17 @@ export function MemberProfileSettingsSection({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const dirty = publicEnabled !== settings.public_profile_enabled
+    || memberBio.trim() !== (settings.member_bio ?? '').trim()
+    || JSON.stringify(interestTags) !== JSON.stringify(settings.interest_tags)
+    || JSON.stringify(expertiseTags) !== JSON.stringify(settings.expertise_tags)
+    || VISIBILITY_TOGGLES.some(({ key }) => visibility[key] !== settings.visibility[key]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   function applySettingsToForm(next: MemberProfileSettingsView) {
     setSettings(next);
@@ -418,10 +431,13 @@ export function MemberProfileSettingsSection({
           {saveError ? <Alert tone="destructive">{saveError}</Alert> : null}
           {saveMessage ? <Alert tone="success">{saveMessage}</Alert> : null}
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <Button type="submit" loading={saving} disabled={loading || saveBlocked}>
               Save community profile
             </Button>
+            <span role="status" className="text-sm text-text-muted">
+              {dirty ? 'Unsaved community profile changes' : ''}
+            </span>
           </div>
         </form>
       </Card>

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { MemberProfileSettingsView, UserView } from '../../types/api';
@@ -89,6 +89,52 @@ describe('MemberProfileSettingsSection', () => {
     vi.restoreAllMocks();
     clearCsrfToken();
     cleanup();
+  });
+
+  it('shows a rejected community save in its own section and keeps the bio draft', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) =>
+      init?.method === 'PATCH'
+        ? jsonResponse({ error: 'forbidden' }, 403)
+        : jsonResponse(INITIAL_SETTINGS),
+    );
+
+    render(<MemoryRouter><MemberProfileSettingsSection user={TEST_USER} /></MemoryRouter>);
+    const region = within(screen.getByRole('region', { name: 'Community membership profile' }));
+    const save = region.getByRole('button', { name: 'Save community profile' });
+    await waitFor(() => expect(save).toBeEnabled());
+    const bio = region.getByLabelText('Member bio');
+    fireEvent.change(bio, { target: { value: 'My community draft' } });
+    fireEvent.click(save);
+    expect(await region.findByRole('alert')).toHaveTextContent('You do not have permission to do this.');
+    expect(bio).toHaveValue('My community draft');
+    expect(region.getByText('Unsaved community profile changes')).toHaveAttribute('role', 'status');
+  });
+
+  it('reports edits and reversions to public profile, visibility, and both tag lists', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(INITIAL_SETTINGS));
+    const onDirtyChange = vi.fn();
+    render(
+      <MemoryRouter>
+        <MemberProfileSettingsSection user={TEST_USER} onDirtyChange={onDirtyChange} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save community profile' })).toBeEnabled());
+    for (const name of ['Make my community profile public', 'Public developer links']) {
+      const toggle = screen.getByRole('switch', { name });
+      fireEvent.click(toggle);
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      fireEvent.click(toggle);
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    }
+
+    for (const name of ['Community interests', 'Areas of expertise']) {
+      const input = screen.getByLabelText(name);
+      fireEvent.change(input, { target: { value: 'serverless' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove tag serverless' }));
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    }
   });
 
   it('offers one-click legacy import, updates public switch + visibility toggles, and persists via PATCH', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { AlertCircle, Search } from 'lucide-react';
 import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -6,9 +6,19 @@ import { EmptyState, LoadingState } from '../../../components/ui/Feedback';
 import { Input } from '../../../components/ui/Input';
 import { NativeSelect } from '../../../components/ui/NativeSelect';
 import { Pagination } from '../../../components/ui/Pagination';
-import { eventStatusBadgeTone, eventStatusLabel, formatDateRange } from '../../../lib/format';
+import { eventStatusBadgeTone, eventStatusLabel, formatDateRange, formatEventDateTime } from '../../../lib/format';
+import { computeCheckInWindowBounds } from '../../../lib/tickets';
 import type { EventStatus } from '../../../types/api';
-import type { AdminCheckInModel } from './useAdminCheckIn';
+import type { AdminCheckInModel, CheckInEventOption } from './useAdminCheckIn';
+
+function gateWindow(event: CheckInEventOption) {
+  if (event.status !== 'published') return null;
+  const { opensAtIso, closesAtIso } = computeCheckInWindowBounds(event.starts_at, event.ends_at);
+  if (!opensAtIso || !closesAtIso) return null;
+  const opensAt = Date.parse(opensAtIso);
+  const closesAt = Date.parse(closesAtIso);
+  return opensAt < closesAt ? { opensAtIso, opensAt, closesAt } : null;
+}
 
 export function EventChooser({ model, changeEventButtonRef }: {
   model: AdminCheckInModel;
@@ -17,6 +27,8 @@ export function EventChooser({ model, changeEventButtonRef }: {
   const { selectedEvent, selectedEventError, selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput,
     statusFilter, setStatusFilter, eventsResult, eventsLoading, eventsError, setEventsPage,
     handleSelectEvent } = model;
+  const optionId = useId();
+  const [clock, setClock] = useState(() => Date.now());
   const chooserSearchRef = useRef<HTMLInputElement | null>(null);
   const chooserHeadingRef = useRef<HTMLHeadingElement>(null);
   const bottomPageRef = useRef<number | null>(null);
@@ -55,7 +67,40 @@ export function EventChooser({ model, changeEventButtonRef }: {
     }
   }, [showChooser, eventsError, eventsResult?.meta.page]);
 
+  useEffect(() => {
+    if (!showChooser || !eventsResult) return;
+    let timer: number | undefined;
+    const refresh = () => {
+      const now = Date.now();
+      setClock(now);
+      const nextBoundary = Math.min(...eventsResult.data.flatMap((event) => {
+        const window = gateWindow(event);
+        return window ? [window.opensAt, window.closesAt].filter((instant) => instant > now) : [];
+      }));
+      if (Number.isFinite(nextBoundary)) {
+        timer = setTimeout(refresh, Math.min(nextBoundary - now, 2_147_483_647));
+      }
+    };
+    timer = setTimeout(refresh, 0);
+    return () => clearTimeout(timer);
+  }, [eventsResult, showChooser]);
+
   if (!showChooser) return null;
+
+  const options = (eventsResult?.data ?? []).map((event) => {
+    const window = gateWindow(event);
+    const open = window !== null && window.opensAt <= clock && clock < window.closesAt;
+    const upcoming = window !== null && clock < window.opensAt;
+    return { event, window, open, upcoming };
+  });
+  const priority = options.filter(({ open, upcoming }) => open || upcoming).sort((a, b) =>
+    Number(b.open) - Number(a.open) || (a.window?.opensAt ?? 0) - (b.window?.opensAt ?? 0),
+  );
+  const otherEvents = options.filter(({ open, upcoming }) => !open && !upcoming);
+  const optionGroups = [
+    { label: 'Open and upcoming check-in', options: priority },
+    { label: 'Other events and history', options: otherEvents },
+  ];
 
   return (
     <section id="checkin-event-chooser" className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-3 shadow-card sm:p-6 [&>nav]:mt-0" aria-labelledby="checkin-event-chooser-heading">
@@ -101,30 +146,54 @@ export function EventChooser({ model, changeEventButtonRef }: {
         <EmptyState title="No matching events" description="Try a different keyword or adjust the event status filter." />
       ) : (
         <>
+          {eventsResult.meta.total_pages > 1 ? (
+            <p className="m-0 text-sm text-text-muted">
+              Within each page, open check-in appears first, followed by upcoming check-in.
+            </p>
+          ) : null}
           <Pagination meta={eventsResult.meta} buttonSize="lg" onPageChange={(page) => {
             bottomPageRef.current = null;
             setEventsPage(page);
           }} />
           <div key={eventsResult.meta.page} role="region" aria-label="Event choices" tabIndex={0} className="flex max-h-96 flex-col gap-2 overflow-y-auto focus-visible:shadow-focus">
-            {eventsResult.data.map((event) => {
-              const selected = event.id === selectedEventId;
-              return (
-                <button
-                  key={event.id}
-                  type="button"
-                  aria-label={`Select ${event.title}`}
-                  aria-pressed={selected}
-                  data-slot="event-option"
-                  className="grid min-h-control-lg w-full shrink-0 appearance-none grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-md border border-solid border-border-hairline bg-surface-base p-2 text-left sm:gap-3 font-sans text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"
-                  data-selected={selected}
-                  onClick={() => handleSelectEvent(event.id)}
-                >
-                  <span className="col-span-2 line-clamp-2 font-semibold text-text-strong sm:col-span-1 sm:block sm:truncate" title={event.title}>{event.title}</span>
-                  <span className="min-w-0 font-mono text-xs tabular-nums text-text-muted sm:row-start-2">{formatDateRange(event.starts_at, event.ends_at)}</span>
-                  <Badge className="justify-self-end sm:col-start-2 sm:row-span-2 sm:row-start-1" tone={eventStatusBadgeTone(event.status)}>{eventStatusLabel(event.status)}</Badge>
-                </button>
-              );
-            })}
+            {priority.length === 0 && statusFilter === 'all' && !searchInput.trim() ? (
+              <p className="m-0 text-sm text-text-muted">No open or upcoming check-in on this page.</p>
+            ) : null}
+            {optionGroups.filter((group) => group.options.length > 0).map((group) => (
+              <section key={group.label} className="flex flex-col gap-2" aria-label={group.label}>
+                <h3 className="m-0 text-sm font-semibold text-text-strong">{group.label}</h3>
+                {group.options.map(({ event, window, open, upcoming }) => {
+                  const selected = event.id === selectedEventId;
+                  const status = open ? 'Check-in open' : upcoming ? 'Check-in upcoming'
+                    : window ? 'Check-in closed' : eventStatusLabel(event.status);
+                  const dateId = `${optionId}-${event.id}-time`;
+                  const statusId = `${optionId}-${event.id}-status`;
+                  return (
+                    <button
+                      key={event.id}
+                      type="button"
+                      aria-label={`Select ${event.title}`}
+                      aria-describedby={`${statusId} ${dateId}`}
+                      aria-pressed={selected}
+                      data-slot="event-option"
+                      className="flex min-h-control-lg w-full shrink-0 appearance-none flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border border-solid border-border-hairline bg-surface-base p-2 text-left font-sans text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"
+                      data-selected={selected}
+                      onClick={() => handleSelectEvent(event.id)}
+                    >
+                      <span className="flex min-w-0 flex-1 flex-col gap-1">
+                        <span className="line-clamp-2 break-words font-semibold text-text-strong" title={event.title}>{event.title}</span>
+                        <span id={dateId} className="font-mono text-xs tabular-nums text-text-muted">
+                          {window && (open || upcoming)
+                            ? `${open ? 'Opened' : 'Opens'} ${formatEventDateTime(window.opensAtIso)}`
+                            : formatDateRange(event.starts_at, event.ends_at)}
+                        </span>
+                      </span>
+                      <Badge id={statusId} className="shrink-0 whitespace-nowrap" tone={open ? 'ink' : upcoming ? 'outline' : eventStatusBadgeTone(event.status)}>{status}</Badge>
+                    </button>
+                  );
+                })}
+              </section>
+            ))}
           </div>
           <Pagination meta={eventsResult.meta} buttonSize="lg" onPageChange={(page) => {
             bottomPageRef.current = page;

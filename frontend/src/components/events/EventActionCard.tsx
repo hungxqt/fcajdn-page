@@ -23,28 +23,16 @@ function canViewOnlineUrl(event: EventView): boolean {
   );
 }
 
-function eventLocationLabelForViewer(event: EventView): string {
-  const { location } = event;
-  const canViewOnline = canViewOnlineUrl(event);
-  if (location.type === 'online') {
-    return canViewOnline && location.online_url ? 'Online' : 'Online — link available after approval';
-  }
-  return [location.venue_name, location.venue_address].filter(Boolean).join(' · ') || 'Location to be announced';
-}
-
 /** Map link and copy button for the venue of an in-person or hybrid event (3.1 · 5). */
-function VenueActions({ event }: { event: EventView }) {
-  const venue = ticketVenue(event.location);
+function VenueActions({ query }: { query: string }) {
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'error'>('idle');
   const timer = useRef<number | null>(null);
   useEffect(() => () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
   }, []);
-  if (!venue) return null;
-
   const copyAddress = async () => {
     try {
-      await navigator.clipboard.writeText(venue.query);
+      await navigator.clipboard.writeText(query);
       setCopyState('done');
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setCopyState('idle'), 3000);
@@ -57,7 +45,7 @@ function VenueActions({ event }: { event: EventView }) {
     <div className="ui-mt-2 ui-flex ui-flex-col ui-gap-2" data-slot="event-venue-actions">
       <div className="ui-flex ui-flex-wrap ui-gap-3">
         <Button asChild variant="outline" size="sm" className="min-h-ext-48">
-          <a href={mapsSearchUrl(venue.query)} target="_blank" rel="noopener noreferrer">
+          <a href={mapsSearchUrl(query)} target="_blank" rel="noopener noreferrer">
             <ExternalLink className="size-ext-16" aria-hidden="true" />
             Open in Maps
           </a>
@@ -80,6 +68,11 @@ interface EventActionCardProps {
 }
 
 export function EventActionCard({ event, children }: EventActionCardProps) {
+  const online = event.location.type === 'online';
+  const canViewOnline = canViewOnlineUrl(event);
+  const onlineUrl = canViewOnline ? event.location.online_url : null;
+  const venue = ticketVenue(event.location);
+  const venueLabel = [venue?.name, venue?.address].filter(Boolean).join(' · ');
   const isCompleted = event.status === 'completed';
   const multiDay = eventDateKey(event.starts_at) !== eventDateKey(event.ends_at);
   return (
@@ -128,18 +121,28 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
           <MapPin className="ui-mt-1 size-ext-16 text-text-muted" aria-hidden="true" />
           <div>
             <dt className="sr-only">Location</dt>
-            <dd className="ui-m-0 break-words text-base font-medium text-text-strong">{eventLocationLabelForViewer(event)}</dd>
-            {!isCompleted ? <VenueActions event={event} /> : null}
-            {event.location.online_url && canViewOnlineUrl(event) ? (
-              <a
-                className="ui-mt-2 ui-flex min-h-8 ui-items-center rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"
-                href={event.location.online_url}
-                target="_blank"
-                rel="noreferrer"
-              >
-                Online event link
-              </a>
-            ) : null}
+            <dd className="ui-m-0 break-words text-base font-medium text-text-strong">
+              {online ? 'Online' : venueLabel || 'Address unavailable.'}
+              {!online && venueLabel && !venue?.address ? (
+                <span className="ui-mt-1 block text-sm font-normal text-text-muted">Address unavailable.</span>
+              ) : null}
+              {online && !onlineUrl ? (
+                <span className="ui-mt-1 block text-sm font-normal text-text-muted">
+                  {canViewOnline ? 'Meeting link unavailable.' : 'Meeting link available to approved participants when provided.'}
+                </span>
+              ) : null}
+              {!isCompleted && venue?.address ? <VenueActions key={venue.query} query={venue.query} /> : null}
+              {onlineUrl ? (
+                <a
+                  className="ui-mt-2 ui-flex min-h-8 ui-items-center rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"
+                  href={onlineUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Online event link
+                </a>
+              ) : null}
+            </dd>
           </div>
         </div>
       </dl>
