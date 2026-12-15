@@ -19,7 +19,7 @@ Pipeline Production trong [.github/workflows/deploy.yml](file:///C:/cmd-folder/f
 1. Nhóm phát triển tạo nhánh `feature/*`, mở PR vào `develop`.
    - `ci.yaml` chạy full test suite (`lint`, `test-requests`, `test-mod-rest`, `test-lib-e2e`, `frontend`, `container-security`, `e2e-browser`).
 2. Sau khi review & merge vào `develop`, `deploy-dev.yml` tự động build image, triển khai lên Dev, kiểm tra migration, chạy smoke test (có Mailpit) và ghi `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json`.
-3. Kiểm thử chức năng và tích hợp trên `https://dev.dn.awsfcaj.tech`.
+3. Kiểm thử chức năng và tích hợp trên `https://dev-page.awsfcaj.tech`.
 4. Tạo **Release PR** từ `develop` vào `main`.
    - `ci.yaml` kiểm chứng lại toàn bộ CI trên nhánh PR.
 5. Merge vào `main`:

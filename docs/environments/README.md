@@ -2,7 +2,7 @@
 
 ## 1. Mục tiêu và nguyên tắc cô lập
 
-Hệ thống chạy đồng thời **Production** (`https://dn.awsfcaj.tech`) và **Development** (`https://dev.dn.awsfcaj.tech`) trên cùng một VM (`100.74.1.52`, Ubuntu 24.04.5 LTS, 4 vCPU, 5.8 GiB RAM, 78 GB disk) thông qua **hai Compose project độc lập hoàn toàn**:
+Hệ thống chạy đồng thời **Production** (`https://dn.awsfcaj.tech`) và **Development** (`https://dev-page.awsfcaj.tech`) trên cùng một VM (`100.74.1.52`, Ubuntu 24.04.5 LTS, 4 vCPU, 5.8 GiB RAM, 78 GB disk) thông qua **hai Compose project độc lập hoàn toàn**:
 
 - **Production:** Compose project `event-platform-prod` tại `/opt/fcajdn-page`
 - **Development:** Compose project `event-platform-dev` tại `/opt/fcajdn-page-dev`
@@ -27,7 +27,7 @@ flowchart TB
 
     subgraph VM["Host VM 100.74.1.52 (Ubuntu 24.04.5 LTS - Shared Docker Engine + flock lock)"]
         CF -->|"dn.awsfcaj.tech -> 127.0.0.1:443 / 80"| PROD_PROXY
-        CF -->|"dev.dn.awsfcaj.tech -> 127.0.0.1:18443 (out-of-scope chưa cắt nối sẵn)"| DEV_PROXY
+        CF -->|"dev-page.awsfcaj.tech -> 127.0.0.1:18443 (out-of-scope chưa cắt nối sẵn)"| DEV_PROXY
 
         subgraph PROD["Compose project: event-platform-prod (/opt/fcajdn-page)"]
             PROD_PROXY["proxy (80, 443)"] --> PROD_API["api"]

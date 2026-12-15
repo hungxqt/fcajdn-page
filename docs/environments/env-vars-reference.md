@@ -10,12 +10,12 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 
 ### 1.1. Nhóm biến Application (`x-dev-app-env` / `x-app-env`)
 
-| Biến | Dev (`dev.dn.awsfcaj.tech`) | Production (`dn.awsfcaj.tech`) | Nguồn khai báo |
+| Biến | Dev (`dev-page.awsfcaj.tech`) | Production (`dn.awsfcaj.tech`) | Nguồn khai báo |
 |---|---|---|---|
 | `LOCO_ENV` | `production` | `production` | `Dockerfile` & `docker-compose.prod.yml` |
 | `BINDING` / `PORT` | `0.0.0.0` / `5150` (`api`) | `0.0.0.0` / `5150` (`api`) | `docker-compose.prod.yml` / `docker-compose.dev.yml` |
-| `HOST` | `https://dev.dn.awsfcaj.tech` | `https://dn.awsfcaj.tech` | `docker-compose.dev.yml` / Prod Compose |
-| `FRONTEND_URL` | `https://dev.dn.awsfcaj.tech` | `https://dn.awsfcaj.tech` | `docker-compose.dev.yml` / Prod Compose |
+| `HOST` | `https://dev-page.awsfcaj.tech` | `https://dn.awsfcaj.tech` | `docker-compose.dev.yml` / Prod Compose |
+| `FRONTEND_URL` | `https://dev-page.awsfcaj.tech` | `https://dn.awsfcaj.tech` | `docker-compose.dev.yml` / Prod Compose |
 | `ALLOW_INSECURE_LOCAL_TRANSPORT` | `"true"` (chỉ cho Mailpit nội bộ) | `"false"` | `docker-compose.dev.yml` / Prod Compose |
 | `BACKUP_FRESHNESS_REQUIRED` | `"false"` | `"true"` (khi kiểm tra backup heartbeat) | `docker-compose.dev.yml` / Prod Compose |
 | `CHATOPS_ENABLED` / `CHATOPS_ENCRYPTION_KEY` | `"false"` / `""` | Tùy cấu hình Production | `docker-compose.dev.yml` / Prod Compose |
@@ -37,8 +37,8 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 | `MAILER_PORT` | `"1025"` | `"587"` |
 | `MAILER_TLS` | `none` | `starttls` |
 | `MAILER_USER` / `MAILER_PASSWORD` | `dev` / `dev` (Mailpit `MP_SMTP_AUTH_ACCEPT_ANY=1`) | Credential Brevo Production |
-| `MAIL_FROM` | `"FCAJ Da Nang Dev <no-reply@dev.dn.awsfcaj.tech>"` | Địa chỉ gửi Production |
-| `MAIL_DOMAIN` | `dev.dn.awsfcaj.tech` | `dn.awsfcaj.tech` |
+| `MAIL_FROM` | `"FCAJ Da Nang Dev <no-reply@dev-page.awsfcaj.tech>"` | Địa chỉ gửi Production |
+| `MAIL_DOMAIN` | `dev-page.awsfcaj.tech` | `dn.awsfcaj.tech` |
 | `MAIL_WEBHOOK_ENABLED` / `MAIL_WEBHOOK_SECRET` | `"false"` / `""` | Cấu hình Brevo webhook Prod |
 | `GOOGLE_OAUTH_ENABLED` | `"false"` | `"true"` |
 | `GOOGLE_OAUTH_CLIENT_ID` | `""` | Client ID Production |
@@ -52,8 +52,8 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 |---|---|---|
 | `STORAGE_BUCKET` | `event-platform-dev-slides` | `event-platform-slides` (hoặc S3 Prod) |
 | `STORAGE_REGION` | `us-east-1` | `us-east-1` / region Prod |
-| `STORAGE_ENDPOINT` | `https://dev.dn.awsfcaj.tech` | `https://dn.awsfcaj.tech` |
-| `STORAGE_PUBLIC_ORIGIN` | `https://dev.dn.awsfcaj.tech` | `https://dn.awsfcaj.tech` |
+| `STORAGE_ENDPOINT` | `https://dev-page.awsfcaj.tech` | `https://dn.awsfcaj.tech` |
+| `STORAGE_PUBLIC_ORIGIN` | `https://dev-page.awsfcaj.tech` | `https://dn.awsfcaj.tech` |
 | `STORAGE_MISSING_OBJECT_AS_404` | `"true"` | `"true"` |
 | `STORAGE_ACCESS_KEY_ID` / `STORAGE_SECRET_ACCESS_KEY` | Service account riêng từ `DEV_STORAGE_*` | Credential Production riêng |
 | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | Root riêng từ `DEV_MINIO_ROOT_*` | Credential Production riêng |
@@ -62,7 +62,7 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 | `PGHOST` / `PGPORT` / `PGUSER` / `PGDATABASE` / `PGSSLMODE` | `postgres` / `5432` / `app_owner` / `event_platform_dev` / `require` (`db-grants`) | `postgres` / `5432` / `app_owner` / `event_platform` / `require` |
 | `PROXY_ROLE` / `PROXY_HTTPS_PORT` | `app` / `"443"` | `app` / `"443"` |
 | `PROXY_MINIO_PATH_BUCKET` / `PROXY_MINIO_SERVER_NAME` | `event-platform-dev-slides` / `""` | `event-platform-slides` / theo Compose Prod |
-| `PROXY_TLS_SAN` | `DNS:dev.dn.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1` | SAN Production |
+| `PROXY_TLS_SAN` | `DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1` | SAN Production |
 | `DEV_INFRA_TAG` | `dev` (tách image `event-platform-postgres:dev`, `event-platform-proxy:dev`) | Không dùng (`:1`) |
 
 ---
@@ -94,8 +94,8 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 | Variable | Mặc định khi không thiết lập | Mục đích |
 |---|---|---|
 | `DEV_DEPLOY_DIR` | `/opt/fcajdn-page-dev` | Thư mục triển khai Dev trên VM |
-| `DEV_DEPLOY_BASE_URL` | `https://dev.dn.awsfcaj.tech` | URL `Origin`/proxy để `smoke.sh` kiểm tra Dev (kèm `--connect-to` về `127.0.0.1:18443`) |
-| `DEV_SMOKE_CURL_OPTS` | `-k --connect-to dev.dn.awsfcaj.tech:443:127.0.0.1:18443` | Tham số `curl` giúp kiểm tra HTTPS cục bộ giữ nguyên `Origin` hợp lệ cho CSRF |
+| `DEV_DEPLOY_BASE_URL` | `https://dev-page.awsfcaj.tech` | URL `Origin`/proxy để `smoke.sh` kiểm tra Dev (kèm `--connect-to` về `127.0.0.1:18443`) |
+| `DEV_SMOKE_CURL_OPTS` | `-k --connect-to dev-page.awsfcaj.tech:443:127.0.0.1:18443` | Tham số `curl` giúp kiểm tra HTTPS cục bộ giữ nguyên `Origin` hợp lệ cho CSRF |
 | `DEV_SMOKE_MAILPIT_URL` | `http://127.0.0.1:28025` | Bật smoke test đăng ký & xác minh email qua Mailpit (`off` để tắt) |
 | `DEV_SMOKE_RUN_STORAGE_PROBE` | `0` | Đặt `1` để chạy `submission_file_cleanup` probe sau deploy Dev |
 | `DEV_DEPLOY_KEEP_IMAGES` | `3` | Số bản image giữ lại tối thiểu |

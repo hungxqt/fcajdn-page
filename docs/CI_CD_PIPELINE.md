@@ -8,7 +8,7 @@ Tài liệu này mô tả pipeline CI/CD thực tế của repository `hungxqt/f
 
 | Thành phần | Development (`dev`) | Production (`production`) |
 |---|---|---|
-| Domain công khai | `https://dev.dn.awsfcaj.tech` | `https://dn.awsfcaj.tech` |
+| Domain công khai | `https://dev-page.awsfcaj.tech` | `https://dn.awsfcaj.tech` |
 | Nhánh Git triển khai | `develop` | `main` |
 | GitHub Environment | `dev` | `production` |
 | Runner labels | `["self-hosted", "linux", "dev"]` | `["self-hosted", "linux", "production"]` |
@@ -122,7 +122,7 @@ Khi squash merge hoặc rebase merge PR từ `develop` vào `main`, SHA commit t
 Các tài liệu chuyên sâu được tổ chức trong thư mục [docs/environments/](file:///C:/cmd-folder/fcajdn-page/docs/environments/README.md):
 
 - [Tổng quan kiến trúc & sơ đồ hệ thống](file:///C:/cmd-folder/fcajdn-page/docs/environments/README.md)
-- [Hướng dẫn môi trường Development (`dev.dn.awsfcaj.tech`)](file:///C:/cmd-folder/fcajdn-page/docs/environments/development-guide.md)
+- [Hướng dẫn môi trường Development (`dev-page.awsfcaj.tech`)](file:///C:/cmd-folder/fcajdn-page/docs/environments/development-guide.md)
 - [Hướng dẫn triển khai Production (`dn.awsfcaj.tech`)](file:///C:/cmd-folder/fcajdn-page/docs/environments/production-guide.md)
 - [Hướng dẫn Deployment, Rollback, Runner Management & Troubleshooting](file:///C:/cmd-folder/fcajdn-page/docs/environments/deployment-and-rollback-guide.md)
 - [Hướng dẫn Backup & Restore (PostgreSQL + MinIO)](file:///C:/cmd-folder/fcajdn-page/docs/environments/backup-and-restore-guide.md)

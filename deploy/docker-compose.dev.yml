@@ -14,8 +14,8 @@ name: event-platform-dev
 
 x-dev-app-env: &dev-app-env
   LOCO_ENV: production
-  HOST: https://dev.dn.awsfcaj.tech
-  FRONTEND_URL: https://dev.dn.awsfcaj.tech
+  HOST: https://dev-page.awsfcaj.tech
+  FRONTEND_URL: https://dev-page.awsfcaj.tech
   CONTACT_URL: https://www.facebook.com/groups/1829595901579920
   LOG_LEVEL: info
   CHATOPS_ENABLED: "false"
@@ -32,12 +32,12 @@ x-dev-app-env: &dev-app-env
   MAILER_TLS: none
   MAILER_USER: dev
   MAILER_PASSWORD: dev
-  MAIL_FROM: "FCAJ Da Nang Dev <no-reply@dev.dn.awsfcaj.tech>"
-  MAIL_DOMAIN: dev.dn.awsfcaj.tech
+  MAIL_FROM: "FCAJ Da Nang Dev <no-reply@dev-page.awsfcaj.tech>"
+  MAIL_DOMAIN: dev-page.awsfcaj.tech
   STORAGE_BUCKET: event-platform-dev-slides
   STORAGE_REGION: us-east-1
-  STORAGE_ENDPOINT: https://dev.dn.awsfcaj.tech
-  STORAGE_PUBLIC_ORIGIN: https://dev.dn.awsfcaj.tech
+  STORAGE_ENDPOINT: https://dev-page.awsfcaj.tech
+  STORAGE_PUBLIC_ORIGIN: https://dev-page.awsfcaj.tech
   STORAGE_MISSING_OBJECT_AS_404: "true"
   SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
   SSL_CERT_DIR: /etc/ssl/proxy-certs
@@ -76,7 +76,7 @@ services:
     image: event-platform-proxy:${DEV_INFRA_TAG:-dev}
     environment:
       PROXY_EXPORT_PUBLIC_CERT: "true"
-      PROXY_TLS_SAN: DNS:dev.dn.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
+      PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
 
   minio:
     profiles: !reset []
@@ -85,7 +85,7 @@ services:
     environment:
       HOME: /tmp
       MC_CONFIG_DIR: /tmp/.mc
-      MINIO_API_CORS_ALLOW_ORIGIN: https://dev.dn.awsfcaj.tech
+      MINIO_API_CORS_ALLOW_ORIGIN: https://dev-page.awsfcaj.tech
       MINIO_BROWSER: "off"
 
   minio-init:
@@ -173,11 +173,11 @@ services:
       PROXY_RESOLVER: 127.0.0.11
       PROXY_MINIO_SERVER_NAME: ""
       PROXY_MINIO_PATH_BUCKET: event-platform-dev-slides
-      PROXY_TLS_SAN: DNS:dev.dn.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
+      PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
     networks:
       backend:
         aliases:
-          - dev.dn.awsfcaj.tech
+          - dev-page.awsfcaj.tech
       edge:
     ports: !override
       - "127.0.0.1:18443:443"
@@ -191,6 +191,6 @@ services:
     environment:
       PROXY_ROLE: minio-proxy
       PROXY_RESOLVER: 127.0.0.11
-      PROXY_TLS_SAN: DNS:dev.dn.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
+      PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
     ports: !override
       - "127.0.0.1:19443:9443"

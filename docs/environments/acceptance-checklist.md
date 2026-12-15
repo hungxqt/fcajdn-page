@@ -30,7 +30,7 @@ Tài liệu này phân tách rõ ràng giữa:
 - [ ] Tạo nhánh `develop` từ commit `main` đã tích hợp thay đổi Dev (và bật branch protection cho cả `develop` và `main` yêu cầu CI `ci.yaml`).
 - [ ] Tạo GitHub Environment `dev` và khai báo đủ 11 secrets `DEV_*` (sinh ngẫu nhiên, hoàn toàn khác Production).
 - [ ] Đảm bảo GitHub Environment `production` sẵn sàng (chỉ nhận deploy từ `main`).
-- [ ] Trên Cloudflare Tunnel hiện có: thêm Public Hostname `dev.dn.awsfcaj.tech` trỏ về `https://127.0.0.1:18443` (hoặc `http://127.0.0.1:18080` đồng nhất cấu hình hiện tại của `dn.awsfcaj.tech`), **không bật Cloudflare Access**, **không thay đổi rule của `dn.awsfcaj.tech`**.
+- [ ] Trên Cloudflare Tunnel hiện có: thêm Public Hostname `dev-page.awsfcaj.tech` trỏ về `https://127.0.0.1:18443` (hoặc `http://127.0.0.1:18080` đồng nhất cấu hình hiện tại của `dn.awsfcaj.tech`), **không bật Cloudflare Access**, **không thay đổi rule của `dn.awsfcaj.tech`**.
 
 ### B.2. Giai đoạn 6 — Khởi tạo `/opt/fcajdn-page-dev` & Runner `dev` trên VM (`100.74.1.52`)
 
@@ -42,11 +42,11 @@ Tài liệu này phân tách rõ ràng giữa:
 
 ### B.3. Giai đoạn 7 — Checklist Kiểm thử Thực địa sau khi bật Dev
 
-#### Ứng dụng trên `https://dev.dn.awsfcaj.tech`
+#### Ứng dụng trên `https://dev-page.awsfcaj.tech`
 - [ ] Đăng ký người dùng mới + xác minh email qua Mailpit (`127.0.0.1:28025`).
 - [ ] Đăng nhập / đăng xuất / session cookie / phân quyền bằng tài khoản QA được cấp.
 - [ ] Đặt lại mật khẩu (forgot/reset password) nhận email trên Mailpit.
-- [ ] Luồng sự kiện đầy đủ: tạo & publish event, đăng ký diễn giả, đăng ký tham dự, duyệt/từ chối hồ sơ, sinh QR ticket, nhắc lịch (worker + scheduler), cập nhật SSE realtime, upload/download slide/banner/avatar qua MinIO (`https://dev.dn.awsfcaj.tech/storage/event-platform-dev-slides/...`).
+- [ ] Luồng sự kiện đầy đủ: tạo & publish event, đăng ký diễn giả, đăng ký tham dự, duyệt/từ chối hồ sơ, sinh QR ticket, nhắc lịch (worker + scheduler), cập nhật SSE realtime, upload/download slide/banner/avatar qua MinIO (`https://dev-page.awsfcaj.tech/storage/event-platform-dev-slides/...`).
 - [ ] Xác nhận Google OAuth bị vô hiệu trên Dev (không phụ thuộc callback OAuth).
 
 #### Hạ tầng & Cô lập Dev / Production
