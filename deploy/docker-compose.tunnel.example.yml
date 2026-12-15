@@ -1,0 +1,62 @@
+# Example override for running the stack behind a host-side Cloudflare Tunnel (cloudflared on the
+# same host, ingress https://localhost:443). No secrets here. Needs Docker Compose >= 2.24.4 (`!override`).
+# The CD workflow reads a single compose file, so merge these keys into the file it uses on the server;
+# pass this file with a second -f only for manual runs (then use the same -f set for config/logs/exec).
+# See docs/runbooks/cloudflare-tunnel.md.
+#
+#   docker compose -f docker-compose.prod.yml -f docker-compose.tunnel.example.yml config -q
+
+# proxy-certs, proxy and minio-proxy all run 40-selfsigned-cert.sh against the same volume. They must
+# share one SAN and lifetime: a SAN mismatch makes the read-only proxies try to regenerate and exit.
+x-proxy-tls: &proxy-tls
+  PROXY_TLS_SAN: DNS:app.example.org,DNS:localhost,IP:127.0.0.1
+  # Tunnel uses noTLSVerify towards the origin; the app trusts the exported CA. A longer lifetime
+  # avoids silent storage failures when nobody renews the 30-day default.
+  PROXY_TLS_DAYS: "825"
+  PROXY_TLS_RENEW_BEFORE_DAYS: "30"
+
+services:
+  proxy:
+    environment:
+      <<: *proxy-tls
+      # Port 443 is what the stack publishes; the listener-80 redirect points here.
+      PROXY_HTTPS_PORT: "443"
+      # Bundled MinIO reached through the public hostname (STORAGE_ENDPOINT=https://app.example.org,
+      # path-style): route /<bucket>/ to MinIO. Must equal STORAGE_BUCKET. Leave empty for external S3.
+      PROXY_MINIO_PATH_BUCKET: event-platform-slides
+      # cloudflared on the host reaches the published loopback port through docker-proxy, so nginx sees
+      # the gateway of whichever network Docker picks. Trust exactly those gateways, nothing wider.
+      PROXY_REAL_IP_FROM: "172.18.0.1 172.20.0.1"
+      PROXY_REAL_IP_HEADER: CF-Connecting-IP
+    networks:
+      edge: {}
+      backend:
+        # The app may use the public hostname as STORAGE_ENDPOINT. Resolve it to this proxy inside the
+        # stack so storage traffic never leaves the host and does not depend on external DNS.
+        aliases: [app.example.org]
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+
+  minio-proxy:
+    environment:
+      <<: *proxy-tls
+
+  proxy-certs:
+    environment:
+      <<: *proxy-tls
+
+networks:
+  # Pin the subnets so the gateway addresses trusted above never change when networks are recreated.
+  # Changing IPAM of an existing network means recreating it (maintenance window, named volumes kept);
+  # check `docker network ls` first: overlapping subnets on the same engine are rejected.
+  edge:
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+          gateway: 172.20.0.1
+  backend:
+    ipam:
+      config:
+        - subnet: 172.18.0.0/16
+          gateway: 172.18.0.1
