@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Copy, Pencil, Plus, Trash2 } from "lucide-react";
+import { Copy, Ellipsis, Plus, Trash2 } from "lucide-react";
+import { pendingAttendeeLabel, pendingAttendeeQueue } from "../../components/admin/eventReviewLinks";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/shadcn/dropdown-menu";
 import {
   AdminFilterBar,
   AdminFilterField,
@@ -56,6 +58,62 @@ function EventTitleLink({ event }: { event: AdminEventSummaryView }) {
 function speakerCount(event: AdminEventSummaryView) {
   const { approved_speaker_count: approved, max_speakers: limit } = event;
   return limit === null ? String(approved) : `${approved} / ${limit}`;
+}
+
+function PendingAttendeeApplications({ event }: { event: AdminEventSummaryView }) {
+  if (event.pending_application_count == null) return null;
+  const label = pendingAttendeeLabel(event.pending_application_count);
+  return event.status === "published" ? (
+    <Link to={pendingAttendeeQueue(event.id)} className="rounded-xs text-sm underline underline-offset-4 outline-hidden focus-visible:shadow-focus">
+      {label}
+    </Link>
+  ) : <span className="text-sm text-text-muted">{label}</span>;
+}
+
+function EventListActions({ event, onDuplicate, onRemove }: {
+  event: AdminEventSummaryView;
+  onDuplicate: (trigger: HTMLButtonElement) => void;
+  onRemove: () => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const nextAction = useRef<"duplicate" | "remove" | null>(null);
+  return (
+    <>
+      <Button asChild variant="secondary" size="sm">
+        <Link to={`/admin/events/${event.id}`} aria-label={`Details for ${event.title}`}>Details</Link>
+      </Button>
+      {event.status === "draft" || event.status === "published" ? (
+        <Button asChild variant="secondary" size="sm">
+          <Link to={`/admin/events/${event.id}/edit`} aria-label={`Edit ${event.title}`}>Edit</Link>
+        </Button>
+      ) : null}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button ref={triggerRef} variant="secondary" size="sm" aria-label={`More actions for ${event.title}`}>
+            <Ellipsis className="size-ext-16" aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+          const action = nextAction.current;
+          const trigger = triggerRef.current;
+          if (!action || !trigger) return;
+          nextAction.current = null;
+          event.preventDefault();
+          trigger.focus();
+          if (action === "duplicate") onDuplicate(trigger);
+          else onRemove();
+        }}>
+          <DropdownMenuItem onSelect={() => { nextAction.current = "duplicate"; }}>
+            <Copy className="size-ext-16" aria-hidden="true" /> Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onSelect={() => { nextAction.current = "remove"; }}>
+            <Trash2 className="size-ext-16" aria-hidden="true" /> Remove
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
 }
 
 export function AdminEventsPage() {
@@ -184,51 +242,17 @@ export function AdminEventsPage() {
 
   const mobile = useAdminMobileLayout();
 
-  const renderActions = (ev: AdminEventSummaryView, compact = false) => (
-    <>
-      {!compact ? (
-        <Button asChild variant="secondary" size="sm">
-          <Link to={`/admin/events/${ev.id}`}>Details</Link>
-        </Button>
-      ) : null}
-      {ev.status === "draft" || ev.status === "published" ? (
-        <Button asChild variant="secondary" size="sm" className="w-control-sm px-0">
-          <Link
-            to={`/admin/events/${ev.id}/edit`}
-            aria-label={`Edit ${ev.title}`}
-            title="Edit"
-          >
-            <Pencil className="size-4" aria-hidden="true" />
-          </Link>
-        </Button>
-      ) : null}
-      <Button
-        variant="secondary"
-        size="sm"
-        className="w-control-sm px-0"
-        aria-label={`Duplicate ${ev.title}`}
-        title="Duplicate"
-        onClick={(event) => {
-          cloneTriggerRef.current = event.currentTarget;
-          setCloneTarget(ev);
-        }}
-      >
-        <Copy className="size-4" aria-hidden="true" />
-      </Button>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="w-control-sm px-0"
-        aria-label={`Remove ${ev.title}`}
-        title="Remove"
-        onClick={() => {
-          setRemoveError(null);
-          setRemoveTarget(ev);
-        }}
-      >
-        <Trash2 className="size-4" aria-hidden="true" />
-      </Button>
-    </>
+  const renderActions = (event: AdminEventSummaryView) => (
+    <EventListActions event={event}
+      onDuplicate={(trigger) => {
+        cloneTriggerRef.current = trigger;
+        setCloneTarget(event);
+      }}
+      onRemove={() => {
+        setRemoveError(null);
+        setRemoveTarget(event);
+      }}
+    />
   );
 
   return (
@@ -342,17 +366,18 @@ export function AdminEventsPage() {
                     <Badge tone={eventStatusBadgeTone(ev.status)}>{eventStatusLabel(ev.status)}</Badge>
                   </div>
                   <div className="pt-1 text-xs text-text-muted tabular-nums">
-                    {formatDateRange(ev.starts_at, ev.ends_at)} · Attendees: {ev.registered_count ?? 0} / {ev.capacity}
+                    {formatDateRange(ev.starts_at, ev.ends_at)} · Approved {ev.registered_count ?? "—"}/{ev.capacity}
                   </div>
+                  <div className="py-1"><PendingAttendeeApplications event={ev} /></div>
                   <details>
                     <summary className="min-h-7 cursor-pointer text-xs font-medium outline-none focus-visible:shadow-focus">
                       Details and actions
                     </summary>
                     <div className="ui-flex-col ui-gap-2 text-xs text-text-muted">
                       <div>
-                        Speakers: {speakerCount(ev)} · {ev.pending_application_count ?? 0} pending review
+                        Speakers: {speakerCount(ev)}
                       </div>
-                      <div className="ui-flex ui-flex-wrap ui-gap-2">{renderActions(ev, true)}</div>
+                      <div className="ui-flex ui-flex-wrap ui-gap-2">{renderActions(ev)}</div>
                     </div>
                   </details>
                 </li>
@@ -374,7 +399,7 @@ export function AdminEventsPage() {
                 </TableHeader>
                 <TableBody>
                   {result.data.map((ev) => {
-                    const registered = ev.registered_count ?? 0;
+                    const registered = ev.registered_count;
                     return (
                       <TableRow key={ev.id}>
                         <TableCell>
@@ -390,18 +415,14 @@ export function AdminEventsPage() {
                         </TableCell>
                         <TableCell className="whitespace-normal tabular-nums">
                           <strong>
-                            {registered} / {ev.capacity}
+                            Approved {registered ?? "—"}/{ev.capacity}
                           </strong>
-                          {registered > ev.capacity ? (
+                          {registered !== null && registered > ev.capacity ? (
                             <div className="pt-1 text-xs text-text-subtle">
                               Target exceeded · room limit {ev.venue_capacity_limit}
                             </div>
                           ) : null}
-                          {(ev.pending_application_count ?? 0) > 0 ? (
-                            <div className="pt-1 text-xs text-text-muted">
-                              {ev.pending_application_count} pending review
-                            </div>
-                          ) : null}
+                          <div><PendingAttendeeApplications event={ev} /></div>
                         </TableCell>
                         <TableCell className="whitespace-nowrap tabular-nums">
                           {speakerCount(ev)}

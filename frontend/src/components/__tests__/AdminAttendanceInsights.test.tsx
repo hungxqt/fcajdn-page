@@ -489,10 +489,10 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(await attendanceHref(1, /Check-ins: 5 · 0 no-shows/i)).toBe('/admin/users/u-good');
     expect(await attendanceHref(2, /Check-ins: 2 · No-shows: 3\/5 events/i)).toBe('/admin/users/u-warn');
 
-    // Informational only: quick approve stays enabled even when no_show_count > 0!
-    const quickApproveButtons = screen.getAllByRole('button', { name: /Quick approve/i });
-    expect(quickApproveButtons).toHaveLength(3);
-    for (const btn of quickApproveButtons) {
+    // Review stays available for applicants with a no-show history.
+    const reviewButtons = screen.getAllByRole('button', { name: /Review application from/i });
+    expect(reviewButtons).toHaveLength(3);
+    for (const btn of reviewButtons) {
       expect(btn).toBeEnabled();
     }
     expect(queueRender.container.querySelector('[style]')).toBeNull();

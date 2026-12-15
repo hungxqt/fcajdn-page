@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import type { EventRecommendationsResponse } from '../src/types/api';
 import {
   E2E_ADMIN_EMAIL,
   E2E_ADMIN_PASSWORD,
@@ -11,6 +12,19 @@ import {
   loginViaUi,
   uniqueEmail,
 } from './helpers';
+
+async function openRecommendationsPage(page: Page, path: '/' | '/events'): Promise<EventRecommendationsResponse> {
+  const recommendations = page.waitForResponse((res) =>
+    new URL(res.url()).pathname === '/api/v1/events/recommendations' && res.request().method() === 'GET',
+  );
+  await page.goto(path);
+  const response = await recommendations;
+  expect(response.status()).toBe(200);
+  expect(response.headers()['cache-control']).toContain('private');
+  expect(response.headers()['cache-control']).toContain('no-store');
+  expect((response.headers()['vary'] ?? '').toLowerCase()).toContain('cookie');
+  return response.json();
+}
 
 test.describe('Personalized Event Recommendations (P4-F06)', () => {
   test('surfaces cold-start prompt, interest match reasons, home shelf, and opt-out controls under strict CSP', async ({
@@ -57,16 +71,8 @@ test.describe('Personalized Event Recommendations (P4-F06)', () => {
     const guestCtx = await browser.newContext();
     const guestPage = await guestCtx.newPage();
     await attachCspAndErrorGuards(guestPage);
-    const recRespPromise = guestPage.waitForResponse(
-      (res) => res.url().includes('/api/v1/events/recommendations') && res.request().method() === 'GET',
-    );
-    await guestPage.goto('/events');
-    const recResp = await recRespPromise;
-    expect(recResp.status()).toBe(200);
-    expect(recResp.headers()['cache-control']).toContain('private');
-    expect(recResp.headers()['cache-control']).toContain('no-store');
-    expect((recResp.headers()['vary'] ?? '').toLowerCase()).toContain('cookie');
-    await expect(guestPage.getByRole('heading', { name: 'Popular upcoming events' })).toBeVisible();
+    await openRecommendationsPage(guestPage, '/events');
+    await expect(guestPage.locator(`a[href="/events/${created.id}"]`)).toHaveCount(1);
     await assertCleanPage(guestPage, 'guest /events recommendations');
     await guestCtx.close();
 
@@ -82,13 +88,16 @@ test.describe('Personalized Event Recommendations (P4-F06)', () => {
     await attachCspAndErrorGuards(page);
     await loginViaUi(page, member.email, member.password);
 
-    await page.goto('/events');
-    await expect(page.getByRole('heading', { name: 'Popular upcoming events' })).toBeVisible();
+    const coldStart = await openRecommendationsPage(page, '/events');
+    expect(coldStart.has_profile_interests).toBe(false);
+    const eventLink = page.locator(`a[href="/events/${created.id}"]`);
+    const eventRow = page.getByRole('listitem').filter({ has: eventLink });
+    await expect(eventLink).toHaveCount(1);
     const promptLink = page.getByRole('link', { name: 'Set interests in Profile' });
-    await expect(promptLink).toBeVisible();
+    await expect(promptLink).toHaveAttribute('href', '/me/profile#technical-interests');
     await promptLink.click();
 
-    await expect(page).toHaveURL(/\/me\/profile/);
+    await expect(page).toHaveURL(/\/me\/profile#technical-interests$/);
     const tagInput = page.locator('#profile-technical-interests');
     await expect(tagInput).toBeVisible();
     await tagInput.fill('serverless');
@@ -96,17 +105,17 @@ test.describe('Personalized Event Recommendations (P4-F06)', () => {
     await page.getByRole('button', { name: 'Save technical interests' }).click();
     await expect(page.getByText('Technical interests updated.')).toBeVisible();
 
-    await page.goto('/events');
-    const recSection = page.locator('[data-slot="recommended-events-section"]');
-    await expect(recSection).toHaveAttribute('data-recommendation-mode', 'personalized');
-    await expect(recSection.getByRole('heading', { name: 'Recommended for you' })).toBeVisible();
-    await expect(recSection.getByText(taggedTitle)).toBeVisible();
-    await expect(recSection.getByText('Matches your interest: serverless')).toBeVisible();
+    const personalized = await openRecommendationsPage(page, '/events');
+    expect(personalized.mode).toBe('personalized');
+    await expect(eventLink).toHaveCount(1);
+    await expect(eventRow.getByText(taggedTitle, { exact: true })).toBeVisible();
+    await expect(eventRow.getByText('Matches your interest: serverless', { exact: true })).toBeVisible();
     await assertCleanPage(page, 'member /events personalized');
     await assertNoHorizontalOverflow(page, 'member /events desktop');
 
     // Home shelf displays personalized picks.
-    await page.goto('/');
+    const homePersonalized = await openRecommendationsPage(page, '/');
+    expect(homePersonalized.mode).toBe('personalized');
     const homeShelf = page.locator('[data-slot="home-recommended-events"]');
     await expect(homeShelf).toBeVisible();
     await expect(homeShelf.getByRole('heading', { name: 'Recommended for you' })).toBeVisible();
@@ -121,19 +130,16 @@ test.describe('Personalized Event Recommendations (P4-F06)', () => {
     await expect(page.getByText(/Personalized event recommendations turned off/i)).toBeVisible();
     await assertCleanPage(page, '/me/profile personalization toggle');
 
-    await page.goto('/events');
-    await expect(page.locator('[data-slot="recommended-events-section"]')).toHaveAttribute(
-      'data-recommendation-mode',
-      'opted_out',
-    );
-    await expect(
-      page.getByRole('heading', { name: 'Upcoming events (chronological)' }),
-    ).toBeVisible();
+    const optedOut = await openRecommendationsPage(page, '/events');
+    expect(optedOut.mode).toBe('opted_out');
+    await expect(eventLink).toHaveCount(1);
+    await expect(eventRow.getByText(taggedTitle, { exact: true })).toBeVisible();
     await expect(page.locator('[data-slot="recommendation-reason-chip"]')).toHaveCount(0);
     await assertCleanPage(page, 'member /events opted_out');
 
-    await page.goto('/');
-    await expect(page.locator('[data-slot="home-recommended-events"]')).toHaveCount(0);
+    const homeOptedOut = await openRecommendationsPage(page, '/');
+    expect(homeOptedOut.mode).toBe('opted_out');
+    await expect(homeShelf).toHaveCount(0);
 
     await memberCtx.close();
   });

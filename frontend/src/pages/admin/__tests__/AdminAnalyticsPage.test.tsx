@@ -241,6 +241,13 @@ describe('AdminAnalyticsPage', () => {
     expect(screen.getByText('referral_code')).toBeTruthy();
     expect(screen.getByText('3.4h')).toBeTruthy();
     expect(container.querySelectorAll('[style]')).toHaveLength(0);
+    expect(screen.getByRole('link', { name: 'Public impact page' })).toHaveAttribute('href', '/impact');
+    const builder = screen.getByRole('button', { name: 'Share links & codes' });
+    builder.focus();
+    fireEvent.click(builder);
+    const dialog = await screen.findByRole('dialog', { name: 'Referral codes & share link builder' });
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(builder).toHaveFocus());
 
     fireEvent.change(screen.getByLabelText('Lookback window'), { target: { value: 'all' } });
     fireEvent.change(screen.getByLabelText('Granularity'), { target: { value: 'quarterly' } });

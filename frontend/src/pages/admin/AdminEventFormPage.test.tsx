@@ -94,7 +94,7 @@ function renderForm(mode: 'create' | 'edit') {
 }
 
 function section(title: string) {
-  return screen.getByText(title, { selector: 'summary' }).closest('details')!;
+  return screen.getByText(title, { selector: 'summary, summary span' }).closest('details')!;
 }
 
 it.each(['create', 'edit'] as const)('keeps optional fields compact and aligns the footer in %s mode', async (mode) => {
@@ -103,6 +103,10 @@ it.each(['create', 'edit'] as const)('keeps optional fields compact and aligns t
   expect(await screen.findByLabelText(/Event description/, { selector: 'textarea' })).toHaveAttribute('rows', '5');
   expect(screen.getByLabelText(/Selection criteria/)).toHaveAttribute('rows', '3');
   expect(section('Registration window')).not.toHaveAttribute('open');
+  if (mode === 'create') {
+    expect(screen.getByRole('heading', { name: 'Create event draft' })).toBeInTheDocument();
+    expect(screen.getByText('Opens on publication · Closes at event start')).toBeVisible();
+  }
   expect(section('Series & tags')).not.toHaveAttribute('open');
   expect(screen.queryByLabelText('Speaker proposal deadline')).not.toBeInTheDocument();
   expect(screen.getByLabelText(/Start time/)).toBeVisible();
@@ -234,7 +238,7 @@ it.each(['create', 'edit'] as const)('submits all six 12-hour fields as the same
   }
 
   if (!section('Registration window').open) {
-    await user.click(screen.getByText('Registration window', { selector: 'summary' }));
+    await user.click(section('Registration window').querySelector('summary')!);
   }
   await user.click(screen.getByRole('checkbox', { name: /Allow users to submit speaker proposals/ }));
   await user.click(screen.getByText('Speaker settings', { selector: 'summary' }));
@@ -374,7 +378,7 @@ describe('Round 7 event form', () => {
       }));
     renderForm('edit');
     await screen.findByLabelText(/Event name/);
-    fireEvent.click(screen.getByText('Registration window', { selector: 'summary' }));
+    fireEvent.click(section('Registration window').querySelector('summary')!);
     fireEvent.click(screen.getByText('Speaker settings', { selector: 'summary' }));
     const startTime = '2026-12-20T09:00';
     setTime(/Registration opens/, startTime);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
-import { ApiError, apiFetch } from '../../../lib/api';
+import { apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
 import type {
@@ -13,6 +13,8 @@ import type {
   ListResponse,
   RegistrationStatus,
 } from '../../../types/api';
+
+import { takeQueuePosition } from './queueNavigation';
 
 export const MAX_BATCH_REVIEW = 50;
 
@@ -50,6 +52,8 @@ function readSort(raw: string | null): QueueSort {
 export function useAdminRegistrationsQueue() {
   const user = useSafeAuthUser();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { key, search, state } = useLocation();
+  const navigationType = useNavigationType();
   const eventIdParam = searchParams.get('event_id') || '';
   const status = readStatus(searchParams.get('status'));
   const rawStaleHours = searchParams.get('stale_hours');
@@ -77,13 +81,10 @@ export function useAdminRegistrationsQueue() {
   const [result, setResult] = useState<AdminRegistrationListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchDecision, setBatchDecision] = useState<BatchReviewDecision | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
-  const [overLimitItem, setOverLimitItem] = useState<AdminRegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const reqIdRef = useRef(0);
   const [eventOptions, setEventOptions] = useState<QueueEvent[]>([]);
@@ -152,6 +153,7 @@ export function useAdminRegistrationsQueue() {
     if (reqId !== reqIdRef.current) return;
     setLoading(true);
     setLoadError(null);
+    let redirected = false;
     try {
       const response = await apiFetch<AdminRegistrationListResponse>(
         '/api/v1/admin/registrations',
@@ -173,12 +175,24 @@ export function useAdminRegistrationsQueue() {
         },
       );
       if (reqId !== reqIdRef.current) return;
+      const { total_items, total_pages } = response.meta;
+      if (!response.data.length && total_items > 0 && total_pages > 0 && page > total_pages) {
+        const position = takeQueuePosition(key, search, state, navigationType === 'POP');
+        const next = new URLSearchParams(search);
+        next.set('page', String(total_pages));
+        setSearchParams(next, {
+          replace: true,
+          state: { queue: { search: next.toString(), id: '', index: Number.MAX_SAFE_INTEGER, scrollY: position?.scrollY ?? 0 } },
+        });
+        redirected = true;
+        return;
+      }
       setResult(response);
       setNowMs(Date.now());
     } catch (err) {
       if (reqId === reqIdRef.current) setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      if (reqId === reqIdRef.current) setLoading(false);
+      if (!redirected && reqId === reqIdRef.current) setLoading(false);
     }
   }, [
     eventIdParam,
@@ -191,6 +205,11 @@ export function useAdminRegistrationsQueue() {
     hasLinks,
     sort,
     page,
+    key,
+    search,
+    state,
+    navigationType,
+    setSearchParams,
   ]);
 
   useEffect(() => {
@@ -209,31 +228,6 @@ export function useAdminRegistrationsQueue() {
     if (!('page' in patch)) next.set('page', '1');
     setSearchParams(next);
   };
-
-  const handleQuickApprove = useCallback(async (item: AdminRegistrationView, confirmOverLimit = false) => {
-    setApprovingId(item.id);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await apiFetch<AdminRegistrationView>(`/api/v1/admin/registrations/${encodeURIComponent(item.id)}/approve`, {
-        method: 'POST',
-        body: { confirm_over_limit: confirmOverLimit },
-      });
-      setOverLimitItem(null);
-      setActionSuccess(`Approved the attendance application from ${item.applicant.name} for event "${item.event.title}".`);
-      await load();
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && err.code === 'confirmation_required') {
-        setOverLimitItem(item);
-        return;
-      }
-      setOverLimitItem(null);
-      setActionError(getFriendlyErrorMessage(err));
-      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) await load();
-    } finally {
-      setApprovingId(null);
-    }
-  }, [load]);
 
   const stalePendingCount = result?.stale_pending_count ?? 0;
   const showSelection = status === 'all' || status === 'pending' || status === 'registered';
@@ -376,15 +370,10 @@ export function useAdminRegistrationsQueue() {
     result,
     loading,
     loadError,
-    approvingId,
-    overLimitItem,
-    setOverLimitItem,
     actionSuccess,
-    actionError,
     nowMs,
     load,
     updateParam,
-    handleQuickApprove,
     eventOptions,
     eventOptionsFailed,
     selectedEvent,

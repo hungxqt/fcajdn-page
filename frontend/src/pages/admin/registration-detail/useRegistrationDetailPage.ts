@@ -7,6 +7,7 @@ import {
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../../lib/errors';
 import { validateReviewNote } from '../../../lib/validation';
 import type { LiftRestrictionResponse } from '../../../types/api';
+import { canApproveRegistration } from './derived';
 import { useRegistrationDetailData, type RegistrationDetailData } from './useRegistrationDetailData';
 
 export function useRegistrationDetailActions(data: RegistrationDetailData) {
@@ -17,7 +18,8 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
   } = data;
 
   const handleApprove = async (confirmOverLimit = false) => {
-    if (!registration) return;
+    if (!registration || !canApproveRegistration(registration, Date.now(), data.loading || data.submitting !== null)
+      || confirmOverLimit !== data.confirmOverLimit) return;
     setActionError(null);
     setActionSuccess(null);
     setApproveNoteError(null);
@@ -40,8 +42,8 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && error.code === 'confirmation_required') {
         setConfirmOverLimit(true);
-        setActionError(getFriendlyErrorMessage(error));
       } else {
+        setConfirmOverLimit(false);
         const fields = extractFieldErrors(error);
         if (fields.review_note) setApproveNoteError(fields.review_note);
         setActionError(getFriendlyErrorMessage(error));
@@ -138,8 +140,8 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
   return { handleApprove, handleReject, handleRevoke, handleRestrictionLifted };
 }
 
-export function useRegistrationDetailPage() {
-  const data = useRegistrationDetailData();
+export function useRegistrationDetailPage(registrationId: string | undefined) {
+  const data = useRegistrationDetailData(registrationId);
   const actions = useRegistrationDetailActions(data);
   return { ...data, ...actions };
 }

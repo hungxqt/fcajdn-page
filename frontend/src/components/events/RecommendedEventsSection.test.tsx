@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { EventRecommendationsResponse, RecommendedEventItemView, UserView } from '@/types/api';
+import { EventsDiscoveryPage } from '@/pages/public/EventsDiscoveryPage';
+import * as auth from '@/context/AuthContext';
 import { RecommendedEventsSection } from './RecommendedEventsSection';
 
 function makeUser(overrides: Partial<UserView> = {}): UserView {
@@ -106,89 +108,57 @@ afterEach(() => {
 });
 
 describe('RecommendedEventsSection', () => {
-  it('renders personalized cards with up to 3 reason chips and hides when hidden=true', async () => {
-    const user = makeUser();
+  it('keeps the Home shelf and limits its reason chips', async () => {
     mockRecommendations({
-      mode: 'personalized',
-      personalization_enabled: true,
-      has_profile_interests: true,
+      mode: 'personalized', personalization_enabled: true, has_profile_interests: true,
       data: [makeRecommendedItem()],
     });
-
-    const { rerender } = render(
-      <MemoryRouter>
-        <RecommendedEventsSection variant="discovery" authReady user={user} />
-      </MemoryRouter>,
-    );
-
-    expect(
-      await screen.findByRole('heading', { name: 'Recommended for you' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Serverless Da Nang Deep Dive')).toBeInTheDocument();
+    render(<MemoryRouter><RecommendedEventsSection authReady user={makeUser()} /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Recommended for you' })).toBeInTheDocument();
     expect(screen.getByText('Matches your interest: serverless')).toBeInTheDocument();
     expect(screen.getByText('Matches series you follow: Cloud Vietnam')).toBeInTheDocument();
     expect(screen.getByText('Happening soon')).toBeInTheDocument();
-    expect(screen.queryByText('Limited seats left')).not.toBeInTheDocument();
-
-    rerender(
-      <MemoryRouter>
-        <RecommendedEventsSection variant="discovery" authReady user={user} hidden />
-      </MemoryRouter>,
-    );
-    expect(screen.queryByRole('heading', { name: 'Recommended for you' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Limited seats left')).toBeNull();
   });
 
-  it('shows cold-start profile prompt in popular_fallback when signed-in user lacks profile interests', async () => {
-    const user = makeUser({ technical_interests: [] });
-    mockRecommendations({
-      mode: 'popular_fallback',
-      personalization_enabled: true,
-      has_profile_interests: false,
-      data: [
-        makeRecommendedItem({
-          reasons: [{ kind: 'popular_fallback', label: 'Popular in the community' }],
-        }),
-      ],
-    });
-
-    render(
-      <MemoryRouter>
-        <RecommendedEventsSection variant="discovery" authReady user={user} />
-      </MemoryRouter>,
-    );
-
-    expect(
-      await screen.findByRole('heading', { name: 'Popular upcoming events' }),
-    ).toBeInTheDocument();
-    const link = screen.getByRole('link', { name: 'Set interests in Profile' });
-    expect(link).toHaveAttribute('href', '/me/profile#technical-interests');
-  });
-
-  it('renders opted-out chronological state on discovery and hides home shelf when opted out', async () => {
-    const user = makeUser({ personalization_enabled: false });
-    mockRecommendations({
-      mode: 'opted_out',
-      personalization_enabled: false,
-      has_profile_interests: false,
-      data: [makeRecommendedItem({ reasons: [] })],
-    });
-
-    render(
-      <MemoryRouter>
-        <RecommendedEventsSection variant="discovery" authReady user={user} />
-        <RecommendedEventsSection variant="home" authReady user={user} />
-      </MemoryRouter>,
-    );
-
-    expect(
-      await screen.findByRole('heading', { name: 'Upcoming events (chronological)' }),
-    ).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'Recommended for you' })).not.toBeInTheDocument();
-    });
-    expect(screen.getByRole('link', { name: 'Manage personalization' })).toHaveAttribute(
-      'href',
-      '/me/profile#personalization',
-    );
-  });
+  it.each(['personalized', 'popular_fallback', 'opted_out', 'error'] as const)(
+    'keeps a single Discovery row and applies the %s recommendation state',
+    async (mode) => {
+      const user = makeUser({
+        technical_interests: mode === 'popular_fallback' ? [] : ['serverless'],
+        personalization_enabled: mode !== 'opted_out',
+      });
+      vi.spyOn(auth, 'useOptionalAuth').mockReturnValue({
+        user, loading: false,
+      } as ReturnType<typeof auth.useOptionalAuth>);
+      const event = makeRecommendedItem({
+        speaker_application_window: { enabled: false, closes_at: null, is_open: false },
+      });
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('/recommendations')) {
+          return mode === 'error' ? Response.json({}, { status: 500 }) : Response.json({
+            mode, personalization_enabled: mode !== 'opted_out',
+            has_profile_interests: mode !== 'popular_fallback', data: [event],
+          });
+        }
+        return Response.json({ data: url.includes('/series') ? [] : [event], meta: {
+          page: 1, page_size: 20, total_items: 1, total_pages: 1,
+        } });
+      });
+      render(<MemoryRouter><EventsDiscoveryPage /></MemoryRouter>);
+      expect(await screen.findByRole('link', { name: new RegExp(event.title) })).toBeInTheDocument();
+      expect(screen.getAllByRole('link', { name: new RegExp(event.title) })).toHaveLength(1);
+      expect(screen.getByText('Attendee applications open')).toBeInTheDocument();
+      expect(screen.queryByText('Accepting talk proposals')).toBeNull();
+      const profile = (await screen.findAllByRole('link')).filter((link) => link.getAttribute('href')?.startsWith('/me/profile#'));
+      expect(profile).toHaveLength(1);
+      expect(profile[0]).toHaveAttribute('href', '/me/profile#' + (mode === 'popular_fallback' ? 'technical-interests' : 'personalization'));
+      await waitFor(() => {
+        const chip = screen.queryByText('Matches your interest: serverless');
+        if (mode === 'personalized') expect(chip).toBeInTheDocument();
+        if (mode === 'opted_out' || mode === 'error') expect(chip).toBeNull();
+      });
+    },
+  );
 });

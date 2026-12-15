@@ -42,7 +42,7 @@ function localMoment(iso: string, timeZone: string) {
   return { day, time, offset };
 }
 
-function formatMoment(iso: string, timeZone: string) {
+export function formatMoment(iso: string, timeZone: string) {
   const { day, time, offset } = localMoment(iso, timeZone);
   return `${day}, ${time} (${offset})`;
 }

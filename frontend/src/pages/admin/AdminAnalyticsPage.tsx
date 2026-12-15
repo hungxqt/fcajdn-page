@@ -140,26 +140,23 @@ export function AdminAnalyticsPage() {
       <AdminPageHeader
         title="Longitudinal analytics"
         description="Cross-event attendance cohorts, lifetime retention rates, operational friction, cross-domain impact, and formula-safe CSV export."
-        actions={
-          <div className="ui-flex ui-flex-wrap ui-gap-2">
-            <Link
-              to="/impact"
-              className="ui-inline-flex min-h-control-lg ui-items-center ui-gap-1 rounded-lg border border-solid border-border-default bg-surface-base px-3 ui-text-sm font-medium text-text-strong hover:bg-surface-muted"
-            >
-              <ExternalLink className="size-ext-16" aria-hidden="true" />
-              Public impact page
-            </Link>
-            <Button variant="outline" onClick={() => setCodesModalOpen(true)}>
-              <Link2 className="size-ext-16" aria-hidden="true" />
-              Referral codes
-            </Button>
-            <Button variant="outline" loading={exporting} onClick={() => void handleExportCsv()}>
-              <Download className="size-ext-16" aria-hidden="true" />
-              Export overview CSV
-            </Button>
-          </div>
-        }
       />
+      <div className="ui-flex ui-flex-wrap ui-gap-2">
+        <Button asChild variant="outline">
+          <Link to="/impact">
+            <ExternalLink className="size-ext-16" aria-hidden="true" />
+            Public impact page
+          </Link>
+        </Button>
+        <Button variant="outline" onClick={() => setCodesModalOpen(true)}>
+          <Link2 className="size-ext-16" aria-hidden="true" />
+          Share links &amp; codes
+        </Button>
+        <Button variant="outline" loading={exporting} onClick={() => void handleExportCsv()}>
+          <Download className="size-ext-16" aria-hidden="true" />
+          Export overview CSV
+        </Button>
+      </div>
 
       <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-3">
         <label className="ui-flex ui-flex-col ui-gap-1 text-xs font-medium text-text-muted">

@@ -40,6 +40,7 @@ export function ReferralCodesManagerPanel({
   const formHeadingId = useId();
   const builderHeadingId = useId();
   const listCaptionId = useId();
+  const shareUrlLabelId = useId();
 
   const [codes, setCodes] = useState<ReferralCodeView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -59,7 +60,7 @@ export function ReferralCodesManagerPanel({
   const [builderUtmMedium, setBuilderUtmMedium] = useState('');
   const [builderUtmCampaign, setBuilderUtmCampaign] = useState('');
   const [builderUtmContent, setBuilderUtmContent] = useState('');
-  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{ url: string; success: boolean } | null>(null);
 
   const loadCodes = useCallback(async (signal?: AbortSignal) => {
     await Promise.resolve();
@@ -104,17 +105,20 @@ export function ReferralCodesManagerPanel({
     utmContent: builderUtmContent || null,
   });
 
-  const copied = copiedUrl === shareUrl;
-  const copyStatus = copied ? 'Share link copied' : '';
+  const copyResult = copyFeedback?.url === shareUrl ? copyFeedback.success : null;
+  const landingTitle = fixedEventTitle
+    ?? availableEvents.find((event) => event.id === builderEventId)?.title
+    ?? (fixedEventId ? 'Selected event' : 'Events directory');
+  const landingPath = new URL(shareUrl).pathname;
+  const scopeTitle = availableEvents.find((event) => event.id === formEventId)?.title
+    ?? 'Community-wide (all events)';
 
   const handleCopyShareLink = async () => {
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(shareUrl);
-      }
-      setCopiedUrl(shareUrl);
+      await navigator.clipboard.writeText(shareUrl);
+      setCopyFeedback({ url: shareUrl, success: true });
     } catch {
-      setCopiedUrl(shareUrl);
+      setCopyFeedback({ url: shareUrl, success: false });
     }
   };
 
@@ -174,75 +178,8 @@ export function ReferralCodesManagerPanel({
     isGlobalAdmin || (fixedEventId !== null && item.event_id === fixedEventId);
 
   return (
-    <div className="ui-flex ui-flex-col ui-gap-5">
+    <div className="@container ui-flex min-w-0 ui-flex-col ui-gap-5">
       {error ? <Alert tone="destructive">{error}</Alert> : null}
-
-      <Card compact role="region" aria-labelledby={formHeadingId} className="ui-flex ui-flex-col ui-gap-3">
-        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-          <h3 id={formHeadingId} className="ui-m-0 text-sm font-semibold text-text-strong">
-            Create referral / ambassador code
-          </h3>
-          {fixedEventTitle ? <Badge tone="neutral">Scoped to {fixedEventTitle}</Badge> : null}
-        </div>
-        {formError ? <Alert tone="destructive">{formError}</Alert> : null}
-        <form onSubmit={(e) => void handleCreateCode(e)} className="grid grid-cols-1 ui-gap-3 sm:grid-cols-2 lg:grid-cols-4" noValidate>
-          <TextInput
-            id="referral-code-slug"
-            label="Referral code"
-            placeholder="e.g. dut-aws-club"
-            value={codeInput}
-            maxLength={40}
-            required
-            onChange={(e) => setCodeInput(e.target.value)}
-          />
-          <TextInput
-            id="referral-code-label"
-            label="Partner or campaign label"
-            placeholder="e.g. DUT AWS Cloud Club"
-            value={labelInput}
-            maxLength={120}
-            required
-            onChange={(e) => setLabelInput(e.target.value)}
-          />
-          <Field id="referral-code-category" label="Partner category">
-            <NativeSelect
-              id="referral-code-category"
-              className="w-full"
-              value={categoryInput}
-              onChange={(e) => setCategoryInput(e.target.value)}
-            >
-              {PARTNER_CATEGORY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
-          {!fixedEventId && isGlobalAdmin && availableEvents.length > 0 ? (
-            <Field id="referral-code-scope-event" label="Scope">
-              <NativeSelect
-                id="referral-code-scope-event"
-                className="w-full"
-                value={formEventId}
-                onChange={(e) => setFormEventId(e.target.value)}
-              >
-                <option value="">Community-wide (all events)</option>
-                {availableEvents.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.title}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-          ) : null}
-          <div className="sm:col-span-2 lg:col-span-4">
-            <Button type="submit" size="sm" loading={submitting}>
-              <Plus className="size-ext-16" aria-hidden="true" />
-              Create referral code
-            </Button>
-          </div>
-        </form>
-      </Card>
 
       <Card compact role="region" aria-labelledby={builderHeadingId} className="ui-flex ui-flex-col ui-gap-3">
         <div className="ui-flex ui-items-center ui-gap-2">
@@ -251,24 +188,30 @@ export function ReferralCodesManagerPanel({
             Share link &amp; UTM builder
           </h3>
         </div>
-        <div className="grid grid-cols-1 ui-gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {!fixedEventId && availableEvents.length > 0 ? (
-            <Field id="share-builder-event" label="Landing page">
-              <NativeSelect
-                id="share-builder-event"
-                className="w-full"
-                value={builderEventId}
-                onChange={(e) => setBuilderEventId(e.target.value)}
-              >
-                <option value="">Events directory (/events)</option>
-                {availableEvents.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.title}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-          ) : null}
+        <div className="grid grid-cols-1 ui-gap-3 @md:grid-cols-2 items-start">
+          <div className="min-w-0 @md:col-span-2">
+            {!fixedEventId && availableEvents.length > 0 ? (
+              <Field id="share-builder-event" label="Landing page">
+                <NativeSelect
+                  id="share-builder-event"
+                  className="w-full"
+                  aria-describedby="share-builder-landing-selection"
+                  value={builderEventId}
+                  onChange={(e) => setBuilderEventId(e.target.value)}
+                >
+                  <option value="">Events directory (/events)</option>
+                  {availableEvents.map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.title}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+            ) : <p className="ui-m-0 font-medium">Landing page</p>}
+            <p id="share-builder-landing-selection" className="ui-m-0 mt-1 wrap-anywhere text-xs text-text-muted">
+              {landingTitle} · <span className="font-mono">{landingPath}</span>
+            </p>
+          </div>
           <Field id="share-builder-code" label="Referral code (?ref=)">
             <NativeSelect
               id="share-builder-code"
@@ -317,28 +260,95 @@ export function ReferralCodesManagerPanel({
             onChange={(e) => setBuilderUtmContent(e.target.value)}
           />
         </div>
-        <div className="ui-flex ui-flex-col ui-gap-2 sm:flex-row sm:items-end">
-          <div className="min-w-0 flex-1">
-            <TextInput
-              id="generated-share-url"
-              label="Generated shareable URL"
-              readOnly
-              value={shareUrl}
-              className="font-mono text-xs"
-            />
+        <div className="ui-flex min-w-0 ui-flex-col items-start ui-gap-2">
+          <p id={shareUrlLabelId} className="ui-m-0 text-sm font-medium">Generated shareable URL</p>
+          <div
+            role="textbox"
+            aria-readonly="true"
+            aria-labelledby={shareUrlLabelId}
+            tabIndex={0}
+            className="w-full select-text wrap-anywhere rounded-md border border-solid border-border-default p-2 font-mono text-xs focus-visible:outline-hidden focus-visible:shadow-focus"
+          >
+            {shareUrl}
           </div>
           <Button type="button" variant="secondary" onClick={() => void handleCopyShareLink()}>
-            {copyStatus ? (
-              <Check className="size-ext-16" aria-hidden="true" />
-            ) : (
-              <Copy className="size-ext-16" aria-hidden="true" />
-            )}
-            {copyStatus || 'Copy share link'}
+            {copyResult ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
+            Copy share link
           </Button>
-          <span className="sr-only" aria-live="polite">
-            {copyStatus}
-          </span>
+          {copyResult === false ? (
+            <Alert tone="destructive">Could not copy your share link. Select the URL to copy it manually.</Alert>
+          ) : <span role="status">{copyResult ? 'Share link copied' : ''}</span>}
         </div>
+      </Card>
+
+      <Card compact role="region" aria-labelledby={formHeadingId} className="ui-flex ui-flex-col ui-gap-3">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+          <h3 id={formHeadingId} className="ui-m-0 text-sm font-semibold text-text-strong">
+            Create referral code
+          </h3>
+          {fixedEventTitle && <p className="ui-m-0 wrap-anywhere text-sm text-text-muted">Scoped to {fixedEventTitle}</p>}
+        </div>
+        {formError ? <Alert tone="destructive">{formError}</Alert> : null}
+        <form onSubmit={(e) => void handleCreateCode(e)} className="grid grid-cols-1 ui-gap-3 @md:grid-cols-2 items-start" noValidate>
+          <TextInput
+            id="referral-code-slug"
+            label="Referral code"
+            placeholder="e.g. dut-aws-club"
+            value={codeInput}
+            maxLength={40}
+            required
+            onChange={(e) => setCodeInput(e.target.value)}
+          />
+          <TextInput
+            id="referral-code-label"
+            label="Partner or campaign label"
+            placeholder="e.g. DUT AWS Cloud Club"
+            value={labelInput}
+            maxLength={120}
+            required
+            onChange={(e) => setLabelInput(e.target.value)}
+          />
+          <Field id="referral-code-category" label="Partner category">
+            <NativeSelect
+              id="referral-code-category"
+              className="w-full"
+              value={categoryInput}
+              onChange={(e) => setCategoryInput(e.target.value)}
+            >
+              {PARTNER_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </Field>
+          {!fixedEventId && isGlobalAdmin ? (
+            <div className="min-w-0 wrap-anywhere @md:col-span-2">
+              <Field id="referral-code-scope-event" label="Scope" hint={scopeTitle}>
+                <NativeSelect
+                  id="referral-code-scope-event"
+                  className="w-full"
+                  aria-describedby="referral-code-scope-event-hint"
+                  value={formEventId}
+                  onChange={(e) => setFormEventId(e.target.value)}
+                >
+                  <option value="">Community-wide (all events)</option>
+                  {availableEvents.map((ev) => (
+                    <option key={ev.id} value={ev.id}>
+                      {ev.title}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </Field>
+            </div>
+          ) : null}
+          <div className="@md:col-span-2">
+            <Button type="submit" size="sm" loading={submitting}>
+              <Plus className="size-ext-16" aria-hidden="true" />
+              Create referral code
+            </Button>
+          </div>
+        </form>
       </Card>
 
       {loading ? (

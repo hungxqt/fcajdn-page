@@ -8,7 +8,7 @@ import { TextareaField } from '../../../components/ui/FormFields';
 import { formatEventDateTime, registrationStatusLabel } from '../../../lib/format';
 import { REVIEW_NOTE_MAX } from '../../../lib/validation';
 import type { RegistrationDetailController } from './useRegistrationDetailPage';
-import type { RegistrationDetailDerived } from './derived';
+import { canApproveRegistration, type RegistrationDetailDerived } from './derived';
 
 export function RegistrationReviewPanels({ controller: c, derived: d }: {
   controller: RegistrationDetailController;
@@ -19,6 +19,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
 
   const isApproveOpen =
     registration.status === 'pending' && registration.event.status === 'published';
+  const canApprove = canApproveRegistration(registration, c.nowMs, c.loading || c.submitting !== null);
 
   return (
     <>
@@ -118,7 +119,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
                   label="Approval note (optional)"
                   rows={4}
                   value={c.approveNote}
-                  disabled={!registration.review.can_approve || d.isPastOrInactiveEvent || c.submitting !== null}
+                  disabled={!canApprove}
                   error={c.approveNoteError ?? undefined}
                   hint={`Up to ${REVIEW_NOTE_MAX} characters (${d.approveCharCount}/${REVIEW_NOTE_MAX}).`}
                   onChange={(event) => {
@@ -132,9 +133,10 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
                 {c.confirmOverLimit ? (
                   <Alert tone="warning" title="Confirm approval above capacity target">
                     The target or venue limit would be exceeded. Capacity is advisory; approve only after checking the warning.
-                    <div className="ui-mt-3">
+                    <div className="ui-mt-3 flex flex-wrap gap-2">
+                      <Button variant="secondary" disabled={c.submitting !== null} onClick={() => c.setConfirmOverLimit(false)}>Cancel</Button>
                       <Button
-                        disabled={c.submitting !== null}
+                        disabled={!canApprove}
                         loading={c.submitting === 'approve'}
                         onClick={() => void c.handleApprove(true)}
                       >
@@ -145,7 +147,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
                 ) : null}
                 <Button
                   variant="primary"
-                  disabled={!registration.review.can_approve || d.isPastOrInactiveEvent || c.submitting !== null}
+                  disabled={!canApprove || c.confirmOverLimit}
                   loading={c.submitting === 'approve' && !c.confirmOverLimit}
                   onClick={() => void c.handleApprove(false)}
                 >

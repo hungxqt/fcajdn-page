@@ -110,13 +110,26 @@ function attendee(status: string, checkedIn = false) {
 }
 
 describe('mobile action bar and guest sign-in', () => {
+  let intersect: (visible: boolean) => void;
   beforeEach(() => {
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        intersect = (isIntersecting) => this.callback(
+          [{ target, isIntersecting } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+        intersect(false);
+      }
+      disconnect() {}
+    });
     setCsrfToken('csrf-test');
     localStorage.clear();
     sessionStorage.clear();
   });
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     clearCsrfToken();
   });
@@ -126,8 +139,11 @@ describe('mobile action bar and guest sign-in', () => {
     mockEvent(buildEvent());
     renderEventPage('/events/ev-1?tab=x');
     await screen.findByRole('heading', { level: 1 });
+    act(() => intersect(true));
+    expect(screen.getAllByRole('link', { name: 'Apply to attend' })).toHaveLength(1);
+    act(() => intersect(false));
     const bar = within(stickyBar());
-    const link = bar.getByRole('link', { name: 'Register to attend' });
+    const link = bar.getByRole('link', { name: 'Apply to attend' });
     expect(link).toHaveAttribute('href', '/login?next=%2Fevents%2Fev-1%3Ftab%3Dx');
     fireEvent.click(link);
     expect(await screen.findByTestId('settings-echo')).toHaveTextContent('/login?next=%2Fevents%2Fev-1%3Ftab%3Dx');
@@ -197,7 +213,7 @@ describe('mobile action bar and guest sign-in', () => {
     mockUseAuth.mockReturnValue({ user: incompleteUser, loading: false, isAdmin: false });
     mockEvent(buildEvent());
     const view = renderEventPage();
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Register to attend' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
     expect(await screen.findByText(/applicant profile must be completed before registering/i)).toBeInTheDocument();
     expect(screen.getByText('LinkedIn link')).toBeInTheDocument();
     expect(screen.getByText('Facebook link')).toBeInTheDocument();
@@ -234,7 +250,7 @@ describe('profile_incomplete handling', () => {
         <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
       </MemoryRouter>,
     );
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Register to attend' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
     await screen.findByLabelText(/Reason for attending/i);
     expect(screen.getAllByRole('textbox')).toHaveLength(1);
     expect(screen.queryByLabelText('Full name')).not.toBeInTheDocument();
@@ -253,7 +269,7 @@ describe('profile_incomplete handling', () => {
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Register to attend' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
     fireEvent.change(await screen.findByLabelText(/Reason for attending/i), { target: { value: REASON } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 

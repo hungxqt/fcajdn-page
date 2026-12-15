@@ -752,7 +752,7 @@ describe('Unified Reject & Revoke Lifecycle', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByRole('link', { name: 'Submit a new speaker proposal' })).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Register to attend' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: 'Apply to attend' }).length).toBeGreaterThan(0);
   });
 
   it('CuratedRegistrationControls renders active restriction badge & lifts restriction via People Lookup', async () => {

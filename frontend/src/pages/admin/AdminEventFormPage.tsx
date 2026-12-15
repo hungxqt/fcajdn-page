@@ -33,6 +33,7 @@ import type {
 import {
   addDuration,
   compareInstants,
+  formatMoment,
   rescheduleChanges,
   scheduleOrderErrors,
   scheduleSummary,
@@ -55,11 +56,13 @@ function capacityFloorError(count: number) {
 function OptionalEventFields({
   title,
   hasValue,
+  summary,
   error,
   children,
 }: {
   title: string;
   hasValue: boolean;
+  summary?: string;
   error?: string;
   children: ReactNode;
 }) {
@@ -75,7 +78,12 @@ function OptionalEventFields({
         data-slot="event-form-section-toggle"
         className="flex min-h-control-md cursor-pointer list-none items-center justify-between gap-3 rounded-md px-4 py-2 font-medium text-text-strong outline-hidden hover:bg-surface-muted focus-visible:shadow-focus [&::-webkit-details-marker]:hidden"
       >
-        {title}
+        {summary ? (
+          <span className="min-w-0">
+            <span>{title}</span>
+            <span className="block wrap-anywhere text-sm font-normal text-text-muted">{summary}</span>
+          </span>
+        ) : title}
         <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
       </summary>
       <div className="px-4 pb-4 pt-2">{children}</div>
@@ -92,7 +100,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const [originalEvent, setOriginalEvent] = useState<AdminEventView | null>(null);
   useDocumentTitle(
     mode === "create"
-      ? "Create event"
+      ? "Create event draft"
       : originalEvent
         ? `Edit: ${originalEvent.title}`
         : null,
@@ -483,6 +491,12 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     ? rescheduleChanges(originalEvent, startIso, endIso, effectiveZone, location, nowMs)
     : [];
 
+  const openSummary = parsedSchedule.registration_opens_at
+    ? `Opens ${formatMoment(parsedSchedule.registration_opens_at, effectiveZone)}`
+    : registrationOpensAt ? "Check opening time" : "Opens on publication";
+  const closeSummary = parsedSchedule.registration_closes_at
+    ? `Closes ${formatMoment(parsedSchedule.registration_closes_at, effectiveZone)}`
+    : registrationClosesAt ? "Check deadline" : "Closes at event start";
   const registrationError = [errors.registration_opens_at, errors.registration_closes_at]
     .filter(Boolean).join("\n");
   const seriesError = errors.series_id || errors.topic_tags;
@@ -737,7 +751,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           <Link to={backHref}>← Back</Link>
         </Button>
         <AdminPageHeader
-          title={mode === "create" ? "Create event" : "Edit event"}
+          title={mode === "create" ? "Create event draft" : "Edit event"}
         />
       </div>
 
@@ -1091,6 +1105,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           <div className="ui-flex-col ui-gap-2">
             <OptionalEventFields
               title="Registration window"
+              summary={`${openSummary} · ${closeSummary}`}
               hasValue={Boolean(registrationOpensAt || registrationClosesAt)}
               error={registrationError}
             >

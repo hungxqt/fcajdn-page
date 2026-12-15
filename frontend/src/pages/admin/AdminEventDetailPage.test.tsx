@@ -104,6 +104,79 @@ describe('AdminEventDetailPage characterization suite', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([null, 0, 1, 12])('shows a co-organizer only the pending count from the attendee summary (%s)', async (pending) => {
+    vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'user' } as UserView);
+    const ev = { ...makeEvent('published'), viewer: { staff_role: 'co_organizer' } };
+    let finishAttendees!: (response: Response) => void;
+    const attendeeResponse = new Promise<Response>((resolve) => { finishAttendees = resolve; });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'https://example.test').pathname;
+      if (path === `/api/v1/events/${ev.id}`) return Response.json(ev);
+      if (path === `/api/v1/admin/events/${ev.id}/registrations`) return attendeeResponse;
+      return Response.json({ data: [], meta: { page: 1, page_size: 10, total_items: 0, total_pages: 1 } });
+    });
+    render(<MemoryRouter initialEntries={[`/admin/events/${ev.id}`]}><Routes>
+      <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+    </Routes></MemoryRouter>);
+
+    const review = await screen.findByRole('link', { name: 'Review applications' });
+    expect(review).toHaveAttribute('href', `/admin/registrations?event_id=${ev.id}&status=pending`);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) =>
+      String(url).includes(`/api/v1/admin/events/${ev.id}/registrations?`),
+    )).toBe(true));
+    expect(screen.queryByText(/\d+ attendee applications? pending/)).not.toBeInTheDocument();
+    await act(async () => {
+      finishAttendees(pending === null
+        ? Response.json({ error: 'internal_error' }, { status: 500 })
+        : Response.json({ data: [], summary: { pending }, meta: { page: 1, page_size: 10, total_items: 0, total_pages: 1 } }));
+    });
+
+    if (pending === null) {
+      expect(screen.queryByText(/\d+ attendee applications? pending/)).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByText(`${pending} attendee ${pending === 1 ? 'application' : 'applications'} pending`)).toBeVisible();
+    }
+    expect(review).toBeVisible();
+  });
+
+  it('hides the pending count and review link for check-in staff without roster access', async () => {
+    vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'user' } as UserView);
+    const ev = { ...makeEvent('published'), viewer: { staff_role: 'check_in_staff' } };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).endsWith(`/api/v1/events/${ev.id}`)) return Response.json(ev);
+      return Response.json({ data: [], meta: { page: 1, page_size: 10, total_items: 0, total_pages: 1 } });
+    });
+    render(<MemoryRouter initialEntries={[`/admin/events/${ev.id}`]}><Routes>
+      <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+    </Routes></MemoryRouter>);
+
+    await screen.findByRole('link', { name: /^Check-in$/ });
+    expect(screen.queryByText(/\d+ attendee applications? pending/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Review applications' })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`/admin/events/${ev.id}/registrations`))).toBe(false);
+  });
+
+  it('uses the admin event count while the roster loads and after a roster error', async () => {
+    vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'admin' } as UserView);
+    const ev = { ...makeEvent('published'), pending_application_count: 12 };
+    let finishAttendees!: (response: Response) => void;
+    const attendeeResponse = new Promise<Response>((resolve) => { finishAttendees = resolve; });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(String(input), 'https://example.test').pathname;
+      if (path === `/api/v1/admin/events/${ev.id}`) return Response.json(ev);
+      if (path === `/api/v1/admin/events/${ev.id}/registrations`) return attendeeResponse;
+      return Response.json({ data: [], meta: { page: 1, page_size: 10, total_items: 0, total_pages: 1 } });
+    });
+    render(<MemoryRouter initialEntries={[`/admin/events/${ev.id}`]}><Routes>
+      <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('12 attendee applications pending')).toBeVisible();
+    await act(async () => { finishAttendees(Response.json({ error: 'internal_error' }, { status: 500 })); });
+    expect(screen.getByText('12 attendee applications pending')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Review applications' })).toBeVisible();
+  });
+
   it('renders stats + Check-in link, switches attendees/submissions/notifications tabs, and executes publish & delete-draft modals', async () => {
     vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'admin' } as UserView);
     let ev = makeEvent('draft');
@@ -207,10 +280,10 @@ describe('AdminEventDetailPage characterization suite', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Workshop Kiến Trúc Loco' })).toBeInTheDocument();
-    const confirmedCount = screen.getByText('15 / 80');
+    const confirmedCount = screen.getByText('15/80');
     expect(confirmedCount.closest('dl')).toHaveTextContent('Speaker applicationsClosed');
     expect(screen.getByRole('heading', { name: 'Workshop Kiến Trúc Loco' })).toHaveClass('sm:text-2xl');
-    expect(confirmedCount.closest('dl')).toHaveTextContent('Confirmed attendees');
+    expect(confirmedCount.closest('dl')).toHaveTextContent('Approved');
     const eventPage = within(container.querySelector<HTMLElement>('[data-slot="admin-page"]')!);
     const duplicate = eventPage.getByRole('button', { name: 'Duplicate event' });
     const audit = eventPage.getByRole('link', { name: 'View audit log' });
@@ -236,7 +309,7 @@ describe('AdminEventDetailPage characterization suite', () => {
     }
     expect(eventPage.getByRole('group', { name: 'Event editing and publishing' })).toBeInTheDocument();
     expect(eventPage.getByRole('group', { name: 'On-site operations' })).toBeInTheDocument();
-    expect(eventPage.getByRole('group', { name: 'Event status actions' })).toBeInTheDocument();
+    expect(eventPage.queryByRole('region', { name: 'Event management' })).toBeNull();
     expect(within(tabs).getAllByRole('tab', { selected: true })).toEqual([
       within(tabs).getByRole('tab', { name: /Attendees/ }),
     ]);
@@ -275,10 +348,12 @@ describe('AdminEventDetailPage characterization suite', () => {
     ).toBeInTheDocument();
 
     expect(screen.getByRole('link', { name: 'View email log details' })).toHaveAttribute(
-      'href', '/admin/notifications?event_id=ev-admin-1',
+      'href', '/admin/notifications?event_id=ev-admin-1&notification_type=event_published',
     );
 
     // Test remove event modal on draft first
+    expect(screen.getByText('Danger zone').closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByText('Danger zone'));
     fireEvent.click(screen.getByRole('button', { name: /Remove event/i }));
     const deleteDialog = await screen.findByRole('dialog');
     fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Remove permanently' }));
@@ -470,10 +545,13 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(screen.queryByRole('button', { name: 'Pending > 48h' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Open registration review queue' })).toBeNull();
     const filters = screen.getByRole('region', { name: 'Filters' });
-    const exportButton = within(filters).getByRole('button', { name: 'Export attendees CSV' });
-    const csvScope = within(filters).getByRole('combobox', { name: 'CSV export scope' });
+    const exports = screen.getByRole('region', { name: 'Export roster' });
+    const exportButton = within(exports).getByRole('button', { name: 'Export confirmed roster CSV' });
+    const csvScope = within(exports).getByRole('combobox', { name: 'CSV export scope' });
     const exportGroup = exportButton.parentElement!;
-    expect(filters).toContainElement(exportGroup);
+    expect(exports).toContainElement(exportGroup);
+    expect(filters).not.toContainElement(csvScope);
+    expect(exportButton).toHaveAccessibleDescription(/table filters, RSVP reconfirmation, and pagination do not affect/i);
     expect(exportGroup).toHaveClass('ui-flex-wrap', 'ui-items-end');
     expect(exportGroup).not.toHaveClass('items-end');
     expect(csvScope.parentElement?.parentElement).toBe(exportGroup);
@@ -580,8 +658,8 @@ describe('AdminEventDetailPage characterization suite', () => {
     );
 
     await waitFor(() => expect(summaryCalls).toBe(1));
-    expect(screen.getByRole('link', { name: 'Open registration review queue' })).toHaveAttribute(
-      'href', `/admin/registrations?event_id=${ev.id}`,
+    expect(screen.getByRole('link', { name: 'Review applications' })).toHaveAttribute(
+      'href', `/admin/registrations?event_id=${ev.id}&status=pending`,
     );
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'pending' } });
     fireEvent.click(screen.getByRole('button', { name: 'Pending > 48h' }));
@@ -700,6 +778,8 @@ describe('AdminEventDetailPage characterization suite', () => {
     );
 
     expect(await screen.findByRole('button', { name: /Cancel event/i })).toBeInTheDocument();
+    expect(screen.getByText('Danger zone').closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(screen.getByText('Danger zone'));
     fireEvent.click(screen.getByRole('button', { name: /Remove event/i }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Keep event' })).toHaveFocus();

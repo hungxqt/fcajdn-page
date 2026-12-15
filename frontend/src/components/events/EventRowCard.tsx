@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDown, ArrowRight, MapPin, Users } from 'lucide-react';
-import type { EventSummaryView } from '@/types/api';
+import type { EventSummaryView, RecommendedEventItemView } from '@/types/api';
 import {
   eventStatusText,
   formatEventDate,
@@ -10,17 +10,22 @@ import {
 } from '@/lib/eventFormat';
 import { formatToneClass, isPastEvent, pastToneClass, venueText } from '@/lib/eventPhase';
 import { seatState, seatToneClass } from '@/lib/seatState';
+import { RecommendationReasonChips } from './RecommendationReasonChips';
 
 export function EventRowCard({
   event,
   showDate = false,
   headingLevel = 3,
   deferred = false,
+  discovery = false,
+  recommendationReasons,
 }: {
   event: EventSummaryView;
   showDate?: boolean;
   headingLevel?: 3 | 4;
   deferred?: boolean;
+  discovery?: boolean;
+  recommendationReasons?: RecommendedEventItemView['reasons'];
 }) {
   const past = isPastEvent(event);
   const seats = past
@@ -51,7 +56,7 @@ export function EventRowCard({
             </span>
             {event.speaker_application_window.is_open && !past ? (
               <span className="rounded-lg border border-dashed border-border-default bg-surface-base px-3 py-1 text-text-default" data-slot="event-cfp-status">
-                CFP open
+                {discovery ? 'Accepting talk proposals' : 'CFP open'}
               </span>
             ) : null}
           </div>
@@ -69,6 +74,7 @@ export function EventRowCard({
             <MapPin className="size-ext-16 shrink-0 pt-1" aria-hidden="true" />
             <span className="min-w-0 break-words">{venueText(event.location)}</span>
           </span>
+          {recommendationReasons?.length ? <RecommendationReasonChips reasons={recommendationReasons} /> : null}
         </div>
         <div className="ui-flex min-w-0 self-center lg:col-span-4 lg:justify-end">
             <div className={`event-time-well ${past ? 'event-time-well-past' : ''}`} data-slot="event-time">
@@ -91,7 +97,8 @@ export function EventRowCard({
             data-tone={seats.tone}
           >
             <Users className="size-ext-16 shrink-0" aria-hidden="true" />
-            {seats.text}
+            {discovery && !past && event.status === 'published' && event.registration_window?.is_open
+              ? 'Attendee applications open' : seats.text}
           </span>
           <span className="ui-flex ui-items-center ui-gap-1 text-sm font-medium text-text-strong" data-slot="event-detail-link">
             View details <ArrowRight className="size-ext-16 transition-transform duration-instant group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />

@@ -5,6 +5,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EventActionCard } from './EventActionCard';
+import { APPLICATION_REVIEW_NOTICE, APPLY_TO_ATTEND, type ParticipationAction } from './attendeeApplicationCopy';
 import { loginPath } from '../../lib/redirect';
 import {
   formatEventDateTime,
@@ -25,9 +26,10 @@ import type {
 
 export function EventParticipationSidebar({
   event, user, locationPathWithSearch, canExportIcs, downloadingIcs, canCancel,
-  canAttend, canSpeak, actionBusy, attendee, speaker, lastClosedReg,
+  canAttend, canSpeak, actionBusy, attendee, speaker, lastClosedReg, checkedIn,
   isRestricted, viewerRestriction, reconfirmStatus, canReconfirm, reconfirmationDeadlineAt,
   onDownloadIcs, onOpenApplyModal, onCancelAttendee, onConfirmSeat, onReleaseSeat,
+  observedAction, onActionElement,
 }: {
   event: EventView;
   user: UserView | null;
@@ -40,6 +42,7 @@ export function EventParticipationSidebar({
   canSpeak: boolean;
   actionBusy: boolean;
   attendee: AttendeeKind | null;
+  checkedIn?: boolean;
   speaker: ViewerParticipationView | null;
   lastClosedReg: RegistrationView | null;
   isRestricted?: boolean;
@@ -52,6 +55,8 @@ export function EventParticipationSidebar({
   onCancelAttendee: () => void;
   onConfirmSeat?: () => void;
   onReleaseSeat?: () => void;
+  observedAction?: ParticipationAction;
+  onActionElement?: (element: HTMLElement | null) => void;
 }) {
   // An approved speaker's ticket replaces any attendee registration (the backend refuses attendee applications, CR-S11).
   const wasConverted = lastClosedReg?.closed_reason === 'converted_to_speaker';
@@ -70,10 +75,13 @@ export function EventParticipationSidebar({
     canSpeak &&
     (!speaker || !['pending', 'revision_requested', 'approved'].includes(speaker.status));
 
+  const actionRef = (kind: ParticipationAction) => observedAction === kind ? onActionElement : undefined;
+  const reviewNotice = <p className="ui-m-0 text-sm text-text-muted">{APPLICATION_REVIEW_NOTICE}</p>;
+
   const attendeeCard = attendee ? <Card compact className="ui-flex ui-flex-col ui-gap-3">
     <h3 className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Ticket className="size-ext-16" aria-hidden="true" />Attendee application</h3>
     <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-      <Badge tone={registrationStatusBadgeTone(ATTENDEE_TONE_KEY[attendee])}>{attendeeLabel(attendee)}</Badge>
+      <Badge tone={registrationStatusBadgeTone(ATTENDEE_TONE_KEY[attendee])}>{checkedIn && attendee === 'registered' ? 'Checked in' : attendeeLabel(attendee)}</Badge>
       {attendee === 'registered' && reconfirmStatus && reconfirmStatus !== 'not_requested' ? (
         <Badge tone={reconfirmationBadgeTone(reconfirmStatus)}>
           {reconfirmationStatusLabel(reconfirmStatus)}
@@ -100,7 +108,7 @@ export function EventParticipationSidebar({
       </div>
     ) : null}
     {attendee === 'registered' ? (
-      <Button asChild><Link to={`/me/events/${encodeURIComponent(event.id)}#ticket`}>View ticket</Link></Button>
+      <Button asChild><Link ref={actionRef('attendee-ticket')} to={`/me/events/${encodeURIComponent(event.id)}#ticket`}>View ticket</Link></Button>
     ) : attendee === 'revoked' ? (
       <Alert tone="destructive">
         <p className="ui-m-0">
@@ -116,7 +124,8 @@ export function EventParticipationSidebar({
       attendeeCanReapply ? (
         <>
           <Alert tone="info">Your previous application was not selected. You can apply again.</Alert>
-          <Button size="lg" loading={actionBusy} onClick={onOpenApplyModal}>Apply again</Button>
+          <Button ref={actionRef('attendee')} size="lg" loading={actionBusy} onClick={onOpenApplyModal}>Apply again</Button>
+          {reviewNotice}
         </>
       ) : !speakerActive && !restricted ? (
         <Alert tone="destructive">Your application was not selected. Contact the organizers if you have questions.</Alert>
@@ -136,14 +145,21 @@ export function EventParticipationSidebar({
           : 'Your previous speaker proposal was not selected.'}
       </p>
     ) : null}
-    {speaker.submission_id ? <Button asChild variant="outline"><Link to={`/me/submissions/${speaker.submission_id}`}>{speaker.status === 'approved' ? 'View speaker ticket' : 'View proposal'}</Link></Button> : null}
+    {speaker.submission_id ? <Button asChild variant="outline"><Link ref={speakerActive ? actionRef('speaker-ticket') : undefined} to={`/me/submissions/${speaker.submission_id}`}>{speaker.status === 'approved' ? 'View speaker ticket' : 'View proposal'}</Link></Button> : null}
   </Card> : null;
   const isCompleted = event.status === 'completed';
   const showCrossRoleRestrictionBanner = Boolean(user && restricted && attendee !== 'revoked');
   const actions: ReactNode[] = [];
   if (!user && !isCompleted) {
     actions.push(
-      <Button key="sign-in" asChild><Link to={loginPath(locationPathWithSearch)}>Sign in to participate</Link></Button>,
+      <div key="sign-in" className="ui-flex ui-flex-col ui-gap-2">
+        <Button asChild>
+          <Link ref={actionRef(canAttend ? 'attendee' : 'speaker')} to={loginPath(locationPathWithSearch)}>
+            {canAttend ? APPLY_TO_ATTEND : 'Sign in to participate'}
+          </Link>
+        </Button>
+        {canAttend ? reviewNotice : null}
+      </div>,
     );
   }
   if (attendeeCard) actions.push(<div key="attendee-card">{attendeeCard}</div>);
@@ -173,9 +189,10 @@ export function EventParticipationSidebar({
         ) : lastClosedReg && !wasConverted ? (
           <Alert tone="info">Your previous application was withdrawn. You can apply again.</Alert>
         ) : null}
-        <Button size="lg" loading={actionBusy} onClick={onOpenApplyModal}>
-          {lastClosedReg && !wasConverted ? 'Apply again' : 'Register to attend'}
+        <Button ref={actionRef('attendee')} size="lg" loading={actionBusy} onClick={onOpenApplyModal}>
+          {lastClosedReg && !wasConverted ? 'Apply again' : APPLY_TO_ATTEND}
         </Button>
+        {reviewNotice}
       </div>,
     );
   }
@@ -192,7 +209,7 @@ export function EventParticipationSidebar({
   if (!isCompleted && user && speakerCanSubmit) {
     actions.push(
       <Button key="apply-speaker" variant="outline" asChild>
-        <Link to={`/events/${event.id}/apply`}>
+        <Link ref={actionRef('speaker')} to={`/events/${event.id}/apply`}>
           {speaker?.status === 'rejected' || speaker?.status === 'withdrawn' ? 'Submit a new speaker proposal' : 'Submit a speaker proposal'}
         </Link>
       </Button>,
