@@ -10,10 +10,11 @@
 # Never pass passwords on the CLI and never commit credentials to Git.
 set -euo pipefail
 
-base_url="${DEV_BASE_URL:-https://127.0.0.1:18443}"
+base_url="${DEV_BASE_URL:-https://dev-page.awsfcaj.tech}"
 mailpit_url="${DEV_MAILPIT_URL:-http://127.0.0.1:28025}"
 deploy_dir="${DEPLOY_DIR:-.}"
 compose_files="${DEV_COMPOSE_FILES:-deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml}"
+connect_to="${DEV_CURL_CONNECT_TO:-__auto__}"
 email=""
 name=""
 role="user"
@@ -32,7 +33,8 @@ while [ $# -gt 0 ]; do
     --base-url) base_url="$2"; shift 2 ;;
     --mailpit-url) mailpit_url="$2"; shift 2 ;;
     --deploy-dir) deploy_dir="$2"; shift 2 ;;
-    --compose-files) compose_files="$2"; shift 2 ;;
+    --compose-files|--compose-file) compose_files="$2"; shift 2 ;;
+    --connect-to) connect_to="$2"; shift 2 ;;
     --strict-tls) curl_insecure=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -67,9 +69,17 @@ fi
 
 base_url="${base_url%/}"
 mailpit_url="${mailpit_url%/}"
+if [ "$connect_to" = "__auto__" ]; then
+  if [ "$base_url" = "https://dev-page.awsfcaj.tech" ]; then
+    connect_to="dev-page.awsfcaj.tech:443:127.0.0.1:18443"
+  else
+    connect_to=""
+  fi
+fi
 
 curl_opts=(-sS --max-time 20)
 [ "$curl_insecure" = 1 ] && curl_opts+=(-k)
+[ -n "$connect_to" ] && curl_opts+=(--connect-to "$connect_to")
 
 cookie_jar="$(mktemp)"
 body_file="$(mktemp)"

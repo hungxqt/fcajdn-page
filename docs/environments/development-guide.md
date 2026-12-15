@@ -69,12 +69,13 @@ Khi vận hành trên VM `/opt/fcajdn-page-dev`, quản trị viên tạo tài k
 ```bash
 cd /opt/fcajdn-page-dev
 bash deploy/provision-dev-account.sh \
-  --email qa-admin@dev.local \
+  --email qa-admin@dev-page.awsfcaj.tech \
   --name "QA Admin Dev" \
   --role admin \
-  --base-url https://127.0.0.1:18443 \
+  --base-url https://dev-page.awsfcaj.tech \
+  --connect-to dev-page.awsfcaj.tech:443:127.0.0.1:18443 \
   --mailpit-url http://127.0.0.1:28025 \
-  --compose-file deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml
+  --compose-files deploy/docker-compose.prod.yml,deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml
 ```
 
 Script thực hiện quy trình chuẩn của ứng dụng:
