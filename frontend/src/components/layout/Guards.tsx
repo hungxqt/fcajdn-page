@@ -1,7 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { accountAuthReturnPath } from '../../lib/redirect';
+import {
+  DEFAULT_AFTER_LOGIN_PATH,
+  accountAuthReturnPath,
+  readNextParam,
+  safeReturnPath,
+} from '../../lib/redirect';
 import { getMyEmailOwnershipPolicy, listMyStaffEvents } from '../../lib/api';
 import type { EventStaffRole, UserView } from '../../types/api';
 import { LoadingState } from '../ui/Feedback';
@@ -273,13 +278,19 @@ export function RequireEventStaffOrAdmin({
 
 export function GuestOnly({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return <LoadingState label="Loading…" />;
   }
 
   if (user) {
-    return <Navigate to="/events" replace />;
+    const navState = location.state as { from?: string } | null;
+    const target =
+      safeReturnPath(navState?.from) ??
+      readNextParam(new URLSearchParams(location.search)) ??
+      DEFAULT_AFTER_LOGIN_PATH;
+    return <Navigate to={target} replace />;
   }
 
   return <>{children}</>;
