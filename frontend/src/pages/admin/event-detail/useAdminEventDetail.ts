@@ -14,7 +14,7 @@ import type {
   RegistrationStatus,
 } from '../../../types/api';
 
-type AdminEventTab =
+export type AdminEventTab =
   | 'attendees'
   | 'agenda'
   | 'submissions'

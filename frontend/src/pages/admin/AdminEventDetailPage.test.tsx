@@ -230,15 +230,25 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
     const tabs = screen.getByRole('tablist');
-    expect(tabs).toHaveClass('lg:flex-wrap', 'lg:overflow-visible');
+    expect(tabs).toHaveAttribute('data-slot', 'event-section-nav');
+    for (const category of ['People', 'Program & setup', 'Live & comms', 'Post-event']) {
+      expect(within(tabs).getByText(category)).toBeInTheDocument();
+    }
+    expect(eventPage.getByRole('group', { name: 'Event editing and publishing' })).toBeInTheDocument();
+    expect(eventPage.getByRole('group', { name: 'On-site operations' })).toBeInTheDocument();
+    expect(eventPage.getByRole('group', { name: 'Event status actions' })).toBeInTheDocument();
     expect(within(tabs).getAllByRole('tab', { selected: true })).toEqual([
       within(tabs).getByRole('tab', { name: /Attendees/ }),
     ]);
     const panel = screen.getByRole('tabpanel', { name: /Attendees/ });
     expect(tabs.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Agenda' })).toHaveAttribute('tabindex', '-1');
+    expect(screen.getByRole('tab', { name: /Speaker proposals/ })).toHaveAttribute('tabindex', '-1');
     fireEvent.keyDown(screen.getByRole('tab', { name: /Attendees/ }), { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: 'Agenda' })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: /Speaker proposals/ })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: /Speaker proposals/ })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('tab', { name: /Speaker proposals/ }), { key: 'ArrowLeft' });
+    expect(screen.getByRole('tab', { name: /Attendees/ })).toHaveFocus();
+    fireEvent.click(screen.getByRole('tab', { name: 'Agenda' }));
     expect(screen.getByRole('tabpanel', { name: 'Agenda' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /Recap/ }));
     expect(screen.queryByRole('button', { name: /Save recap/ })).not.toBeInTheDocument();
@@ -462,10 +472,11 @@ describe('AdminEventDetailPage characterization suite', () => {
     const filters = screen.getByRole('region', { name: 'Filters' });
     const exportButton = within(filters).getByRole('button', { name: 'Export attendees CSV' });
     const csvScope = within(filters).getByRole('combobox', { name: 'CSV export scope' });
-    expect(filters).toHaveClass('flex-wrap', 'ui-items-end');
-    expect(filters).not.toHaveClass('items-end');
-    expect(exportButton.parentElement).toBe(filters);
-    expect(csvScope.parentElement?.parentElement).toBe(filters);
+    const exportGroup = exportButton.parentElement!;
+    expect(filters).toContainElement(exportGroup);
+    expect(exportGroup).toHaveClass('ui-flex-wrap', 'ui-items-end');
+    expect(exportGroup).not.toHaveClass('items-end');
+    expect(csvScope.parentElement?.parentElement).toBe(exportGroup);
     expect(exportButton).toBeEnabled();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Agenda' }));
