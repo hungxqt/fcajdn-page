@@ -38,5 +38,6 @@ deploy/backups/
 docker-compose.local.yml
 docker-compose*.secrets.yml
 **/docker-compose*.secrets.yml
+deploy/dev-accounts.local.md
 .deploy-state/
 fcajdn-page-deploy.zip
