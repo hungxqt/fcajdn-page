@@ -115,6 +115,28 @@ describe('DirectoryConsentModal', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it('hides an invalid legacy link in the preview and offers to edit it', () => {
+    const consent = makeConsent({ show_linkedin: false });
+    consent.profile_preview.linkedin_url = 'https://n/a';
+    render(
+      <MemoryRouter>
+        <DirectoryConsentModal
+          open
+          onClose={vi.fn()}
+          eventId="ev-dir-1"
+          eventTitle="AWS Community Day"
+          consent={consent}
+          suggestions={SUGGESTIONS}
+          onUpdated={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('checkbox', { name: /Show my LinkedIn link/i })).toBeDisabled();
+    expect(screen.queryByRole('link', { name: /LinkedIn/i })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Add or fix in Profile' })).toHaveAttribute('href', '/me/profile#profile-linkedin');
+  });
+
   it('allows immediate withdrawal when already opted in', async () => {
     const withdrawn = makeConsent({ opted_in: false, withdrawn_at: '2026-12-04T12:00:00Z' });
     const withdrawSpy = vi

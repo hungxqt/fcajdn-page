@@ -8,6 +8,7 @@ use serde::Serialize;
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     errors::AppError,
     models::{
@@ -594,6 +595,12 @@ pub struct AdminApplicantBrief {
     pub cloud_experience_band: Option<String>,
     pub linkedin_url: Option<String>,
     pub facebook_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub invalid_linkedin_url: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub invalid_facebook_url: Option<bool>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -660,6 +667,10 @@ impl AdminRegistrationView {
         let reg_status: RegistrationStatus = part.status.parse()?;
         let event_status: EventStatus = event.status_enum()?;
         let now = Utc::now();
+        let (linkedin_url, invalid_linkedin_url) =
+            ProfilePlatform::LinkedIn.for_review(applicant.linkedin_url.as_deref());
+        let (facebook_url, invalid_facebook_url) =
+            ProfilePlatform::Facebook.for_review(applicant.facebook_url.as_deref());
         let _ = UserAttendanceSummary::default(); // keep import explicit for readability
         Ok(Self {
             id: part.pid,
@@ -686,8 +697,10 @@ impl AdminRegistrationView {
                 job_title: applicant.job_title.clone(),
                 company_name: applicant.company_name.clone(),
                 cloud_experience_band: applicant.cloud_experience_band.clone(),
-                linkedin_url: applicant.linkedin_url.clone(),
-                facebook_url: applicant.facebook_url.clone(),
+                linkedin_url,
+                facebook_url,
+                invalid_linkedin_url,
+                invalid_facebook_url,
             },
             applicant_attendance: row.applicant_attendance.into(),
             event: AdminRegistrationEventBrief {

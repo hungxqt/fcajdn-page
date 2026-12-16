@@ -556,6 +556,69 @@ async fn directory_opt_in_immediacy_pii_negative_and_profile_tags() {
             0
         );
 
+        // A malformed legacy link cannot establish new consent or leak into either preview.
+        let update_linkedin = |url: &'static str| {
+            let ctx = &ctx;
+            let user_id = alice.id;
+            async move {
+                execute(
+                    ctx,
+                    "UPDATE users SET linkedin_url = $1 WHERE id = $2",
+                    vec![url.into(), user_id.into()],
+                )
+                .await;
+            }
+        };
+        let consent_path = format!("/api/v1/events/{event_a_pid}/directory/me");
+        let set_consent = |show_linkedin| {
+            request
+                .put(&consent_path)
+                .with_session(&alice_sess)
+                .json(&json!({
+                    "opted_in": true,
+                    "show_linkedin": show_linkedin,
+                    "show_github": true,
+                    "focus_tags": ["aws-serverless"]
+                }))
+        };
+        let dir_path = format!("/api/v1/events/{event_a_pid}/directory");
+        let directory = || request.get(&dir_path).with_session(&bob_sess);
+        update_linkedin("https://n/a").await;
+        let invalid = set_consent(true).await;
+        assert_eq!(invalid.status_code(), 200, "{}", invalid.text());
+        let consent = json_body(&invalid.text());
+        assert_eq!(consent["show_linkedin"], false);
+        assert_eq!(consent["profile_preview"]["has_linkedin_url"], false);
+        assert_eq!(consent["profile_preview"]["linkedin_url"], Value::Null);
+
+        update_linkedin("https://vn.linkedin.com/in/pub-alice/?trk=test").await;
+        let before_consent = directory().await;
+        assert_eq!(
+            json_body(&before_consent.text())["data"][0]["linkedin_url"],
+            Value::Null
+        );
+        assert_eq!(set_consent(true).await.status_code(), 200);
+        let with_consent = directory().await;
+        assert_eq!(
+            json_body(&with_consent.text())["data"][0]["linkedin_url"],
+            "https://www.linkedin.com/in/pub-alice"
+        );
+
+        update_linkedin("https://linkedin.com/company/example").await;
+        let old_link = directory().await;
+        assert_eq!(
+            json_body(&old_link.text())["data"][0]["linkedin_url"],
+            Value::Null
+        );
+        let withdrawn_link = set_consent(false).await;
+        assert_eq!(json_body(&withdrawn_link.text())["show_linkedin"], false);
+        update_linkedin("https://www.linkedin.com/in/pub-alice").await;
+        let after_repair = directory().await;
+        assert_eq!(
+            json_body(&after_repair.text())["data"][0]["linkedin_url"],
+            Value::Null
+        );
+
         // Suspended user disappears immediately.
         let mut sus_am = users::Entity::find_by_id(alice.id)
             .one(&ctx.db)

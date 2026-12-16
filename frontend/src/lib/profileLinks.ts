@@ -75,3 +75,12 @@ export function normalizeProfileLink(platform: ProfilePlatform, input: string): 
 export function profileLinkHref(platform: ProfilePlatform, value?: string | null): string | undefined {
   return value ? normalizeProfileLink(platform, value).url : undefined;
 }
+
+export function profileLinkForReview(
+  platform: ProfilePlatform,
+  value?: string | null,
+  flagged?: boolean,
+) {
+  const result = normalizeProfileLink(platform, value ?? '');
+  return { href: flagged ? undefined : result.url, invalid: Boolean(flagged || (result.error && result.error !== 'required')) };
+}

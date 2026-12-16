@@ -252,6 +252,15 @@ impl ProfilePlatform {
         self.normalize(stored?).ok().flatten()
     }
 
+    /// Provide a safe href and flag a malformed stored value for reviewers.
+    #[must_use]
+    pub fn for_review(self, stored: Option<&str>) -> (Option<String>, Option<bool>) {
+        match stored.map(|value| self.normalize(value)).transpose() {
+            Ok(href) => (href.flatten(), None),
+            Err(_) => (None, Some(true)),
+        }
+    }
+
     pub fn validate(self, value: &str) -> Result<(), validator::ValidationError> {
         self.normalize(value).map(|_| ()).map_err(|error| {
             let mut violation = validator::ValidationError::new(error.code());

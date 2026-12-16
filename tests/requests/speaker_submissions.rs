@@ -777,6 +777,26 @@ async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_a
         assert_eq!(detail_app["headline"], "Systems Architect");
         assert_eq!(detail_app["bio"], "Built parsers for 10 years.");
         assert_eq!(detail_app["github_url"], "https://github.com/sysarch");
+
+        // A legacy profile edit must not change the existing pending proposal.
+        execute(
+            &ctx,
+            "UPDATE users SET linkedin_url = 'https://n/a' WHERE id = $1",
+            vec![speaker.id.into()],
+        )
+        .await;
+        let (status, legacy_detail) = get(
+            &request,
+            Some(&admin_token),
+            &format!("{ADMIN}/{sub_pid}"),
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert_eq!(legacy_detail["status"], "pending");
+        assert_eq!(legacy_detail["submitted_at"], create_body["submitted_at"]);
+        assert!(legacy_detail["applicant"]["linkedin_url"].is_null());
+        assert_eq!(legacy_detail["applicant"]["invalid_linkedin_url"], true);
     })
     .await;
 }

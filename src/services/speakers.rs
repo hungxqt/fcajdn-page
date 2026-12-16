@@ -6,6 +6,7 @@ use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
@@ -194,7 +195,7 @@ pub async fn get_public_portfolio(
             bio: non_empty_trimmed(speaker.default_speaker_bio.as_deref()).or(fallback_bio),
             avatar_url,
             github_url: speaker.github_url,
-            linkedin_url: speaker.linkedin_url,
+            linkedin_url: ProfilePlatform::LinkedIn.href(speaker.linkedin_url.as_deref()),
             website_url: speaker.website_url,
         },
         talks,

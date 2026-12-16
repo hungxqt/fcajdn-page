@@ -10,6 +10,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
@@ -974,7 +975,7 @@ pub async fn get_public_member_profile(
 
     let links = if target.profile_show_links {
         let github_url = non_empty_trimmed(target.github_url.as_deref());
-        let linkedin_url = non_empty_trimmed(target.linkedin_url.as_deref());
+        let linkedin_url = ProfilePlatform::LinkedIn.href(target.linkedin_url.as_deref());
         let website_url = non_empty_trimmed(target.website_url.as_deref());
         if github_url.is_some() || linkedin_url.is_some() || website_url.is_some() {
             Some(MemberLinksView {

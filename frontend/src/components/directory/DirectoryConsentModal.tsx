@@ -1,3 +1,4 @@
+import { profileLinkHref } from '../../lib/profileLinks';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert } from '../ui/Alert';
@@ -44,6 +45,7 @@ function DirectoryConsentForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const noteChars = countChars(networkingNote);
+  const linkedinHref = profileLinkHref('linkedin', consent.profile_preview.linkedin_url);
   const previewMember: DirectoryMemberView = {
     member_id: 'preview',
     name: consent.profile_preview.name,
@@ -57,7 +59,7 @@ function DirectoryConsentForm({
     company_name: consent.profile_preview.company_name,
     occupation_status: consent.profile_preview.occupation_status,
     cloud_experience_band: consent.profile_preview.cloud_experience_band,
-    linkedin_url: showLinkedin ? consent.profile_preview.linkedin_url : null,
+    linkedin_url: showLinkedin ? linkedinHref ?? null : null,
     github_url: showGithub ? consent.profile_preview.github_url : null,
     focus_tags: focusTags,
     networking_note: networkingNote.trim() || null,
@@ -161,16 +163,16 @@ function DirectoryConsentForm({
           <Checkbox
             id="dir-show-linkedin"
             checked={showLinkedin}
-            disabled={busy || !consent.profile_preview.has_linkedin_url}
+            disabled={busy || (!linkedinHref && !showLinkedin)}
             onCheckedChange={(checked) => setShowLinkedin(checked === true)}
           />
           <label htmlFor="dir-show-linkedin" className="text-sm text-text-default">
             Show my LinkedIn link
-            {!consent.profile_preview.has_linkedin_url ? (
+            {!linkedinHref ? (
               <span className="ml-1.5 text-xs text-text-muted">
-                (No LinkedIn URL saved yet ·{' '}
-                <Link to={`${ACCOUNT_PATHS.profile}#applicant-profile`} className="underline">
-                  Add in Profile
+                (A valid LinkedIn link is required ·{' '}
+                <Link to={`${ACCOUNT_PATHS.profile}#profile-linkedin`} className="underline">
+                  Add or fix in Profile
                 </Link>
                 )
               </span>

@@ -9,6 +9,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
@@ -303,11 +304,16 @@ pub async fn upsert_my_consent(
                     .await?
             }
         };
+        let show_linkedin = input.show_linkedin
+            && (locked_row.show_linkedin
+                || ProfilePlatform::LinkedIn
+                    .href(user.linkedin_url.as_deref())
+                    .is_some());
         event_directory_opt_ins::Model::apply_consent_in_tx(
             &tx,
             locked_row,
             true,
-            input.show_linkedin,
+            show_linkedin,
             input.show_github,
             focus_tags.clone(),
             networking_note,

@@ -496,7 +496,7 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         assert_eq!(body["speaker"]["github_url"], "https://github.com/dist-lead");
         assert_eq!(
             body["speaker"]["linkedin_url"],
-            "https://linkedin.com/in/dist-lead"
+            "https://www.linkedin.com/in/dist-lead"
         );
         assert_eq!(body["speaker"]["website_url"], "https://dist-lead.dev");
 
@@ -511,6 +511,16 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
         assert_eq!(talks[0]["shared_slide"]["can_download"], false);
         assert_eq!(talks[1]["submission_id"], sub_comp);
         assert_eq!(talks[1]["event"]["status"], "completed");
+
+        execute(
+            &ctx,
+            "UPDATE users SET linkedin_url = 'https://n/a' WHERE id = $1",
+            vec![spk1.id.into()],
+        )
+        .await;
+        let legacy = request.get(&format!("/api/v1/speakers/{}", spk1.pid)).await;
+        assert_eq!(legacy.status_code(), 200);
+        assert_eq!(json_body(&legacy.text())["speaker"]["linkedin_url"], Value::Null);
 
         // Confirmed attendee sees `can_download: true`.
         let att_res = request

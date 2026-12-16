@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::models::{
     _entities::event_directory_opt_ins,
     _entities::users,
@@ -164,7 +165,7 @@ pub struct DirectoryProfilePreviewView {
 impl DirectoryProfilePreviewView {
     #[must_use]
     pub fn from_user(user: &users::Model, has_avatar: bool, role_badges: Vec<String>) -> Self {
-        let linkedin_url = non_empty_trimmed(user.linkedin_url.as_deref());
+        let linkedin_url = ProfilePlatform::LinkedIn.href(user.linkedin_url.as_deref());
         let github_url = non_empty_trimmed(user.github_url.as_deref());
         Self {
             name: user.name.clone(),
