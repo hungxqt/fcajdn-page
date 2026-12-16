@@ -1,9 +1,10 @@
 # Reusable CD workflow shared by Dev (`develop`) and Production (`main`).
 # Separates:
-#   1. plan           (self-hosted target env) — git ancestry, path filter, deploy state
-#   2. build          (GitHub-hosted)          — Buildx build+push :<tag> from checked-out commit (no :latest yet)
-#   3. deploy         (self-hosted target env) — env flock lock, pull digest, migrate, smoke, state, env-scoped cleanup
-#   4. publish_latest (GitHub-hosted)          — updates :latest ONLY after forward Production deploy succeeds
+#   1. plan             (self-hosted target env) — git ancestry, path filter, deploy state
+#   2. build            (self-hosted ci)         — reuse/promote immutable digest or Buildx build+push :<tag>
+#   3. deploy           (self-hosted target env) — env flock lock, pull digest, migrate, smoke, state, env-scoped cleanup
+#   4. publish_verified (self-hosted ci, Dev)    — tags :dev-verified-<hash16> after Dev smoke tests pass
+#   5. publish_latest   (self-hosted ci, Prod)   — updates :latest ONLY after forward Production deploy succeeds
 name: Reusable Deploy
 
 on:
@@ -16,6 +17,11 @@ on:
       runner_labels:
         description: "JSON array of self-hosted runner labels for plan and deploy jobs"
         required: true
+        type: string
+      build_runner_labels:
+        description: "JSON array of runner labels for build, publish_verified, and publish_latest jobs"
+        required: false
+        default: '["self-hosted", "linux", "ci"]'
         type: string
       target_branch:
         description: "Branch to track and deploy from (develop or main)"
@@ -103,6 +109,21 @@ on:
         required: false
         default: false
         type: boolean
+      enable_promote:
+        description: "Allow promoting a verified Dev digest with matching deployable_hash instead of rebuilding"
+        required: false
+        default: false
+        type: boolean
+      promote_from_repository:
+        description: "Source container repository to inspect for verified Dev digests during promotion"
+        required: false
+        default: ""
+        type: string
+      promote_digest:
+        description: "Explicit sha256 digest to promote without rebuilding"
+        required: false
+        default: ""
+        type: string
       ref:
         description: "Target commit SHA/ref to deploy (empty = default_sha)"
         required: false
@@ -180,10 +201,13 @@ jobs:
         run: bash deploy/ci/deploy-plan.sh
 
   build:
-    name: Build image (${{ inputs.environment }})
+    name: Build or promote image (${{ inputs.environment }})
     needs: plan
-    if: needs.plan.outputs.deploy == 'true'
-    runs-on: ubuntu-latest
+    if: >-
+      needs.plan.outputs.deploy == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', inputs.target_branch)
+    runs-on: ${{ fromJSON(inputs.build_runner_labels) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -191,12 +215,22 @@ jobs:
     outputs:
       image_tag: ${{ steps.finalize.outputs.image_tag }}
       image_digest: ${{ steps.finalize.outputs.image_digest }}
+      expected_image_revision: ${{ steps.finalize.outputs.expected_image_revision }}
+      reused: ${{ steps.inspect.outputs.exists }}
+      promoted: ${{ steps.inspect.outputs.promoted }}
     steps:
       - name: Checkout target commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "12"
+          CHECK_DOCKER_ROOT: "true"
+        run: bash deploy/ci/check-disk-space.sh
 
       - name: Log in to Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -207,9 +241,148 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: fcajdn-release-${{ inputs.environment }}
+
+      - name: Inspect existing or promotable image
+        id: inspect
+        shell: bash
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          DEPLOYABLE_HASH: ${{ needs.plan.outputs.deployable_hash }}
+          ENABLE_PROMOTE: ${{ inputs.enable_promote }}
+          PROMOTE_FROM_REPO: ${{ inputs.promote_from_repository }}
+          PROMOTE_DIGEST: ${{ inputs.promote_digest }}
+        run: |
+          set -euo pipefail
+
+          pulled_refs=()
+          cleanup_pulled() {
+            local r
+            for r in "${pulled_refs[@]}"; do
+              docker image rm -f "$r" >/dev/null 2>&1 || true
+            done
+          }
+          trap cleanup_pulled EXIT
+
+          INSPECT_TREE=""
+          INSPECT_REV=""
+          inspect_and_cleanup_labels() {
+            local ref="$1"
+            INSPECT_TREE=""
+            INSPECT_REV=""
+            docker pull --quiet "$ref"
+            pulled_refs+=("$ref")
+            INSPECT_TREE="$(docker image inspect "$ref" --format '{{index .Config.Labels "dev.fcajdn.deployable-hash"}}' 2>/dev/null || true)"
+            INSPECT_REV="$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true)"
+          }
+
+          # Path A: Reuse existing immutable tag for this exact commit (rollback / re-run).
+          existing_digest="$(docker buildx imagetools inspect "${IMAGE_REPOSITORY}:${TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+          if [[ "$existing_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            inspect_and_cleanup_labels "${IMAGE_REPOSITORY}@${existing_digest}"
+            if [ "$INSPECT_TREE" != "$DEPLOYABLE_HASH" ] || [ "$INSPECT_REV" != "$SHA" ]; then
+              echo "::error::Existing immutable image ${IMAGE_REPOSITORY}:${TAG}@${existing_digest} has mismatched labels (tree='$INSPECT_TREE', rev='$INSPECT_REV')" >&2
+              exit 1
+            fi
+            echo "Reusing existing immutable image ${IMAGE_REPOSITORY}:${TAG}@${existing_digest}"
+            {
+              echo "exists=true"
+              echo "promoted=false"
+              echo "digest=$existing_digest"
+              echo "expected_image_revision=$INSPECT_REV"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Path B: Promote verified Dev image with matching deployable_hash into target repo.
+          if [ "$ENABLE_PROMOTE" = "true" ] && [ -n "${PROMOTE_FROM_REPO:-}" ]; then
+            candidate_repo=""
+            candidate_digest=""
+            explicit_promote=false
+
+            if [ -n "${PROMOTE_DIGEST:-}" ]; then
+              explicit_promote=true
+              if [[ ! "$PROMOTE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                echo "::error::Invalid promote_digest format (expected sha256:...): '$PROMOTE_DIGEST'" >&2
+                exit 1
+              fi
+              if docker buildx imagetools inspect "${PROMOTE_FROM_REPO}@${PROMOTE_DIGEST}" >/dev/null 2>&1; then
+                candidate_repo="$PROMOTE_FROM_REPO"
+              elif docker buildx imagetools inspect "${IMAGE_REPOSITORY}@${PROMOTE_DIGEST}" >/dev/null 2>&1; then
+                candidate_repo="$IMAGE_REPOSITORY"
+              else
+                echo "::error::Promoted digest ${PROMOTE_DIGEST} was not found in ${PROMOTE_FROM_REPO} or ${IMAGE_REPOSITORY}" >&2
+                exit 1
+              fi
+              candidate_digest="$PROMOTE_DIGEST"
+            else
+              verified_tag="dev-verified-${DEPLOYABLE_HASH:0:16}"
+              auto_digest="$(docker buildx imagetools inspect "${PROMOTE_FROM_REPO}:${verified_tag}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+              if [[ "$auto_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                candidate_repo="$PROMOTE_FROM_REPO"
+                candidate_digest="$auto_digest"
+              fi
+            fi
+
+            if [ -n "$candidate_digest" ]; then
+              inspect_and_cleanup_labels "${candidate_repo}@${candidate_digest}"
+              promote_ok=true
+              if [ "$INSPECT_TREE" != "$DEPLOYABLE_HASH" ] || [[ ! "$INSPECT_REV" =~ ^[0-9a-f]{40}$ ]]; then
+                promote_ok=false
+              fi
+
+              if [ "$promote_ok" = "true" ] && [ "$explicit_promote" != "true" ]; then
+                git fetch --no-tags --quiet origin main develop || true
+                if git cat-file -e "${INSPECT_REV}^{commit}" 2>/dev/null \
+                   && { { git rev-parse --verify origin/develop >/dev/null 2>&1 && git merge-base --is-ancestor "$INSPECT_REV" origin/develop; } \
+                        || { git rev-parse --verify origin/main >/dev/null 2>&1 && git merge-base --is-ancestor "$INSPECT_REV" origin/main; }; }; then
+                  :
+                else
+                  promote_ok=false
+                fi
+              fi
+
+              if [ "$promote_ok" != "true" ]; then
+                if [ "$explicit_promote" = "true" ]; then
+                  echo "::error::Promoted image ${candidate_repo}@${candidate_digest} failed deployable-hash/revision verification (tree='$INSPECT_TREE', rev='$INSPECT_REV')" >&2
+                  exit 1
+                fi
+                echo "::warning::Verified Dev tag in ${PROMOTE_FROM_REPO} did not match target history/hash; building from source instead."
+              else
+                echo "Promoting verified digest ${candidate_repo}@${candidate_digest} -> ${IMAGE_REPOSITORY}:${TAG} (rev ${INSPECT_REV})"
+                docker buildx imagetools create --prefer-index=false \
+                  -t "${IMAGE_REPOSITORY}:${TAG}" \
+                  "${candidate_repo}@${candidate_digest}"
+                promoted_digest="$(docker buildx imagetools inspect "${IMAGE_REPOSITORY}:${TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+                if [ "$promoted_digest" != "$candidate_digest" ]; then
+                  echo "::error::Promoted manifest digest mismatch: expected '$candidate_digest', got '$promoted_digest'" >&2
+                  exit 1
+                fi
+                {
+                  echo "exists=true"
+                  echo "promoted=true"
+                  echo "digest=$candidate_digest"
+                  echo "expected_image_revision=$INSPECT_REV"
+                } >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          fi
+
+          # Path C: Build from source.
+          echo "No reusable or promotable image found; building ${IMAGE_REPOSITORY}:${TAG} from source."
+          {
+            echo "exists=false"
+            echo "promoted=false"
+            echo "digest="
+            echo "expected_image_revision=$SHA"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push application image
         id: docker_build
+        if: steps.inspect.outputs.exists != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -218,7 +391,9 @@ jobs:
           provenance: false
           sbom: false
           tags: ${{ inputs.image_repository }}:${{ needs.plan.outputs.tag }}
-          build-args: BUILD_SHA=${{ needs.plan.outputs.tag }}
+          build-args: |
+            BUILD_SHA=${{ needs.plan.outputs.tag }}
+            CARGO_BUILD_JOBS=2
           labels: |
             org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -234,13 +409,27 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           SHA: ${{ needs.plan.outputs.sha }}
           DEPLOYABLE_HASH: ${{ needs.plan.outputs.deployable_hash }}
+          REUSED: ${{ steps.inspect.outputs.exists }}
+          PROMOTED: ${{ steps.inspect.outputs.promoted }}
+          REUSED_DIGEST: ${{ steps.inspect.outputs.digest }}
+          INSPECT_EXPECTED_REV: ${{ steps.inspect.outputs.expected_image_revision }}
           BUILT_DIGEST: ${{ steps.docker_build.outputs.digest }}
         run: |
           set -euo pipefail
 
-          digest="$BUILT_DIGEST"
+          if [ "$REUSED" = "true" ]; then
+            digest="$REUSED_DIGEST"
+            expected_rev="${INSPECT_EXPECTED_REV:-$SHA}"
+          else
+            digest="$BUILT_DIGEST"
+            expected_rev="$SHA"
+          fi
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::Failed to resolve valid sha256 digest from buildx output for ${IMAGE_REPOSITORY}:${TAG} (got: '$digest')" >&2
+            echo "::error::Failed to resolve valid sha256 digest for ${IMAGE_REPOSITORY}:${TAG} (got: '$digest')" >&2
+            exit 1
+          fi
+          if [[ ! "$expected_rev" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid expected_image_revision resolved: '$expected_rev'" >&2
             exit 1
           fi
 
@@ -251,6 +440,7 @@ jobs:
           {
             echo "image_tag=$TAG"
             echo "image_digest=$digest"
+            echo "expected_image_revision=$expected_rev"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -258,6 +448,7 @@ jobs:
             echo "- commit: \`$SHA\`"
             echo "- deployable hash: \`$DEPLOYABLE_HASH\`"
             echo "- image: \`$image_ref\`"
+            echo "- reused: \`$REUSED\` | promoted: \`$PROMOTED\` | expected image revision: \`$expected_rev\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
@@ -298,6 +489,7 @@ jobs:
           BACKUP_BEFORE_DEPLOY: ${{ inputs.backup_before_deploy }}
           M5_GATE_MODE: ${{ inputs.m5_gate_mode }}
           SHA: ${{ needs.plan.outputs.sha }}
+          EXPECTED_IMAGE_REVISION: ${{ needs.build.outputs.expected_image_revision }}
           TAG: ${{ needs.build.outputs.image_tag }}
           IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
           IMAGE_REF: ${{ inputs.image_repository }}:${{ needs.build.outputs.image_tag }}@${{ needs.build.outputs.image_digest }}
@@ -325,15 +517,16 @@ jobs:
           DEV_STORAGE_SECRET_ACCESS_KEY: ${{ secrets.DEV_STORAGE_SECRET_ACCESS_KEY }}
         run: bash deploy/ci/run-deploy.sh
 
-  publish_latest:
-    name: Update :latest tag (${{ inputs.environment }})
+  publish_verified:
+    name: Tag verified Dev digest (${{ inputs.environment }})
     needs: [plan, build, deploy]
     if: >-
-      inputs.publish_latest == true &&
-      needs.plan.outputs.publish_latest == 'true' &&
-      needs.deploy.result == 'success'
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+      inputs.environment == 'dev' &&
+      needs.plan.outputs.is_rollback != 'true' &&
+      needs.deploy.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', inputs.target_branch)
+    runs-on: ${{ fromJSON(inputs.build_runner_labels) }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -348,6 +541,49 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: fcajdn-release-${{ inputs.environment }}
+
+      - name: Tag verified Dev digest by deployable hash
+        shell: bash
+        env:
+          IMAGE_DIGEST: ${{ needs.build.outputs.image_digest }}
+          DEPLOYABLE_HASH: ${{ needs.plan.outputs.deployable_hash }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          verified_tag="dev-verified-${DEPLOYABLE_HASH:0:16}"
+          docker buildx imagetools create --prefer-index=false \
+            -t "${IMAGE_REPOSITORY}:${verified_tag}" \
+            "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"
+          echo "Published ${IMAGE_REPOSITORY}:${verified_tag} -> ${IMAGE_DIGEST} (commit ${SHA})"
+
+  publish_latest:
+    name: Update :latest tag (${{ inputs.environment }})
+    needs: [plan, build, deploy]
+    if: >-
+      inputs.publish_latest == true &&
+      needs.plan.outputs.publish_latest == 'true' &&
+      needs.deploy.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', inputs.target_branch)
+    runs-on: ${{ fromJSON(inputs.build_runner_labels) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Log in to Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: fcajdn-release-${{ inputs.environment }}
 
       - name: Point :latest to verified Production digest
         shell: bash

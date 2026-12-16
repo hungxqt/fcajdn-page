@@ -16,6 +16,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: "2"
+  NODE_OPTIONS: "--max-old-space-size=2048"
 
 jobs:
   # Pull requests run only the job groups for the paths they change (deploy/ci/ci-paths.sh,
@@ -23,7 +25,8 @@ jobs:
   # A job skipped by `if` counts as passed for required status checks.
   changes:
     name: Detect changed areas
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -74,7 +77,8 @@ jobs:
     name: Format
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -91,13 +95,18 @@ jobs:
     name: Clippy
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "10"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95.0"
@@ -118,7 +127,8 @@ jobs:
     name: Frontend
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 20
     permissions:
       contents: read
     defaults:
@@ -146,13 +156,18 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.base.ref != 'main' &&
       github.event.pull_request.base.ref != 'develop'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "10"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95.0"
@@ -168,7 +183,8 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.base.ref == 'main' ||
        github.event.pull_request.base.ref == 'develop')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 30
     permissions:
       contents: read
     services:
@@ -210,7 +226,6 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
       # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
       # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -219,6 +234,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "10"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95.0"
@@ -227,20 +246,24 @@ jobs:
           shared-key: rust-tests
           save-if: false
       - name: Create queue test database
-        run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
+        run: docker exec -e PGPASSWORD=loco "${{ job.services.postgres.id }}" psql -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
       - name: Create MinIO test bucket
         run: >-
-          docker run --rm --network host
+          docker run --rm --network "container:${{ job.services.minio.id }}"
           -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
           cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356
           mb --ignore-existing local/event-platform-test
       - name: Run request and migration tests
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           cargo test --test mod -- requests:: migration::
       - name: Summarize template DB timings
         if: always()
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
-          if [ ! -s /tmp/test-db-metrics.tsv ]; then
+          if [ ! -s "$TEST_DB_METRICS_FILE" ]; then
             echo "No template DB metrics recorded."
             exit 0
           fi
@@ -261,7 +284,7 @@ jobs:
                   clone_n, clone_us / 1e6, (clone_us / clone_n) / 1000.0, clone_max / 1000.0
               }
             }
-          ' /tmp/test-db-metrics.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+          ' "$TEST_DB_METRICS_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Shard B: the rest of tests/mod.rs. Only this shard saves the shared rust-tests cache.
   test-mod-rest:
@@ -272,7 +295,8 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.base.ref == 'main' ||
        github.event.pull_request.base.ref == 'develop')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 30
     permissions:
       contents: read
     services:
@@ -320,7 +344,6 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
       # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
       # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -329,6 +352,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "10"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95.0"
@@ -339,20 +366,24 @@ jobs:
           shared-key: rust-tests
           save-if: ${{ needs.changes.outputs.deps == 'true' }}
       - name: Create queue test database
-        run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
+        run: docker exec -e PGPASSWORD=loco "${{ job.services.postgres.id }}" psql -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
       - name: Create MinIO test bucket
         run: >-
-          docker run --rm --network host
+          docker run --rm --network "container:${{ job.services.minio.id }}"
           -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
           cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356
           mb --ignore-existing local/event-platform-test
       - name: Run the other integration tests
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           cargo test --test mod -- --skip requests:: --skip migration::
       - name: Summarize template DB timings
         if: always()
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
-          if [ ! -s /tmp/test-db-metrics.tsv ]; then
+          if [ ! -s "$TEST_DB_METRICS_FILE" ]; then
             echo "No template DB metrics recorded."
             exit 0
           fi
@@ -373,7 +404,7 @@ jobs:
                   clone_n, clone_us / 1e6, (clone_us / clone_n) / 1000.0, clone_max / 1000.0
               }
             }
-          ' /tmp/test-db-metrics.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+          ' "$TEST_DB_METRICS_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Shard C: library and binary unit tests, tests_e2e and doctests.
   test-lib-e2e:
@@ -384,7 +415,8 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.base.ref == 'main' ||
        github.event.pull_request.base.ref == 'develop')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 35
     permissions:
       contents: read
     services:
@@ -426,7 +458,6 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
       # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
       # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -435,6 +466,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "10"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -452,22 +487,26 @@ jobs:
           shared-key: rust-tests
           save-if: false
       - name: Create queue test database
-        run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
+        run: docker exec -e PGPASSWORD=loco "${{ job.services.postgres.id }}" psql -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
       - name: Create MinIO test bucket
         run: >-
-          docker run --rm --network host
+          docker run --rm --network "container:${{ job.services.minio.id }}"
           -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
           cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356
           mb --ignore-existing local/event-platform-test
       - name: Run unit, bin, e2e and doc tests
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           cargo test --workspace --lib --bins
           cargo test -p event_platform --test e2e
           cargo test --workspace --doc
       - name: Summarize template DB timings
         if: always()
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
-          if [ ! -s /tmp/test-db-metrics.tsv ]; then
+          if [ ! -s "$TEST_DB_METRICS_FILE" ]; then
             echo "No template DB metrics recorded."
             exit 0
           fi
@@ -488,7 +527,7 @@ jobs:
                   clone_n, clone_us / 1e6, (clone_us / clone_n) / 1000.0, clone_max / 1000.0
               }
             }
-          ' /tmp/test-db-metrics.tsv | tee -a "$GITHUB_STEP_SUMMARY"
+          ' "$TEST_DB_METRICS_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Keeps the required status check named "Test". Together the shards run what
   # `cargo test --workspace` ran (tests/mod.rs is split with libtest filters).
@@ -496,7 +535,8 @@ jobs:
     name: Test
     needs: [changes, test-requests, test-mod-rest, test-lib-e2e]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 10
     permissions: {}
     steps:
       - name: Check test shards
@@ -525,7 +565,8 @@ jobs:
     name: Dependency audit
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -549,14 +590,22 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.base.ref == 'main' ||
        github.event.pull_request.base.ref == 'develop')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "12"
+          CHECK_DOCKER_ROOT: "true"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: fcajdn-ci-builder
       - name: Build production Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -566,8 +615,10 @@ jobs:
           push: false
           provenance: false
           tags: event-platform:ci-${{ github.sha }}
-          build-args: BUILD_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=event-platform
+          build-args: |
+            BUILD_SHA=${{ github.sha }}
+            CARGO_BUILD_JOBS=2
+          cache-from: type=gha,scope=event-platform-ci
           no-cache-filters: runtime
       - name: Scan production image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -580,6 +631,9 @@ jobs:
           scanners: vuln,secret
           severity: CRITICAL,HIGH
           trivyignores: .trivyignore.yaml
+      - name: Remove temporary CI scan image
+        if: always()
+        run: docker image rm -f "event-platform:ci-${{ github.sha }}" 2>/dev/null || true
 
   e2e-browser:
     name: Browser E2E (Playwright)
@@ -590,7 +644,8 @@ jobs:
       (github.event_name != 'pull_request' ||
        github.event.pull_request.base.ref == 'main' ||
        github.event.pull_request.base.ref == 'develop')
-    runs-on: ubuntu-latest
+    runs-on: ${{ (vars.CI_RUNNER_MODE == 'github-hosted' || (github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]'))) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
+    timeout-minutes: 40
     permissions:
       contents: read
     services:
@@ -648,6 +703,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "12"
+          CHECK_DOCKER_ROOT: "true"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -658,14 +718,18 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build
-          npx playwright install --with-deps chromium
+          if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ] || sudo -n true 2>/dev/null; then
+            npx playwright install --with-deps chromium
+          else
+            npx playwright install chromium
+          fi
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95.0"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Create MinIO E2E bucket
         run: >-
-          docker run --rm --network host
+          docker run --rm --network "container:${{ job.services.minio.id }}"
           -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
           cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356
           mb --ignore-existing local/event-platform-e2e
@@ -674,7 +738,7 @@ jobs:
       - name: Run migrations, seed admin, and execute Playwright E2E suite
         run: |
           ./target/debug/event_platform-cli db migrate
-          ./target/debug/event_platform-cli start --all --no-banner > e2e-server.log 2>&1 &
+          ./target/debug/event_platform-cli start --all --no-banner > "${RUNNER_TEMP:-/tmp}/e2e-server.log" 2>&1 &
           SERVER_PID=$!
           CSRF_COOKIE_JAR="$(mktemp)"
           trap 'rm -f "$CSRF_COOKIE_JAR"; kill "$SERVER_PID" 2>/dev/null || true' EXIT

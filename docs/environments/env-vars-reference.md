@@ -74,8 +74,8 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 ### 2.1. GitHub Container Registry (`ghcr.io`) & Permissions (Không cần static registry secret)
 
 - Workflow sử dụng `secrets.GITHUB_TOKEN` (ngắn hạn, tự cấp phát theo từng run) thay vì static username/token dài hạn:
-  - Job `build` & `publish_latest` (`ubuntu-latest`): `packages: write`.
-  - Job `deploy` (self-hosted runner): `packages: read` — tuyệt đối **không** có quyền push lên registry.
+  - Job `build`, `publish_verified` & `publish_latest` (`fcajdn-ci`, không gắn GitHub Environment): `packages: write`.
+  - Job `deploy` (`fcajdn-dev` / `fcajdn-production`): `packages: read` — tuyệt đối **không** có quyền push lên registry.
 - Tùy chọn override khi dùng registry khác hoặc mirror nội bộ: `REGISTRY_PULL_USERNAME`, `REGISTRY_PULL_TOKEN` (secrets), `DEV_IMAGE_REPOSITORY` / `DEV_CONTAINER_REGISTRY`, `PROD_IMAGE_REPOSITORY` / `PROD_CONTAINER_REGISTRY` (variables).
 
 ### 2.2. GitHub Environment `dev` Secrets (11 biến bắt buộc)
@@ -96,6 +96,7 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 
 | Variable | Mặc định khi không thiết lập | Mục đích |
 |---|---|---|
+| `CI_RUNNER_MODE` | `self-hosted` (hiện đang đặt **`github-hosted`** trên repo) | Chuyển qua lại giữa `fcajdn-ci` (`self-hosted`) và `ubuntu-latest` (`github-hosted`) cho CI, cache và CD `build`/`publish_*` (`plan`/`deploy` giữ nguyên self-hosted môi trường) |
 | `DEV_DEPLOY_DIR` | `/opt/fcajdn-page-dev` | Thư mục triển khai Dev trên VM |
 | `DEV_DEPLOY_BASE_URL` | `https://dev-page.awsfcaj.tech` | URL `Origin`/proxy để `smoke.sh` kiểm tra Dev (kèm `--connect-to` về `127.0.0.1:18443`) |
 | `DEV_SMOKE_CURL_OPTS` | `-k --connect-to dev-page.awsfcaj.tech:443:127.0.0.1:18443` | Tham số `curl` giúp kiểm tra HTTPS cục bộ giữ nguyên `Origin` hợp lệ cho CSRF |

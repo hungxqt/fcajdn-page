@@ -25,7 +25,7 @@ concurrency:
 jobs:
   cleanup:
     name: Delete pull request caches
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_MODE == 'github-hosted' && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
     timeout-minutes: 5
     steps:
       - name: Delete caches of this pull request
@@ -35,6 +35,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::Invalid PR_NUMBER: '$PR_NUMBER'" >&2; exit 1; }
+          command -v gh >/dev/null 2>&1 || { echo "::error::gh CLI is required on the CI runner" >&2; exit 1; }
           ref="refs/pull/${PR_NUMBER}/merge"
           deleted=0
           failed=0
