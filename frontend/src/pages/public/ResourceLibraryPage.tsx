@@ -256,7 +256,7 @@ export function ResourceLibraryPage() {
   return (
     <div className="ui-flex flex-col gap-6">
       <header className="ui-flex flex-wrap items-end justify-between gap-4 border-0 border-b border-solid border-border-hairline pb-6">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-96">
           <p className="ui-m-0 font-mono text-xs font-medium uppercase tracking-heading text-text-muted">
             Knowledge archive
           </p>
@@ -267,11 +267,16 @@ export function ResourceLibraryPage() {
             Search slides, talk recordings, companion code repositories, event recaps, photo albums, and organizer guides.
           </p>
         </div>
-        {isAdmin ? (
+        <div className="ui-flex flex-wrap gap-2">
           <Button asChild variant="outline">
-            <Link to="/admin/resources">Manage resources</Link>
+            <Link to="/events">Browse events</Link>
           </Button>
-        ) : null}
+          {isAdmin ? (
+            <Button asChild variant="outline">
+              <Link to="/admin/resources">Manage resources</Link>
+            </Button>
+          ) : null}
+        </div>
       </header>
 
       <ResourceFilters
@@ -376,18 +381,11 @@ export function ResourceLibraryPage() {
         <LoadingState label="Loading community resources..." />
       ) : items.length === 0 ? (
         <EmptyState
-          title="No matching resources found"
+          title={hasActiveFilters ? 'No matching resources found' : 'No resources yet'}
           description={
             hasActiveFilters
-              ? 'Try clearing your search query or switching resource filters.'
+              ? 'Use Reset filters or try a different search.'
               : 'Approved slides, recordings, code repositories, and curated AWS guides will appear here.'
-          }
-          action={
-            hasActiveFilters ? (
-              <Button type="button" variant="outline" onClick={handleResetFilters}>
-                Reset filters
-              </Button>
-            ) : null
           }
         />
       ) : (

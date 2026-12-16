@@ -1678,3 +1678,127 @@ async fn event_etag_follows_the_viewer_body_and_is_never_shared() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn check_in_priority_orders_admin_events_before_pagination() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, token) = admin(&request, &ctx, "priority@example.test").await;
+        let (_, member) = plain(&request, &ctx, "priority-member@example.test").await;
+        let old_open = event_at(
+            &ctx,
+            &owner,
+            "published",
+            "Priority old gate",
+            -4,
+            &[
+                ("starts_at", "now() - interval '1 day'"),
+                ("ends_at", "now() + interval '1 hour'"),
+            ],
+        )
+        .await;
+        let mut ties = Vec::new();
+        for title in ["Priority gate A", "Priority gate B"] {
+            ties.push(
+                event_at(
+                    &ctx,
+                    &owner,
+                    "published",
+                    title,
+                    0,
+                    &[
+                        (
+                            "starts_at",
+                            "date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'",
+                        ),
+                        ("ends_at", "now() + interval '1 hour'"),
+                    ],
+                )
+                .await,
+            );
+        }
+        ties.reverse(); // Equal opening times use the descending event primary key.
+        let soon = event_at(&ctx, &owner, "published", "Priority upcoming near", 4, &[]).await;
+        let later = event_at(&ctx, &owner, "published", "Priority upcoming far", 30, &[]).await;
+        let draft = event_at(&ctx, &owner, "draft", "Priority draft", 40, &[]).await;
+        let cancelled = event_at(&ctx, &owner, "cancelled", "Priority cancelled", 25, &[]).await;
+        let closed = event_at(&ctx, &owner, "published", "Priority closed", -5, &[]).await;
+        let complete = event_at(&ctx, &owner, "completed", "Priority complete", -72, &[]).await;
+
+        let expected = vec![
+            old_open.clone(),
+            ties[0].clone(),
+            ties[1].clone(),
+            soon.clone(),
+            later.clone(),
+            draft.clone(),
+            cancelled,
+            closed.clone(),
+            complete.clone(),
+        ];
+        let mut actual = Vec::new();
+        let mut default_order = Vec::new();
+        let mut descending = Vec::new();
+        for n in 1..=5 {
+            let page = n.to_string();
+            let paging = [("page", page.as_str()), ("page_size", "2")];
+            let (status, body) = get(
+                &request,
+                Some(&token),
+                ADMIN,
+                &[paging[0], paging[1], ("sort", "check_in_priority")],
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(
+                body["meta"],
+                serde_json::json!({"page": n, "page_size": 2, "total_pages": 5, "total_items": 9})
+            );
+            assert!(body["data"][0]["pending_application_count"].is_number());
+            actual.extend(ids(&body));
+
+            let (status, body) = get(&request, Some(&token), ADMIN, &paging).await;
+            assert_eq!(status, 200, "{body}");
+            default_order.extend(ids(&body));
+            let (status, body) = get(
+                &request,
+                Some(&token),
+                ADMIN,
+                &[paging[0], paging[1], ("sort", "-starts_at")],
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            descending.extend(ids(&body));
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(default_order[0], complete);
+        assert_eq!(descending[0], draft);
+        assert!(descending.iter().position(|id| id == &old_open).unwrap() >= 2);
+
+        let (status, filtered) = get(
+            &request,
+            Some(&token),
+            ADMIN,
+            &[
+                ("sort", "check_in_priority"),
+                ("status", "published"),
+                ("q", "Priority upcoming"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{filtered}");
+        assert_eq!(ids(&filtered), vec![soon, later]);
+        assert_eq!(filtered["meta"]["total_items"], 2);
+        for (path, session, sort, expected_status) in [
+            (ADMIN, Some(&member), "check_in_priority", 403),
+            (ADMIN, Some(&token), "bad_priority", 400),
+            (BASE, None, "check_in_priority", 400),
+        ] {
+            assert_eq!(
+                get(&request, session, path, &[("sort", sort)]).await.0,
+                expected_status
+            );
+        }
+    })
+    .await;
+}

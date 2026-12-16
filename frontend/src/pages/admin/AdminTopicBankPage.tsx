@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useEventStream } from '../../hooks/useEventStream';
 import {
@@ -37,6 +37,7 @@ import {
 import { ApiError } from '../../lib/apiError';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminEventSummaryView,
@@ -82,10 +83,13 @@ export function AdminTopicBankPage() {
   const mobile = useAdminMobileLayout();
   const [searchParams, setSearchParams] = useSearchParams();
   const listKey = searchParams.toString();
-  const query = searchParams.get('q') ?? '';
+  const rawQuery = searchParams.get('q')?.trim() ?? '';
+  const query = hasMinSearchTermLength(rawQuery) ? rawQuery : '';
   const rawStatus = searchParams.get('status') as TopicRequestStatus | null;
   const status = rawStatus && FILTER_STATUSES.includes(rawStatus) ? rawStatus : undefined;
   const sort = searchParams.get('sort') === 'recent' ? 'recent' : 'top';
+  const filterCount = Number(Boolean(query)) + Number(Boolean(status)) + Number(sort !== 'top');
+  const searchRef = useRef<HTMLFormElement>(null);
   const rawPage = Number(searchParams.get('page'));
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
 
@@ -112,22 +116,28 @@ export function AdminTopicBankPage() {
   const [speakerItems, setSpeakerItems] = useState<AdminTopicSpeakerInterestView[]>([]);
   const [speakersLoading, setSpeakersLoading] = useState(false);
   const [speakersError, setSpeakersError] = useState<string | null>(null);
-  const silentControllerRef = useRef<AbortController | null>(null);
-
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([listKey, refresh]);
   const current = listState?.key === listKey ? listState : undefined;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void listAdminTopicRequests({
-      status,
-      q: query || undefined,
-      sort,
-      page,
-      page_size: PAGE_SIZE,
-      signal,
-    })
-      .then((result) => {
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      try {
+        const result = await listAdminTopicRequests({
+          status,
+          q: query || undefined,
+          sort,
+          page,
+          page_size: PAGE_SIZE,
+          signal,
+        });
         if (signal.aborted) return;
         const lastPage = Math.max(1, result.meta.total_pages);
         if (page > lastPage) {
@@ -136,49 +146,24 @@ export function AdminTopicBankPage() {
           setSearchParams(next, { replace: true });
           return;
         }
+        loadedRequest.current = loadKey;
         setListState({ key: listKey, result });
-      })
-      .catch((err: unknown) => {
-        if (!signal.aborted) setListState({ key: listKey, error: getFriendlyErrorMessage(err) });
-      });
-    return () => {
-      controller.abort();
-      silentControllerRef.current?.abort();
-    };
-  }, [listKey, page, query, refresh, setSearchParams, sort, status]);
-
-  const reloadSilent = useCallback(() => {
-    silentControllerRef.current?.abort();
-    const controller = new AbortController();
-    silentControllerRef.current = controller;
-    void listAdminTopicRequests({
-      status,
-      q: query || undefined,
-      sort,
-      page,
-      page_size: PAGE_SIZE,
-      signal: controller.signal,
-    })
-      .then((result) => {
-        if (!controller.signal.aborted) {
-          setListState({ key: listKey, result });
+      } catch (err) {
+        if (!signal.aborted && !silent) {
+          setListState({ key: listKey, error: getFriendlyErrorMessage(err) });
         }
-      })
-      .catch(() => {
-        // Ignore silent background sync errors.
-      })
-      .finally(() => {
-        if (silentControllerRef.current === controller) {
-          silentControllerRef.current = null;
-        }
-      });
-  }, [listKey, page, query, sort, status]);
+      }
+    });
 
+    return () => controller.abort();
+  }, [listKey, loadKey, page, query, setSearchParams, sort, status, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
   useEventStream({
     module: 'realtime.community',
     topics: ['public:topics'],
-    onEvent: reloadSilent,
-    onResync: reloadSilent,
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
   });
 
   useEffect(() => {
@@ -221,13 +206,20 @@ export function AdminTopicBankPage() {
     if (key !== 'page') next.delete('page');
     if (value) next.set(key, value);
     else next.delete(key);
-    setSearchParams(next);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
+  }
+
+  function clearFilters() {
+    searchRef.current?.reset();
+    const next = new URLSearchParams(searchParams);
+    for (const key of ['q', 'status', 'sort', 'page']) next.delete(key);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
   }
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = String(new FormData(event.currentTarget).get('q') ?? '').trim();
-    updateParam('q', value);
+    if (!value || hasMinSearchTermLength(value)) updateParam('q', value);
   }
 
   function closeConfirm() {
@@ -455,7 +447,7 @@ export function AdminTopicBankPage() {
       ) : null}
 
       <search>
-        <form onSubmit={handleSearch}>
+        <form ref={searchRef} onSubmit={handleSearch}>
           <AdminFilterBar gridClassName="xl:grid-cols-3">
             <AdminFilterField label="Search topic titles" htmlFor="admin-topic-search">
               <div className="ui-flex ui-gap-2">
@@ -491,13 +483,19 @@ export function AdminTopicBankPage() {
               <NativeSelect
                 id="admin-topic-sort"
                 value={sort}
-                onChange={(event) => updateParam('sort', event.target.value)}
+                onChange={(event) => updateParam('sort', event.target.value === 'top' ? '' : event.target.value)}
               >
                 <option value="top">Most voted</option>
                 <option value="recent">Newest first</option>
               </NativeSelect>
             </AdminFilterField>
           </AdminFilterBar>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 pt-2">
+            <span role="status" className="text-sm text-text-muted">{filterCount} {filterCount === 1 ? "filter" : "filters"} applied</span>
+            <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          </div>
         </form>
       </search>
 
@@ -527,17 +525,6 @@ export function AdminTopicBankPage() {
         {rows?.length === 0 ? (
           <EmptyState
             title="No matching topic requests"
-            action={
-              status || query ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setSearchParams(sort === 'recent' ? { sort } : {})}
-                >
-                  Clear filters
-                </Button>
-              ) : undefined
-            }
           />
         ) : null}
         {current?.result && rows?.length ? (

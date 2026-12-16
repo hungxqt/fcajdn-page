@@ -48,10 +48,6 @@ export function TopNav() {
   const location = useLocation();
   const navigate = useNavigate();
   const inAdminArea = isAdmin && (location.pathname === '/admin' || location.pathname.startsWith('/admin/'));
-  const seriesPath = inAdminArea ? '/admin/series' : '/series';
-  const topicBankPath = inAdminArea ? '/admin/topic-bank' : '/topic-bank';
-  const resourcesPath = inAdminArea ? '/admin/resources' : '/resources';
-  const impactPath = inAdminArea ? '/admin/analytics' : '/impact';
   // Guests come back to the page they were on after signing in or creating an account.
   const guestReturnPath = authReturnPathFor(location.pathname, location.search);
   const signInTo = withNextParam('/login', guestReturnPath);
@@ -65,16 +61,11 @@ export function TopNav() {
 
   const mainLinks = [
     { to: '/events', label: 'Events' },
-    { to: seriesPath, label: 'Series' },
-    { to: topicBankPath, label: 'Topic bank' },
-    { to: resourcesPath, label: 'Resources' },
-    { to: impactPath, label: 'Impact' },
+    { to: '/series', label: 'Series' },
+    { to: '/topic-bank', label: 'Topic bank' },
+    { to: '/resources', label: 'Resources' },
+    { to: '/impact', label: 'Impact' },
   ];
-
-  const seriesActive = currentFor(location.pathname, location.search, seriesPath);
-  const topicBankActive = currentFor(location.pathname, location.search, topicBankPath);
-  const resourcesActive = currentFor(location.pathname, location.search, resourcesPath);
-  const impactActive = currentFor(location.pathname, location.search, impactPath);
 
   return (
     <header className="glass sticky top-0 z-40 h-(--layout-header-height-mobile) border-0 border-b border-solid border-glass-border md:h-(--layout-header-height)">
@@ -82,50 +73,23 @@ export function TopNav() {
         <div className="ui-flex h-full min-w-0 ui-items-center ui-gap-6">
           <BrandLogo className="shell-brand-link min-h-control-lg md:max-w-none" />
           <nav aria-label="Primary" className="hidden h-full ui-items-center ui-gap-2 md:flex">
-            <Link
-              to={seriesPath}
-              data-slot="topnav-link"
-              aria-current={seriesActive ? 'page' : undefined}
-              className={cn(
-                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
-                seriesActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
-              )}
-            >
-              Series
-            </Link>
-            <Link
-              to={topicBankPath}
-              data-slot="topnav-link"
-              aria-current={topicBankActive ? 'page' : undefined}
-              className={cn(
-                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
-                topicBankActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
-              )}
-            >
-              Topic bank
-            </Link>
-            <Link
-              to={resourcesPath}
-              data-slot="topnav-link"
-              aria-current={resourcesActive ? 'page' : undefined}
-              className={cn(
-                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
-                resourcesActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
-              )}
-            >
-              Resources
-            </Link>
-            <Link
-              to={impactPath}
-              data-slot="topnav-link"
-              aria-current={impactActive ? 'page' : undefined}
-              className={cn(
-                'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
-                impactActive && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
-              )}
-            >
-              Impact
-            </Link>
+            {mainLinks.slice(1).map(({ to, label }) => {
+              const active = currentFor(location.pathname, location.search, to);
+              return (
+                <Link
+                  key={to}
+                  to={to}
+                  data-slot="topnav-link"
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
+                    active && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
+                  )}
+                >
+                  {label}
+                </Link>
+              );
+            })}
           </nav>
         </div>
 
@@ -171,7 +135,7 @@ export function TopNav() {
                   <DropdownMenuItem asChild>
                     <Link to="/me/engagement">
                       <Award aria-hidden="true" className="size-ext-16" />
-                      Badges &amp; feeds
+                      Community hub
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild>
@@ -180,7 +144,7 @@ export function TopNav() {
                       Staff events
                     </Link>
                   </DropdownMenuItem>
-                  {isAdmin ? (
+                  {isAdmin && !inAdminArea ? (
                     <DropdownMenuItem asChild>
                       <Link to="/admin/events">
                         <Shield aria-hidden="true" className="size-ext-16" />
@@ -228,18 +192,18 @@ export function TopNav() {
               <button
                 type="button"
                 data-slot="topnav-menu-trigger"
-                aria-label="Open navigation menu"
-                className="ui-m-0 ui-inline-flex h-control-lg w-control-lg ui-items-center ui-justify-center rounded-lg border-0 bg-transparent p-0 text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+                className="ui-m-0 ui-inline-flex h-control-lg shrink-0 ui-items-center ui-justify-center gap-2 rounded-lg border-0 bg-transparent px-2 py-0 ui-text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
-                <Menu aria-hidden="true" className="size-6" />
+                <Menu aria-hidden="true" className="size-5" />
+                Site menu
               </button>
             </SheetTrigger>
-            <SheetContent side="right" className="w-full max-w-full">
-              <SheetHeader>
-                <SheetTitle>Navigation</SheetTitle>
+            <SheetContent side="right" className="w-full max-w-full overflow-hidden">
+              <SheetHeader className="shrink-0">
+                <SheetTitle>Site menu</SheetTitle>
                 <SheetDescription>Go to events, your events, and your account.</SheetDescription>
               </SheetHeader>
-              <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
+              <nav aria-label="Site navigation" className="flex min-h-0 flex-col gap-1 overflow-y-auto p-1 [&>*]:shrink-0">
                 {mainLinks.map((item) => (
                   <SheetClose asChild key={item.to}>
                     <Link
@@ -268,7 +232,7 @@ export function TopNav() {
                         className={mobileLinkClass}
                         aria-current={location.pathname === '/me/engagement' ? 'page' : undefined}
                       >
-                        Badges &amp; feeds
+                        Community hub
                       </Link>
                     </SheetClose>
                     <SheetClose asChild>
@@ -298,17 +262,19 @@ export function TopNav() {
                         Profile
                       </Link>
                     </SheetClose>
-                    {isAdmin ? (
+                    {isAdmin && !inAdminArea ? (
                       <SheetClose asChild>
                         <Link to="/admin/events" className={mobileLinkClass}>
                           Admin
                         </Link>
                       </SheetClose>
                     ) : null}
-                    <Button variant="secondary" className="mt-4 w-full" onClick={handleLogout}>
-                      <LogOut aria-hidden="true" className="size-5" />
-                      Sign out
-                    </Button>
+                    <SheetClose asChild>
+                      <Button variant="secondary" className="mt-4 w-full" onClick={handleLogout}>
+                        <LogOut aria-hidden="true" className="size-5" />
+                        Sign out
+                      </Button>
+                    </SheetClose>
                   </>
                 ) : (
                   <div className="mt-4 flex flex-col gap-2 border-0 border-t border-solid border-border-hairline pt-4">

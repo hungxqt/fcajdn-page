@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { AdminHealthPage } from '../../pages/admin/AdminHealthPage';
@@ -260,12 +261,28 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(metricRows.length).toBeGreaterThan(0);
     for (const row of metricRows) expect(row).toHaveClass('border-x-0', 'border-t-0');
 
-    fireEvent.click(screen.getByRole('button', { name: /Refresh/i }));
+    const refresh = screen.getByRole('button', { name: /Refresh/i });
+    const timestamp = () => within(refresh.parentElement!).getByText(/Last checked/).querySelector('time');
+    expect(timestamp()).toHaveAttribute('datetime', '2026-11-17T16:45:00Z');
+    fireEvent.click(refresh);
 
     expect(
       await screen.findByText(/System is degraded \(1 alert threshold\)/i),
     ).toBeInTheDocument();
     expect(screen.getByText('Outbox has failed records')).toBeInTheDocument();
+    expect(timestamp()).toHaveAttribute('datetime', '2026-11-17T16:50:00Z');
+    let failRefresh!: (response: Response) => void;
+    vi.mocked(globalThis.fetch).mockImplementationOnce(() => new Promise((resolve) => { failRefresh = resolve; }));
+    const requestsBeforeRefresh = vi.mocked(globalThis.fetch).mock.calls.length;
+    fireEvent.click(refresh);
+    fireEvent.click(refresh);
+    await waitFor(() => expect(refresh).toHaveAttribute('aria-disabled', 'true'));
+    expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(requestsBeforeRefresh + 1);
+    expect(timestamp()).toHaveAttribute('datetime', '2026-11-17T16:50:00Z');
+    failRefresh(Response.json({ description: 'Health check unavailable' }, { status: 400 }));
+    expect(await screen.findByText('Something went wrong. Please try again.')).toBeVisible();
+    expect(refresh).toBeEnabled();
+    expect(timestamp()).toHaveAttribute('datetime', '2026-11-17T16:50:00Z');
     expect(container.querySelector('[style]')).toBeNull();
   });
 
@@ -485,6 +502,104 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
       expect(screen.getByTestId('location-search').textContent).toBe('');
     });
     expect(container.querySelector('[style]')).toBeNull();
+  });
+
+  it('looks up duplicate admin names and applies only the chosen UUID, with manual fallback', async () => {
+    const first = makeAuditLog().actor.id;
+    const second = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const audit = vi.fn<(params: URLSearchParams) => Response>(() => Response.json({ data: [], meta: {
+      page: 1, page_size: 25, total_pages: 0, total_items: 0,
+    } }));
+    const lookup = vi.fn<(params: URLSearchParams) => Response>(() => Response.json({ data: [
+      { id: first, name: 'Sam Nguyen', email: 'first@example.com' },
+      { id: second, name: 'Sam Nguyen', email: 'second@example.com' },
+    ] }));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v1/me') {
+        return Response.json({ id: first, name: 'Admin', role: 'admin', status: 'active' });
+      }
+      if (url.pathname === '/api/v1/admin/users') return lookup(url.searchParams);
+      if (url.pathname === '/api/v1/admin/audit-logs') return audit(url.searchParams);
+      return Response.json({}, { status: 404 });
+    });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={['/admin/audit-logs?page=2']}>
+        <AuthProvider><AdminAuditLogsPage /></AuthProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText('No matching audit log entries');
+    expect(audit.mock.lastCall?.[0].get('page')).toBe('2');
+    expect(lookup).not.toHaveBeenCalled();
+    await user.click(await screen.findByText('Find an admin by name'));
+    const name = screen.getByRole('searchbox', { name: 'Admin name' });
+    await user.type(name, 'Sam{Enter}');
+    expect(lookup.mock.lastCall?.[0].get('q')).toBe('Sam');
+    expect(lookup.mock.lastCall?.[0].get('role')).toBe('admin');
+    expect(audit.mock.lastCall?.[0].get('actor_id')).toBeNull();
+    expect(await screen.findByRole('button', { name: /first@example.com/ })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /second@example.com/ }));
+    await waitFor(() => expect(audit.mock.lastCall?.[0].get('actor_id')).toBe(second));
+    expect(audit.mock.lastCall?.[0].get('page')).toBe('1');
+    expect(screen.getByText('1 filter applied')).toBeVisible();
+
+    lookup.mockImplementationOnce(() => Response.json({ code: 'forbidden' }, { status: 403 }));
+    await user.clear(name);
+    await user.type(name, 'Sam{Enter}');
+    expect(await screen.findByText(/Name lookup is unavailable/)).toBeVisible();
+    const uuid = screen.getByRole('textbox', { name: 'Admin' });
+    await user.clear(uuid);
+    await user.type(uuid, first + '{Enter}');
+    await waitFor(() => expect(audit.mock.lastCall?.[0].get('actor_id')).toBe(first));
+
+    audit.mockImplementationOnce(() => Response.json({}, { status: 400 }));
+    await user.click(within(screen.getByRole('region', { name: 'Filters' })).getByRole('button', { name: 'Clear filters' }));
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    await screen.findByText('No matching audit log entries');
+    expect(audit.mock.lastCall?.[0].get('actor_id')).toBeNull();
+    expect(screen.getByText('0 filters applied')).toBeVisible();
+  });
+
+  it('clears old audit links on a slow page failure and retries without losing the filters', async () => {
+    let fail: (response: Response) => void = () => {};
+    const delayedFailure = new Promise<Response>((resolve) => { fail = resolve; });
+    let failPageTwo = true;
+    const list = vi.fn(async (params: URLSearchParams) => {
+      const page = Number(params.get('page'));
+      if (page === 2 && failPageTwo) {
+        failPageTwo = false;
+        return delayedFailure;
+      }
+      const row = makeAuditLog({ target: { ...makeAuditLog().target, display_name: 'Audit page ' + page } });
+      return Response.json({ data: [row], meta: { page, page_size: 25, total_pages: 2, total_items: 26 } });
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      list(new URL(String(input), 'http://localhost').searchParams));
+    const router = createMemoryRouter([{
+      path: '/admin/audit-logs', element: <AdminAuditLogsPage />,
+    }], { initialEntries: ['/admin/audit-logs?action=event.cancelled'] });
+    const user = userEvent.setup();
+    render(<RouterProvider router={router} />);
+    expect(await screen.findByRole('link', { name: 'Audit page 1' })).toBeVisible();
+    const [, bottom] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    const heading = screen.getByRole('heading', { name: 'Audit log' });
+    await user.click(within(bottom).getByRole('button', { name: 'Next' }));
+    expect(screen.getByRole('group', { name: 'Top pagination, page 2 of 2' })).toHaveFocus();
+    expect(await screen.findByText('Loading audit log...')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Audit page 1' })).not.toBeInTheDocument();
+    await act(() => fail(Response.json({}, { status: 400 })));
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByRole('link', { name: 'Audit page 1' })).not.toBeInTheDocument();
+    await user.click(retry);
+    expect(heading).toHaveFocus();
+    expect(await screen.findByRole('link', { name: 'Audit page 2' })).toBeVisible();
+    expect(list.mock.lastCall?.[0].get('action')).toBe('event.cancelled');
+    expect(list.mock.lastCall?.[0].get('page')).toBe('2');
+
+    await act(() => router.navigate(-1));
+    expect(await screen.findByRole('link', { name: 'Audit page 1' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Filter by action' })).toHaveValue('event.cancelled');
   });
 
   it('keeps mobile audit filters and metadata closed and puts pagination before the results', async () => {

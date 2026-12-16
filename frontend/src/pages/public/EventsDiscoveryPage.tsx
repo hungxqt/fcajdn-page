@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { CalendarDays, CalendarPlus, List, RotateCcw, Search } from 'lucide-react';
 import { apiFetch, buildPublicCalendarFeedUrl } from '@/lib/api';
 import { eventDateKey } from '@/lib/eventFormat';
-import { normalizeCalendarSearchQuery } from '@/lib/eventCalendar';
+import { getCalendarMonth, normalizeCalendarSearchQuery } from '@/lib/eventCalendar';
 import { hasMinSearchTermLength, replaceControlCharsWithSpace } from '@/lib/search';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type { EventSeriesSummaryView, EventSummaryView, ListResponse, LocationType } from '@/types/api';
@@ -62,17 +62,12 @@ function monthKey(year: number, monthIndex: number): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-function monthNow(): string {
-  const now = new Date();
-  return monthKey(now.getFullYear(), now.getMonth());
-}
-
 const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 function monthOptions(selected: string): Array<{ value: string; label: string }> {
-  const now = new Date();
+  const [year, month] = getCalendarMonth(new Date()).split('-').map(Number);
   const keys = new Set<string>();
-  for (let offset = MONTHS_AHEAD; offset >= -MONTHS_BACK; offset -= 1) keys.add(monthKey(now.getFullYear(), now.getMonth() + offset));
+  for (let offset = MONTHS_AHEAD; offset >= -MONTHS_BACK; offset -= 1) keys.add(monthKey(year, month - 1 + offset));
   if (MONTH_PATTERN.test(selected)) keys.add(selected);
   return [...keys]
     .sort((a, b) => b.localeCompare(a))
@@ -273,7 +268,7 @@ export function EventsDiscoveryPage() {
     }
     return rows;
   }, [list, shownPages]);
-  const meta = list?.meta ?? null;
+  const meta = list?.key === listKey ? list.meta : null;
   const loadedPages = shownPages;
   const hasMorePages = Boolean(meta && shownPages < meta.total_pages);
   const searchPending = searchQuery !== apiQuery;
@@ -319,7 +314,17 @@ export function EventsDiscoveryPage() {
     setSearchParams(next, { replace: options.replace });
   };
 
-  const clearFilters = () => updateParams({ q: null, location_type: null, available: null, cfp: null, month: null, series: null, tag: null }, { resetPage: true });
+  const clearFilters = () => updateParams(view === 'calendar'
+    ? { location_type: null, cfp: null }
+    : { q: null, location_type: null, available: null, cfp: null, month: null, series: null, tag: null },
+  { resetPage: true });
+
+  const listOnlyFilters = [
+    search.trim() && 'Search',
+    availableOnly && 'Spots available',
+    seriesFilter && 'Series',
+    tagFilter && 'Tag',
+  ].filter(Boolean);
 
   const hasFilters =
     search.trim().length > 0 ||
@@ -330,6 +335,7 @@ export function EventsDiscoveryPage() {
     Boolean(seriesFilter) ||
     Boolean(tagFilter);
 
+  const canResetFilters = view === 'calendar' ? Boolean(locationFilter || cfpOnly) : hasFilters;
   const showPersonalization = view === 'list' && !hasFilters;
   const user = auth?.user ?? null;
   const recommendations = useEventRecommendations(user, 6, showPersonalization && Boolean(auth && auth.status !== 'loading'));
@@ -349,7 +355,7 @@ export function EventsDiscoveryPage() {
     : tagFilter
       ? `FCAJ Da Nang (#${tagFilter})`
       : 'FCAJ Da Nang Community Events';
-  const calendarMonth = MONTH_PATTERN.test(month) ? month : monthNow();
+  const calendarMonth = month || getCalendarMonth(new Date());
   const months = monthOptions(month);
 
   return (
@@ -384,7 +390,7 @@ export function EventsDiscoveryPage() {
           </div>
         </header>
 
-        {!error ? (
+        {view === 'calendar' || !error ? (
           <div className="grid min-w-0 grid-cols-1 ui-gap-3 pt-7 md:grid-cols-2 md:pt-8 lg:grid-cols-12" data-slot="event-filters">
             {view === 'list' ? (
               <label className="min-w-0 md:col-span-2 lg:col-span-4">
@@ -403,17 +409,19 @@ export function EventsDiscoveryPage() {
                 </span>
               </label>
             ) : null}
-            <label className="ui-flex ui-flex-col ui-gap-1 min-w-0 lg:col-span-2">
-              <span className="sr-only">Month</span>
-              <NativeSelect
-                className="filter-select min-h-ext-48 ui-w-full"
-                value={month}
-                onChange={(event) => updateParams({ month: event.target.value || null }, { resetPage: true })}
-              >
-                <option value="">All events</option>
-                {months.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </NativeSelect>
-            </label>
+            {view === 'list' ? (
+              <label className="ui-flex ui-flex-col ui-gap-1 min-w-0 lg:col-span-2">
+                <span className="sr-only">Month</span>
+                <NativeSelect
+                  className="filter-select min-h-ext-48 ui-w-full"
+                  value={month}
+                  onChange={(event) => updateParams({ month: event.target.value || null }, { resetPage: true })}
+                >
+                  <option value="">All events</option>
+                  {months.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </NativeSelect>
+              </label>
+            ) : null}
             <label className="ui-flex ui-flex-col ui-gap-1 min-w-0 lg:col-span-2">
               <span className="sr-only">Format</span>
               <NativeSelect
@@ -424,7 +432,7 @@ export function EventsDiscoveryPage() {
                 {locationOptions.map((option) => <option key={option.label} value={option.value}>{option.label}</option>)}
               </NativeSelect>
             </label>
-            {seriesOptions.length > 0 || seriesFilter ? (
+            {view === 'list' && (seriesOptions.length > 0 || seriesFilter) ? (
               <label className="ui-flex ui-flex-col ui-gap-1 min-w-0 lg:col-span-2">
                 <span className="sr-only">Series</span>
                 <NativeSelect
@@ -434,7 +442,7 @@ export function EventsDiscoveryPage() {
                 >
                   <option value="">All series</option>
                   {seriesOptions.map((item) => (
-                    <option key={item.id} value={item.slug}>{item.title}</option>
+                    <option key={item.id} value={item.id === seriesFilter ? item.id : item.slug}>{item.title}</option>
                   ))}
                   {seriesFilter && !seriesOptions.some((item) => item.slug === seriesFilter || item.id === seriesFilter) ? (
                     <option value={seriesFilter}>{seriesFilter}</option>
@@ -442,7 +450,7 @@ export function EventsDiscoveryPage() {
                 </NativeSelect>
               </label>
             ) : null}
-            {tagFilter ? (
+            {view === 'list' && tagFilter ? (
               <div className="ui-flex ui-items-center lg:col-span-2">
                 <Button
                   type="button"
@@ -450,7 +458,7 @@ export function EventsDiscoveryPage() {
                   size="sm"
                   onClick={() => updateParams({ tag: null }, { resetPage: true })}
                 >
-                  Tag: #{tagFilter} ×
+                  <span className="min-w-0 wrap-anywhere">Tag: #{tagFilter} ×</span>
                 </Button>
               </div>
             ) : null}
@@ -472,6 +480,16 @@ export function EventsDiscoveryPage() {
                 </label>
               ) : null}
             </div>
+            <div className="min-w-0 md:col-span-2 lg:col-span-2">
+              <Button type="button" variant="outline" size="sm" className="min-h-ext-48" disabled={!canResetFilters} onClick={clearFilters}>
+                <RotateCcw className="size-ext-16" aria-hidden="true" /> Reset filters
+              </Button>
+            </div>
+            {view === 'calendar' && listOnlyFilters.length > 0 ? (
+              <p role="status" className="ui-m-0 text-sm text-text-muted md:col-span-2 lg:col-span-12">
+                Applied only in List view and saved when you switch back: {listOnlyFilters.join(', ')}.
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -518,9 +536,8 @@ export function EventsDiscoveryPage() {
                   <p className="ui-m-0 ui-mt-2 ui-mb-ext-16 text-sm text-text-muted">
                     {hasMorePages
                       ? 'No matches among the events loaded so far. Load more to keep looking.'
-                      : hasFilters ? 'Clear the filters to see all events' : 'New meetings will appear here'}
+                      : hasFilters ? 'Use Reset filters to see all events.' : 'New meetings will appear here.'}
                   </p>
-                  {hasFilters ? <Button variant="outline" onClick={clearFilters}>Clear filters</Button> : null}
                 </div>
               ) : (
                 <DateGroupedEventList

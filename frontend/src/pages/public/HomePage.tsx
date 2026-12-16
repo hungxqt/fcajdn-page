@@ -149,7 +149,7 @@ export function HomePage() {
                   Events
                 </h2>
                 <Link to="/events" className="ui-flex ui-items-center ui-gap-2 min-h-ext-48 rounded-lg px-3 text-sm font-medium text-text-strong hover:bg-surface-muted focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover" data-slot="view-all-events">
-                  View all <ArrowRight className="size-ext-16" aria-hidden="true" />
+                  Browse events <ArrowRight className="size-ext-16" aria-hidden="true" />
                 </Link>
               </div>
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { FilterX } from "lucide-react";
 import {
@@ -9,6 +9,7 @@ import {
   AdminTableRegion,
 } from "../../components/admin/AdminPage";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
+import { useSafeAuthUser } from "../../components/admin/useSafeAuthUser";
 import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Card";
@@ -25,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "../../components/ui/shadcn/table";
-import { getAdminAuditLogs } from "../../lib/api";
+import { ApiError, apiFetch, getAdminAuditLogs } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
 import { useEventStream } from "../../hooks/useEventStream";
 import {
@@ -35,11 +36,13 @@ import {
   toDatetimeLocalValue,
   toIsoUtcOrNull,
 } from "../../lib/format";
+import { hasMinSearchTermLength } from "../../lib/search";
 import { useDocumentTitle } from "../../lib/useDocumentTitle";
 import type {
   AdminAuditAction,
   AdminAuditLogView,
   AdminAuditTargetType,
+  AdminUserView,
   ListResponse,
 } from "../../types/api";
 
@@ -334,6 +337,93 @@ function AuditDetails({ row }: { row: AdminAuditLogView }) {
   );
 }
 
+function AuditActorLookup({ onSelect }: { onSelect: (id: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<AdminUserView[] | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  const search = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!hasMinSearchTermLength(query.trim())) {
+      setError("Enter at least 2 characters to search.");
+      return;
+    }
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setError("");
+    setMatches(null);
+    setLoading(true);
+    try {
+      const result = await apiFetch<ListResponse<AdminUserView>>("/api/v1/admin/users", {
+        query: { q: query.trim(), role: "admin", page: 1, page_size: 10 },
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) setMatches(result.data);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setError(err instanceof ApiError && err.status === 403
+        ? "Name lookup is unavailable. Enter an admin UUID to filter the audit log."
+        : getFriendlyErrorMessage(err));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  };
+
+  return (
+    <details className="text-sm">
+      <summary className="min-h-control-sm cursor-pointer font-medium focus-visible:shadow-focus">
+        Find an admin by name
+      </summary>
+      <form onSubmit={(event) => void search(event)} className="ui-flex ui-flex-wrap ui-items-end ui-gap-2">
+        <AdminFilterField label="Admin name" htmlFor="audit-admin-name" className="min-w-0">
+          <Input
+            id="audit-admin-name"
+            type="search"
+            maxLength={100}
+            value={query}
+            onChange={(event) => {
+              request.current?.abort();
+              setQuery(event.target.value);
+              setMatches(null);
+              setError("");
+              setLoading(false);
+            }}
+          />
+        </AdminFilterField>
+        <Button type="submit" variant="outline" loading={loading}>Find admin</Button>
+      </form>
+      {error ? <p role="alert">{error}</p> : null}
+      {matches?.length === 0 ? <p role="status">No matching admins.</p> : null}
+      {matches?.length ? (
+        <ul className="ui-m-0 list-none space-y-1 p-0">
+          {matches.map((admin) => (
+            <li key={admin.id}>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto min-h-control-sm max-w-full whitespace-normal break-all text-left"
+                onClick={() => {
+                  onSelect(admin.id);
+                  setMatches(null);
+                  setQuery("");
+                  document.getElementById("audit-filter-actor-id")?.focus();
+                }}
+              >
+                {admin.name} ({admin.email})
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </details>
+  );
+}
+
 export function AdminAuditLogsPage() {
   useDocumentTitle("Admin audit logs");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -346,6 +436,14 @@ export function AdminAuditLogsPage() {
   const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
 
   const mobile = useAdminMobileLayout();
+  const user = useSafeAuthUser();
+  const filterCount = [actionParam, targetTypeParam, actorIdParam, targetIdParam, fromParam, toParam].filter(Boolean).length;
+  const filterKey = JSON.stringify([
+    actionParam, targetTypeParam, actorIdParam, targetIdParam, fromParam, toParam,
+  ]);
+  const requestKey = JSON.stringify([filterKey, page]);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const applied = { actor: actorIdParam, target: targetIdParam, from: fromParam, to: toParam };
   const [actorInput, setActorInput] = useState(actorIdParam);
   const [targetInput, setTargetInput] = useState(targetIdParam);
   const [fromInput, setFromInput] = useState(() =>
@@ -355,141 +453,90 @@ export function AdminAuditLogsPage() {
     toParam ? toDatetimeLocalValue(toParam, DEFAULT_DISPLAY_TIME_ZONE) : "",
   );
 
-  const [result, setResult] = useState<ListResponse<AdminAuditLogView> | null>(
-    null,
+  const [draftSource, setDraftSource] = useState(applied);
+  const [invalidUuid, setInvalidUuid] = useState<"actor" | "target" | null>(null);
+  if (
+    draftSource.actor !== applied.actor || draftSource.target !== applied.target ||
+    draftSource.from !== applied.from || draftSource.to !== applied.to
+  ) {
+    setDraftSource(applied);
+    if (draftSource.actor !== applied.actor) setActorInput(applied.actor);
+    if (draftSource.target !== applied.target) setTargetInput(applied.target);
+    if (draftSource.from !== applied.from) {
+      setFromInput(applied.from ? toDatetimeLocalValue(applied.from, DEFAULT_DISPLAY_TIME_ZONE) : "");
+    }
+    if (draftSource.to !== applied.to) {
+      setToInput(applied.to ? toDatetimeLocalValue(applied.to, DEFAULT_DISPLAY_TIME_ZONE) : "");
+    }
+    setInvalidUuid(null);
+  }
+
+  const [loadedResult, setLoadedResult] = useState<{
+    requestKey: string;
+    filterKey: string;
+    data: ListResponse<AdminAuditLogView>;
+  } | null>(null);
+  const result = loadedResult?.requestKey === requestKey ? loadedResult.data : null;
+  const paginationMeta = result?.meta ?? (
+    loadedResult?.filterKey === filterKey ? { ...loadedResult.data.meta, page } : undefined
   );
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const errorMsg = failure?.key === requestKey ? failure.message : null;
   const [retryKey, setRetryKey] = useState(0);
-  const resultRef = useRef(result);
-  useEffect(() => {
-    resultRef.current = result;
-  }, [result]);
-  const silentControllerRef = useRef<AbortController | null>(null);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([requestKey, retryKey]);
 
-  const fetchAuditPage = useCallback(
-    (signal: AbortSignal) =>
-      getAdminAuditLogs(
-        {
-          action: actionParam || undefined,
-          target_type: targetTypeParam || undefined,
-          actor_id: actorIdParam || undefined,
-          target_id: targetIdParam || undefined,
-          from: fromParam || undefined,
-          to: toParam || undefined,
-          page,
-          page_size: 25,
-        },
-        signal,
-      ),
-    [
-      actionParam,
-      targetTypeParam,
-      actorIdParam,
-      targetIdParam,
-      fromParam,
-      toParam,
-      page,
-    ],
-  );
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const nextActor = actorInput.trim();
-      const nextTarget = targetInput.trim();
-      const shouldUpdateActor =
-        nextActor !== actorIdParam &&
-        (nextActor === "" || UUID_REGEX.test(nextActor));
-      const shouldUpdateTarget =
-        nextTarget !== targetIdParam &&
-        (nextTarget === "" || UUID_REGEX.test(nextTarget));
-      if (!shouldUpdateActor && !shouldUpdateTarget) return;
-
-      const next = new URLSearchParams(searchParams);
-      if (shouldUpdateActor) {
-        if (nextActor) next.set("actor_id", nextActor);
-        else next.delete("actor_id");
-      }
-      if (shouldUpdateTarget) {
-        if (nextTarget) next.set("target_id", nextTarget);
-        else next.delete("target_id");
-      }
-      next.set("page", "1");
-      setSearchParams(next, { replace: true });
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [
-    actorInput,
-    targetInput,
-    actorIdParam,
-    targetIdParam,
-    searchParams,
-    setSearchParams,
-  ]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
+    const { signal } = controller;
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
 
-    Promise.resolve()
-      .then(() => {
-        if (controller.signal.aborted) return null;
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      if (!silent) {
         setLoading(true);
-        setErrorMsg(null);
-        return fetchAuditPage(controller.signal);
-      })
-      .then((res) => {
-        if (res && !controller.signal.aborted) {
-          setResult(res);
-        }
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        if (!controller.signal.aborted) {
-          setErrorMsg(getFriendlyErrorMessage(err));
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
+        setFailure(null);
+      }
 
-    return () => {
-      controller.abort();
-      silentControllerRef.current?.abort();
-    };
-  }, [fetchAuditPage, retryKey]);
-
-  const reloadSilent = useCallback(() => {
-    if (!resultRef.current) {
-      setRetryKey((value) => value + 1);
-      return;
-    }
-    silentControllerRef.current?.abort();
-    const controller = new AbortController();
-    silentControllerRef.current = controller;
-    void fetchAuditPage(controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          setResult(res);
-          setErrorMsg(null);
+      try {
+        const data = await getAdminAuditLogs(
+          {
+            action: actionParam || undefined,
+            target_type: targetTypeParam || undefined,
+            actor_id: actorIdParam || undefined,
+            target_id: targetIdParam || undefined,
+            from: fromParam || undefined,
+            to: toParam || undefined,
+            page,
+            page_size: 25,
+          },
+          signal,
+        );
+        if (signal.aborted) return;
+        loadedRequest.current = loadKey;
+        setLoadedResult({ requestKey, filterKey, data });
+        setFailure(null);
+      } catch (err) {
+        if (!signal.aborted && !silent && !(err instanceof DOMException && err.name === "AbortError")) {
+          setFailure({ key: requestKey, message: getFriendlyErrorMessage(err) });
         }
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-      })
-      .finally(() => {
-        if (silentControllerRef.current === controller) {
-          silentControllerRef.current = null;
-        }
-      });
-  }, [fetchAuditPage]);
+      } finally {
+        if (!signal.aborted && !silent) setLoading(false);
+      }
+    });
 
+    return () => controller.abort();
+  }, [actionParam, targetTypeParam, actorIdParam, targetIdParam, fromParam, toParam, page, requestKey, filterKey, loadKey, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
   useEventStream({
     module: "realtime.audit_logs",
     topics: ["admin:audit_logs"],
-    onEvent: reloadSilent,
-    onResync: reloadSilent,
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
   });
 
   const updateParam = (key: string, value: string) => {
@@ -497,7 +544,7 @@ export function AdminAuditLogsPage() {
     if (value) next.set(key, value);
     else next.delete(key);
     if (key !== "page") next.set("page", "1");
-    setSearchParams(next);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
   };
 
   const handleDateChange = (key: "from" | "to", localValue: string) => {
@@ -519,6 +566,13 @@ export function AdminAuditLogsPage() {
     const next = new URLSearchParams(searchParams);
     const cleanActor = actorInput.trim();
     const cleanTarget = targetInput.trim();
+    const invalid = cleanActor && !UUID_REGEX.test(cleanActor) ? "actor"
+      : cleanTarget && !UUID_REGEX.test(cleanTarget) ? "target" : null;
+    setInvalidUuid(invalid);
+    if (invalid) {
+      document.getElementById(`audit-filter-${invalid}-id`)?.focus();
+      return;
+    }
 
     if (cleanActor) next.set("actor_id", cleanActor);
     else next.delete("actor_id");
@@ -549,129 +603,145 @@ export function AdminAuditLogsPage() {
     setTargetInput("");
     setFromInput("");
     setToInput("");
+    setInvalidUuid(null);
     setSearchParams({});
   };
 
-  const hasFilters = Boolean(
-    actionParam ||
-      targetTypeParam ||
-      actorIdParam ||
-      targetIdParam ||
-      fromParam ||
-      toParam,
-  );
+  const hasFilters = filterCount > 0;
 
   const filters = (
-    <form onSubmit={handleApplyFormSubmit}>
-      <AdminFilterBar gridClassName="md:grid-cols-4 xl:grid-cols-[repeat(4,minmax(0,1fr))_repeat(2,minmax(0,1.35fr))_max-content] [&>*]:self-end">
-        <AdminFilterField label="Action" htmlFor="audit-filter-action">
-          <NativeSelect
-            id="audit-filter-action"
-            className={auditFilterControlClass}
-            aria-label="Filter by action"
-            value={actionParam}
-            onChange={(e) => updateParam("action", e.target.value)}
+    <>
+      <form onSubmit={handleApplyFormSubmit}>
+        <AdminFilterBar gridClassName="md:grid-cols-4 xl:grid-cols-[repeat(4,minmax(0,1fr))_repeat(2,minmax(0,1.35fr))_max-content] [&>*]:self-end">
+          <AdminFilterField label="Action" htmlFor="audit-filter-action">
+            <NativeSelect
+              id="audit-filter-action"
+              className={auditFilterControlClass}
+              aria-label="Filter by action"
+              value={actionParam}
+              onChange={(e) => updateParam("action", e.target.value)}
+            >
+              <option value="">All actions</option>
+              {ADMIN_AUDIT_ACTIONS.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </AdminFilterField>
+          <AdminFilterField
+            label="Target type"
+            htmlFor="audit-filter-target-type"
           >
-            <option value="">All actions</option>
-            {ADMIN_AUDIT_ACTIONS.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </AdminFilterField>
-        <AdminFilterField
-          label="Target type"
-          htmlFor="audit-filter-target-type"
-        >
-          <NativeSelect
-            id="audit-filter-target-type"
-            className={auditFilterControlClass}
-            aria-label="Filter by target type"
-            value={targetTypeParam}
-            onChange={(e) => updateParam("target_type", e.target.value)}
-          >
-            <option value="">All targets</option>
-            <option value="user">User</option>
-            <option value="event">Event</option>
-            <option value="registration">Registration</option>
-            <option value="speaker_submission">Speaker proposal</option>
-            <option value="policy">System policy</option>
-            <option value="lucky_draw">Lucky draw</option>
-          </NativeSelect>
-        </AdminFilterField>
-        <AdminFilterField label="Admin" htmlFor="audit-filter-actor-id">
-          <Input
-            id="audit-filter-actor-id"
-            className={`${auditFilterControlClass} font-mono`}
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="UUID"
-            value={actorInput}
-            onChange={(e) => setActorInput(e.target.value)}
-          />
-        </AdminFilterField>
-        <AdminFilterField label="Target" htmlFor="audit-filter-target-id">
-          <Input
-            id="audit-filter-target-id"
-            className={`${auditFilterControlClass} font-mono`}
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            placeholder="UUID"
-            value={targetInput}
-            onChange={(e) => setTargetInput(e.target.value)}
-          />
-        </AdminFilterField>
-        <AdminFilterField label="From" htmlFor="audit-filter-from">
-          <Input
-            id="audit-filter-from"
-            className={auditFilterControlClass}
-            type="datetime-local"
-            step="any"
-            value={fromInput}
-            onChange={(e) => handleDateChange("from", e.target.value)}
-          />
-        </AdminFilterField>
-        <AdminFilterField label="To" htmlFor="audit-filter-to">
-          <Input
-            id="audit-filter-to"
-            className={auditFilterControlClass}
-            type="datetime-local"
-            step="any"
-            value={toInput}
-            onChange={(e) => handleDateChange("to", e.target.value)}
-          />
-        </AdminFilterField>
-        <Button
-          type="submit"
-          variant="outline"
-          size="lg"
-          className="justify-self-start whitespace-nowrap px-4 md:h-control-md"
-        >
-          Apply filters
-        </Button>
-        {hasFilters || actorInput || targetInput || fromInput || toInput ? (
+            <NativeSelect
+              id="audit-filter-target-type"
+              className={auditFilterControlClass}
+              aria-label="Filter by target type"
+              value={targetTypeParam}
+              onChange={(e) => updateParam("target_type", e.target.value)}
+            >
+              <option value="">All targets</option>
+              <option value="user">User</option>
+              <option value="event">Event</option>
+              <option value="registration">Registration</option>
+              <option value="speaker_submission">Speaker proposal</option>
+              <option value="policy">System policy</option>
+              <option value="lucky_draw">Lucky draw</option>
+            </NativeSelect>
+          </AdminFilterField>
+          <AdminFilterField label="Admin" htmlFor="audit-filter-actor-id">
+            <Input
+              id="audit-filter-actor-id"
+              className={`${auditFilterControlClass} font-mono`}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="UUID"
+              value={actorInput}
+              aria-invalid={invalidUuid === "actor" || undefined}
+              aria-describedby={invalidUuid === "actor" ? "audit-invalid-uuid" : undefined}
+              onChange={(e) => {
+                setActorInput(e.target.value);
+                if (invalidUuid === "actor") setInvalidUuid(null);
+              }}
+            />
+          </AdminFilterField>
+          <AdminFilterField label="Target" htmlFor="audit-filter-target-id">
+            <Input
+              id="audit-filter-target-id"
+              className={`${auditFilterControlClass} font-mono`}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="UUID"
+              value={targetInput}
+              aria-invalid={invalidUuid === "target" || undefined}
+              aria-describedby={invalidUuid === "target" ? "audit-invalid-uuid" : undefined}
+              onChange={(e) => {
+                setTargetInput(e.target.value);
+                if (invalidUuid === "target") setInvalidUuid(null);
+              }}
+            />
+          </AdminFilterField>
+          <AdminFilterField label="From" htmlFor="audit-filter-from">
+            <Input
+              id="audit-filter-from"
+              className={auditFilterControlClass}
+              type="datetime-local"
+              step="any"
+              value={fromInput}
+              onChange={(e) => handleDateChange("from", e.target.value)}
+            />
+          </AdminFilterField>
+          <AdminFilterField label="To" htmlFor="audit-filter-to">
+            <Input
+              id="audit-filter-to"
+              className={auditFilterControlClass}
+              type="datetime-local"
+              step="any"
+              value={toInput}
+              onChange={(e) => handleDateChange("to", e.target.value)}
+            />
+          </AdminFilterField>
           <Button
-            type="button"
-            variant="secondary"
+            type="submit"
+            variant="outline"
             size="lg"
-            className="justify-self-start whitespace-nowrap px-4 md:h-control-md xl:col-start-7"
-            onClick={handleClearFilters}
+            className="justify-self-start whitespace-nowrap px-4 md:h-control-md"
           >
-            <FilterX className="size-3.5" aria-hidden="true" />
-            Clear filters
+            Apply filters
           </Button>
+          {hasFilters || actorInput || targetInput || fromInput || toInput ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              className="justify-self-start whitespace-nowrap px-4 md:h-control-md xl:col-start-7"
+              onClick={handleClearFilters}
+            >
+              <FilterX className="size-3.5" aria-hidden="true" />
+              Clear filters
+            </Button>
+          ) : null}
+        </AdminFilterBar>
+        {invalidUuid ? (
+          <p id="audit-invalid-uuid" role="alert" className="text-sm text-status-error-text">
+            Enter a valid {invalidUuid === "actor" ? "admin" : "target"} UUID.
+          </p>
         ) : null}
-      </AdminFilterBar>
-    </form>
+        <p role="status" className="text-sm text-text-muted">{filterCount} {filterCount === 1 ? "filter" : "filters"} applied</p>
+      </form>
+      {user?.role === "admin" && user.status === "active" ? (
+        <AuditActorLookup onSelect={(id) => updateParam("actor_id", id)} />
+      ) : null}
+    </>
   );
 
   return (
     <AdminPage>
       <AdminPageHeader
         title="Audit log"
+        titleRef={headingRef}
         description="History of admin actions on users, events, and system policy."
         meta={
           <span className="ui-flex ui-flex-wrap ui-items-center gap-2">
@@ -686,7 +756,7 @@ export function AdminAuditLogsPage() {
       {mobile ? (
         <details>
           <summary className="min-h-control-sm cursor-pointer font-medium outline-none focus-visible:shadow-focus">
-            {hasFilters ? "Filters active" : "Filters"}
+            {hasFilters ? `Filters (${filterCount})` : "Filters"}
           </summary>
           <div className="pt-2">{filters}</div>
         </details>
@@ -699,7 +769,10 @@ export function AdminAuditLogsPage() {
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setRetryKey((value) => value + 1)}
+              onClick={() => {
+                headingRef.current?.focus({ preventScroll: true });
+                setRetryKey((value) => value + 1);
+              }}
             >
               Try again
             </Button>
@@ -709,81 +782,76 @@ export function AdminAuditLogsPage() {
         </Alert>
       ) : null}
 
-      {errorMsg && !result ? null : loading && !result ? (
-        <LoadingState label="Loading audit log..." />
-      ) : !result || result.data.length === 0 ? (
-        <EmptyState
-          title="No matching audit log entries"
-          description={
-            hasFilters
-              ? "Try adjusting the action, target, or time range filters."
-              : "Key admin changes are recorded here automatically."
-          }
-          action={
-            hasFilters ? (
-              <Button variant="outline" onClick={handleClearFilters}>
-                Clear filters
-              </Button>
-            ) : undefined
-          }
-        />
-      ) : (
-        <PaginatedList
-          meta={result.meta}
-          onPageChange={(p) => updateParam("page", String(p))}
-        >
-          {mobile ? (
-            <ul role="list" aria-label="Audit log entries" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
-              {result.data.map((row) => (
-                <li key={row.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-3 py-2 last:border-b-0">
-                  <div className="ui-flex ui-flex-wrap ui-items-baseline ui-justify-between gap-x-2">
-                    <strong className="text-sm text-text-strong">{actionLabel(row.action)}</strong>
-                    <time dateTime={row.created_at} className="text-xs text-text-muted tabular-nums">
-                      {formatEventDateTime(row.created_at)}
-                    </time>
-                  </div>
-                  <div className="pt-1 text-sm">
-                    <AuditActor row={row} /> → <AuditTarget row={row} />
-                  </div>
-                  <AuditDetails row={row} />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <AdminTableRegion label="Audit log table">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Time</TableHead>
-                    <TableHead>Admin</TableHead>
-                    <TableHead>Action</TableHead>
-                    <TableHead>Target</TableHead>
-                    <TableHead>Details</TableHead>
+      <PaginatedList meta={paginationMeta} onPageChange={(p) => updateParam("page", String(p))}>
+        {errorMsg && !result ? null : (loading || filterCount > 0 || loadedResult) && !result ? (
+          <LoadingState label="Loading audit log..." />
+        ) : !result || result.data.length === 0 ? (
+          <EmptyState
+            title="No matching audit log entries"
+            description={
+              hasFilters
+                ? "Try adjusting the action, target, or time range filters."
+                : "Key admin changes are recorded here automatically."
+            }
+            action={
+              hasFilters ? (
+                <Button variant="outline" onClick={handleClearFilters}>
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : mobile ? (
+          <ul role="list" aria-label="Audit log entries" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
+            {result.data.map((row) => (
+              <li key={row.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-3 py-2 last:border-b-0">
+                <div className="ui-flex ui-flex-wrap ui-items-baseline ui-justify-between gap-x-2">
+                  <strong className="text-sm text-text-strong">{actionLabel(row.action)}</strong>
+                  <time dateTime={row.created_at} className="text-xs text-text-muted tabular-nums">
+                    {formatEventDateTime(row.created_at)}
+                  </time>
+                </div>
+                <div className="pt-1 text-sm">
+                  <AuditActor row={row} /> → <AuditTarget row={row} />
+                </div>
+                <AuditDetails row={row} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <AdminTableRegion label="Audit log table">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Time</TableHead>
+                  <TableHead>Admin</TableHead>
+                  <TableHead>Action</TableHead>
+                  <TableHead>Target</TableHead>
+                  <TableHead>Details</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody className="[&_td]:py-2">
+                {result.data.map((row) => (
+                  <TableRow key={row.id}>
+                    <TableCell className="tabular-nums text-xs text-muted">
+                      <time dateTime={row.created_at}>{formatEventDateTime(row.created_at)}</time>
+                    </TableCell>
+                    <TableCell><AuditActor row={row} /></TableCell>
+                    <TableCell>
+                      <Badge tone={actionBadgeTone(row.action)}>{actionLabel(row.action)}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="text-xs text-text-subtle">{targetTypeLabel(row.target.type)}</div>
+                      <AuditTarget row={row} />
+                    </TableCell>
+                    <TableCell className="cell-max-280"><AuditDetails row={row} /></TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody className="[&_td]:py-2">
-                  {result.data.map((row) => (
-                    <TableRow key={row.id}>
-                      <TableCell className="tabular-nums text-xs text-muted">
-                        <time dateTime={row.created_at}>{formatEventDateTime(row.created_at)}</time>
-                      </TableCell>
-                      <TableCell><AuditActor row={row} /></TableCell>
-                      <TableCell>
-                        <Badge tone={actionBadgeTone(row.action)}>{actionLabel(row.action)}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-xs text-text-subtle">{targetTypeLabel(row.target.type)}</div>
-                        <AuditTarget row={row} />
-                      </TableCell>
-                      <TableCell className="cell-max-280"><AuditDetails row={row} /></TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </AdminTableRegion>
-          )}
-        </PaginatedList>
-      )}
+                ))}
+              </TableBody>
+            </Table>
+          </AdminTableRegion>
+        )}
+      </PaginatedList>
     </AdminPage>
   );
 }

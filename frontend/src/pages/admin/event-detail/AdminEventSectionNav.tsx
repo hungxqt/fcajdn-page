@@ -2,18 +2,38 @@ import { Badge } from "../../../components/ui/Card";
 import type { EventSectionGroup } from "./eventSectionGroups";
 import type { AdminEventTab } from "./useAdminEventDetail";
 
+import type { EventStatus } from "../../../types/api";
+
+const phaseGroups = {
+  draft: "program",
+  published: "live",
+  completed: "post-event",
+  cancelled: "post-event",
+} satisfies Record<EventStatus, EventSectionGroup["id"]>;
+
+const groupLabels = {
+  people: "People",
+  program: "Before the event",
+  live: "During the event",
+  "post-event": "After the event",
+} satisfies Record<EventSectionGroup["id"], string>;
+
 export function AdminEventSectionNav({
   sectionId,
   groups,
+  eventStatus,
   activeTab,
   onSelectTab,
 }: {
   sectionId: string;
   groups: EventSectionGroup[];
+  eventStatus: EventStatus;
   activeTab: AdminEventTab;
   onSelectTab: (tab: AdminEventTab) => void;
 }) {
-  const flatTabs = groups.flatMap((group) => group.items);
+  const phase = phaseGroups[eventStatus];
+  const orderedGroups = [...groups].sort((a, b) => Number(b.id === phase) - Number(a.id === phase));
+  const flatTabs = orderedGroups.flatMap((group) => group.items);
 
   return (
     <div
@@ -59,7 +79,7 @@ export function AdminEventSectionNav({
         target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       }}
     >
-      {groups.map((group) => (
+      {orderedGroups.map((group) => (
         <div
           key={group.id}
           role="presentation"
@@ -69,7 +89,7 @@ export function AdminEventSectionNav({
             role="presentation"
             className="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
           >
-            {group.label}
+            {groupLabels[group.id]}
           </span>
           <div
             role="presentation"
@@ -86,6 +106,7 @@ export function AdminEventSectionNav({
                   data-slot="event-section-tab"
                   role="tab"
                   aria-selected={selected}
+                  aria-controls={`${sectionId}-panel-${item.key}`}
                   tabIndex={selected ? 0 : -1}
                   onClick={(e) => {
                     onSelectTab(item.key);
@@ -94,14 +115,14 @@ export function AdminEventSectionNav({
                       inline: "nearest",
                     });
                   }}
-                  className='relative ui-inline-flex min-h-10 box-border appearance-none cursor-pointer ui-items-center gap-1.5 whitespace-nowrap rounded-md border border-solid border-transparent bg-transparent px-2.5 py-1.5 font-sans text-sm font-medium leading-label text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus motion-reduce:transition-none sm:min-h-9 after:pointer-events-none after:content-[""] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-transparent aria-selected:border-action-primary aria-selected:bg-action-primary aria-selected:text-text-inverse aria-selected:hover:bg-action-primary-hover aria-selected:after:border-current'
+                  className='relative ui-inline-flex min-h-10 box-border appearance-none cursor-pointer ui-items-center gap-1.5 min-w-0 max-w-full rounded-md border border-solid border-transparent bg-transparent px-2.5 py-1.5 font-sans text-sm font-medium leading-label text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus motion-reduce:transition-none sm:min-h-9 after:pointer-events-none after:content-[""] after:absolute after:inset-x-2 after:bottom-0 after:border-b-2 after:border-transparent aria-selected:border-action-primary aria-selected:bg-action-primary aria-selected:text-text-inverse aria-selected:hover:bg-action-primary-hover aria-selected:after:border-current'
                 >
                   <Icon
                     size={14}
                     aria-hidden="true"
                     className="shrink-0"
                   />
-                  <span>{item.label}</span>
+                  <span className="wrap-anywhere text-left">{item.key === "notifications" ? "Email log" : item.label}</span>
                   {item.overdueCount ? (
                     <Badge
                       tone="destructive"

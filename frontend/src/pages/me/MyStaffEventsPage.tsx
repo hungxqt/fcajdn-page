@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Calendar, ClipboardCheck, MapPin, QrCode, Search, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { useOptionalAuth } from '../../context/AuthContext';
 import { useEventStream } from '../../hooks/useEventStream';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Alert } from '../../components/ui/Alert';
@@ -23,6 +24,7 @@ function staffRoleLabel(role: EventStaffRole): string {
 
 export function MyStaffEventsPage() {
   useDocumentTitle('Staff events');
+  const isAdmin = useOptionalAuth()?.isAdmin;
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'past'>('all');
   const [roleFilter, setRoleFilter] = useState<'all' | EventStaffRole>('all');
@@ -30,70 +32,87 @@ export function MyStaffEventsPage() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [page, setPage] = useState(1);
 
-  const [result, setResult] = useState<ListResponse<StaffEventSummaryView> | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const resultRef = useRef(result);
-  useEffect(() => {
-    resultRef.current = result;
-  }, [result]);
+  const filterKey = JSON.stringify([statusFilter, roleFilter, debouncedQuery]);
+  const requestKey = JSON.stringify([filterKey, page]);
+  const [loadedResult, setLoadedResult] = useState<{
+    key: string;
+    filterKey: string;
+    data: ListResponse<StaffEventSummaryView>;
+  } | null>(null);
+  const result = loadedResult?.key === requestKey ? loadedResult.data : null;
+  const paginationMeta = loadedResult?.filterKey === filterKey ? loadedResult.data.meta : undefined;
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const error = failure?.key === requestKey ? failure.message : null;
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([requestKey, retryKey]);
 
   useEffect(() => {
+    const clean = searchInput.trim();
+    const nextQuery = clean.length >= 2 ? clean : '';
+    if (nextQuery === debouncedQuery) return;
+
     const timer = window.setTimeout(() => {
-      const clean = searchInput.trim();
-      setDebouncedQuery(clean.length >= 2 ? clean : '');
+      setDebouncedQuery(nextQuery);
       setPage(1);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  }, [debouncedQuery, searchInput]);
 
-  const load = useCallback(async (signal?: AbortSignal, silent = false) => {
-    const skipSpinner = silent && resultRef.current !== null;
-    if (!skipSpinner) {
-      setLoading(true);
-      setError(null);
-    }
-    try {
-      const res = await listMyStaffEvents({
-        status: statusFilter === 'all' ? undefined : statusFilter,
-        staff_role: roleFilter === 'all' ? undefined : roleFilter,
-        q: debouncedQuery || undefined,
-        page,
-        page_size: 20,
-        signal,
-      });
-      if (!signal?.aborted) {
-        setResult(res);
-        setError(null);
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (!signal?.aborted && !skipSpinner) {
-        setError(getFriendlyErrorMessage(err));
-      }
-    } finally {
-      if (!signal?.aborted && !skipSpinner) {
-        setLoading(false);
-      }
-    }
-  }, [debouncedQuery, page, roleFilter, statusFilter]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
-    Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void load(controller.signal);
+    const { signal } = controller;
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      if (!silent) setFailure(null);
+      try {
+        const data = await listMyStaffEvents({
+          status: statusFilter === 'all' ? undefined : statusFilter,
+          staff_role: roleFilter === 'all' ? undefined : roleFilter,
+          q: debouncedQuery || undefined,
+          page,
+          page_size: 20,
+          signal,
+        });
+        if (signal.aborted) return;
+        const lastPage = Math.max(1, data.meta.total_pages);
+        if (page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
+        loadedRequest.current = loadKey;
+        setLoadedResult({ key: requestKey, filterKey, data });
+        setFailure(null);
+      } catch (err) {
+        if (!signal.aborted && !silent && !(err instanceof DOMException && err.name === 'AbortError')) {
+          setFailure({ key: requestKey, message: getFriendlyErrorMessage(err) });
+        }
       }
     });
-    return () => controller.abort();
-  }, [load]);
 
+    return () => controller.abort();
+  }, [debouncedQuery, filterKey, page, roleFilter, statusFilter, requestKey, loadKey, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
   useEventStream({
     module: 'realtime.admin_dashboard',
     topics: ['me:staff'],
-    onEvent: () => void load(undefined, true),
-    onResync: () => void load(undefined, true),
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
   });
+
+  const hasFilters = statusFilter !== 'all' || roleFilter !== 'all' || Boolean(debouncedQuery);
+  function resetFilters() {
+    setStatusFilter('all');
+    setRoleFilter('all');
+    setSearchInput('');
+    setDebouncedQuery('');
+    setPage(1);
+  }
 
   return (
     <AccountFrame>
@@ -153,27 +172,36 @@ export function MyStaffEventsPage() {
           </NativeSelect>
         </div>
 
-        {loading && !result ? (
-          <LoadingState label="Loading your staff assignments..." />
-        ) : error ? (
-          <Alert
-            tone="destructive"
-            title="Could not load staff events"
-            action={
-              <Button size="sm" variant="secondary" onClick={() => void load()}>
-                Try again
-              </Button>
-            }
-          >
-            {error}
-          </Alert>
-        ) : !result || result.data.length === 0 ? (
-          <EmptyState
-            title="No staff assignments found"
-            description="Events where an organizer grants you check-in or co-organizer access appear here."
-          />
-        ) : (
-          <PaginatedList meta={result.meta} onPageChange={setPage}>
+        <PaginatedList meta={paginationMeta} onPageChange={setPage}>
+          {!result && !error ? (
+            <LoadingState label="Loading your staff assignments..." />
+          ) : error ? (
+            <Alert
+              tone="destructive"
+              title="Could not load staff events"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => setRetryKey((value) => value + 1)}>
+                  Try again
+                </Button>
+              }
+            >
+              {error}
+            </Alert>
+          ) : !result || result.data.length === 0 ? (
+            <EmptyState
+              title={hasFilters ? 'No staff assignments match your filters' : 'No staff assignments yet'}
+              description={hasFilters
+                ? 'Clear the filters to see your assignments.'
+                : 'Events where an organizer grants you check-in or co-organizer access appear here.'}
+              action={hasFilters ? (
+                <Button type="button" variant="outline" size="sm" onClick={resetFilters}>Clear filters</Button>
+              ) : (
+                <Button asChild variant="outline" size="sm">
+                  {isAdmin ? <Link to="/admin/events">Manage events</Link> : <Link to="/events">Browse events</Link>}
+                </Button>
+              )}
+            />
+          ) : (
             <ul role="list" aria-label="Staff assignments" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
               {result.data.map((ev) => (
                 <li key={ev.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-4 py-3 last:border-b-0">
@@ -248,8 +276,8 @@ export function MyStaffEventsPage() {
                 </li>
               ))}
             </ul>
-          </PaginatedList>
-        )}
+          )}
+        </PaginatedList>
       </div>
     </AccountFrame>
   );

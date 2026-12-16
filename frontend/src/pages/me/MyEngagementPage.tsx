@@ -75,7 +75,7 @@ interface DerivedMilestone {
 }
 
 export function MyEngagementPage() {
-  useDocumentTitle('Badges, invites & calendar feed');
+  useDocumentTitle('Community hub');
   const { user } = useAuth();
 
   const [invitations, setInvitations] = useState<MyCoSpeakerInvitationView[]>([]);
@@ -529,7 +529,7 @@ export function MyEngagementPage() {
         <header className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
           <div>
             <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">
-              My community hub
+              Community hub
             </h1>
             <p className="ui-m-0 mt-1 text-sm text-text-muted">
               Manage certificates, event recaps, milestones, achievement badges, co-speaker

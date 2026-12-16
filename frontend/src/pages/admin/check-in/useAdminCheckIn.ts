@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { useEventStream } from '../../../hooks/useEventStream';
@@ -66,9 +66,35 @@ export function useAdminCheckIn() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<EventStatus | 'all'>('all');
   const [eventsPage, setEventsPage] = useState(1);
-  const [eventsResult, setEventsResult] = useState<ListResponse<CheckInEventOption> | null>(null);
-  const [eventsLoading, setEventsLoading] = useState(true);
-  const [eventsError, setEventsError] = useState<string | null>(null);
+  const [eventsAttempt, setEventsAttempt] = useState(0);
+  const trimmedSearch = searchInput.trim();
+  const searchQuery = trimmedSearch.length >= 2 ? trimmedSearch : '';
+  const searchPending = searchQuery !== debouncedQuery;
+  const eventsFilter = useMemo(() => ({
+    path: isGlobalAdmin ? '/api/v1/admin/events' : '/api/v1/me/staff-events',
+    status: statusFilter === 'all' || (!isGlobalAdmin && statusFilter === 'draft') ? undefined : statusFilter,
+    q: debouncedQuery || undefined,
+  }), [debouncedQuery, isGlobalAdmin, statusFilter]);
+  const eventsRequest = useMemo(() => ({
+    filter: eventsFilter, page: eventsPage, attempt: eventsAttempt,
+  }), [eventsAttempt, eventsFilter, eventsPage]);
+  const [lastEventsPage, setLastEventsPage] = useState<{
+    request: typeof eventsRequest;
+    result: ListResponse<CheckInEventOption>;
+  } | null>(null);
+  const [eventsFailure, setEventsFailure] = useState<{
+    request: typeof eventsRequest;
+    message: string;
+  } | null>(null);
+
+  const eventsResult = !searchPending && lastEventsPage?.request === eventsRequest ? lastEventsPage.result : null;
+  const eventsError = !searchPending && eventsFailure?.request === eventsRequest ? eventsFailure.message : null;
+  const eventsLoading = !eventsResult && eventsError === null;
+  // Keep both pagers available with the last confirmed metadata for these filters.
+  const eventsPageMeta = !searchPending && lastEventsPage?.request.filter === eventsFilter
+    ? lastEventsPage.result.meta
+    : null;
+  const retryEvents = () => setEventsAttempt((attempt) => attempt + 1);
 
   // Selected event details
   const [selectedEvent, setSelectedEvent] = useState<EventSummaryView | StaffEventSummaryView | null>(null);
@@ -130,21 +156,21 @@ export function useAdminCheckIn() {
   }, []);
   const autoSelectPendingRef = useRef(!searchParams.has('event_id') && !searchParams.has('event'));
   const searchInputRef = useRef(searchInput);
+  const eventsRequestRef = useRef(eventsRequest);
   const mountedRef = useRef(true);
   const selectedEventIdRef = useRef(selectedEventId);
   useLayoutEffect(() => {
     setSearchParamsRef.current = setSearchParams;
     searchInputRef.current = searchInput;
+    eventsRequestRef.current = eventsRequest;
     selectedEventIdRef.current = selectedEventId;
-  }, [searchInput, selectedEventId, setSearchParams]);
+  }, [eventsRequest, searchInput, selectedEventId, setSearchParams]);
 
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const historyAbortRef = useRef<AbortController | null>(null);
   const historyReqSeqRef = useRef(0);
-  const historyRef = useRef(history);
-  useEffect(() => {
-    historyRef.current = history;
-  }, [history]);
+  const loadedHistoryScope = useRef<string | null>(null);
+  const historyRefreshPending = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -156,28 +182,28 @@ export function useAdminCheckIn() {
 
   // Reset pagination only when the applied search query changes.
   useEffect(() => {
-    const trimmed = searchInput.trim();
-    const query = trimmed.length >= 2 ? trimmed : '';
-    if (query === debouncedQuery) return;
+    if (!searchPending) return;
 
     const timer = window.setTimeout(() => {
-      setDebouncedQuery(query);
+      setDebouncedQuery(searchQuery);
       setEventsPage(1);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [debouncedQuery, searchInput]);
+  }, [searchPending, searchQuery]);
 
   // Load event list (global admins see all events; scoped staff see assigned events via API-121)
   useEffect(() => {
     const controller = new AbortController();
+    const { filter, page: requestedPage } = eventsRequest;
+    const isCurrentRequest = () => !controller.signal.aborted && eventsRequestRef.current === eventsRequest;
     const requestPage = (page: number, forAutoSelect = false) =>
       apiFetch<ListResponse<CheckInEventOption>>(
-        isGlobalAdmin ? '/api/v1/admin/events' : '/api/v1/me/staff-events',
+        filter.path,
         {
           query: {
-            status: statusFilter === 'all' || (!isGlobalAdmin && statusFilter === 'draft') ? undefined : statusFilter,
-            sort: '-starts_at',
-            q: debouncedQuery || undefined,
+            status: filter.status,
+            sort: 'check_in_priority',
+            q: filter.q,
             page,
             page_size: 20,
           },
@@ -187,33 +213,30 @@ export function useAdminCheckIn() {
       );
 
     const canAutoSelect = () => !selectedEventIdRef.current && !searchInputRef.current &&
-      !debouncedQuery && statusFilter === 'all' && eventsPage === 1 && !controller.signal.aborted;
+      !filter.q && !filter.status && requestedPage === 1 && isCurrentRequest();
 
     queueMicrotask(() => {
-      if (controller.signal.aborted) return;
-      setEventsLoading(true);
-      setEventsError(null);
-      void loadEvents();
+      if (isCurrentRequest()) void loadEvents();
     });
 
     async function loadEvents() {
       let result: ListResponse<CheckInEventOption>;
       try {
-        result = await requestPage(eventsPage);
-        if (controller.signal.aborted) return;
-        setEventsResult(result);
+        result = await requestPage(requestedPage);
+        if (!isCurrentRequest()) return;
+        setLastEventsPage({ request: eventsRequest, result });
       } catch (err) {
-        if (!controller.signal.aborted) setEventsError(getFriendlyErrorMessage(err));
+        if (isCurrentRequest()) {
+          setEventsFailure({ request: eventsRequest, message: getFriendlyErrorMessage(err) });
+        }
         return;
-      } finally {
-        if (!controller.signal.aborted) setEventsLoading(false);
       }
 
       if (!autoSelectPendingRef.current || !canAutoSelect()) return;
       autoSelectPendingRef.current = false;
 
       const { total_pages: totalPages, total_items: totalItems } = result.meta;
-      if (totalPages > 2) return;
+      if (result.meta.page !== 1 || totalPages > 2) return;
 
       const openEvents = (events: CheckInEventOption[]) => {
         const now = Date.now();
@@ -233,20 +256,22 @@ export function useAdminCheckIn() {
       }
 
       // Check coverage across pages before trusting the result of auto-selection.
-      if (new Set(allEvents.map((event) => event.id)).size !== totalItems) return;
+      if (allEvents.length !== totalItems ||
+          new Set(allEvents.map((event) => event.id)).size !== totalItems) return;
       const candidates = openEvents(allEvents);
       if (candidates.length !== 1) return;
       const [candidate] = candidates;
       setSearchParamsRef.current((params) => {
         const next = new URLSearchParams(params);
-        if (!next.has('event_id')) next.set('event_id', candidate.id);
+        if (!next.has('event_id') && !next.has('event')) next.set('event_id', candidate.id);
         return next;
       }, { replace: true });
     }
 
     return () => controller.abort();
-  }, [debouncedQuery, eventsPage, isGlobalAdmin, statusFilter]);
+  }, [eventsRequest]);
 
+  const lastEventsResult = lastEventsPage?.result;
   // Load selected event details (cancels stale read on event change)
   useEffect(() => {
     const controller = new AbortController();
@@ -259,7 +284,7 @@ export function useAdminCheckIn() {
         return;
       }
 
-      const fromList = eventsResult?.data.find((ev) => ev.id === selectedEventId) ?? null;
+      const fromList = lastEventsResult?.data.find((ev) => ev.id === selectedEventId) ?? null;
       if (fromList) {
         setSelectedEvent(fromList);
       }
@@ -289,7 +314,7 @@ export function useAdminCheckIn() {
         });
     });
     return () => controller.abort();
-  }, [eventsResult, selectedEventId]);
+  }, [lastEventsResult, selectedEventId]);
 
   const fetchHistory = useCallback(
     async (
@@ -301,6 +326,8 @@ export function useAdminCheckIn() {
       if (!targetEventId) {
         historyAbortRef.current?.abort();
         historyAbortRef.current = null;
+        loadedHistoryScope.current = null;
+        historyRefreshPending.current = false;
         setHistory(null);
         setHistoryError(null);
         setHistoryLoading(false);
@@ -311,7 +338,9 @@ export function useAdminCheckIn() {
       const controller = new AbortController();
       historyAbortRef.current = controller;
       const seq = ++historyReqSeqRef.current;
-      const skipSpinner = silent && historyRef.current !== null;
+      const scope = JSON.stringify([targetEventId, pageArg, roleArg]);
+      const skipSpinner = silent && loadedHistoryScope.current === scope && !historyRefreshPending.current;
+      historyRefreshPending.current = !skipSpinner;
 
       if (!skipSpinner) {
         setHistoryLoading(true);
@@ -337,6 +366,7 @@ export function useAdminCheckIn() {
         ) {
           return;
         }
+        loadedHistoryScope.current = scope;
         setHistory(res);
         setHistoryError(null);
       } catch (err) {
@@ -352,6 +382,7 @@ export function useAdminCheckIn() {
       } finally {
         if (activeSameController(historyAbortRef.current, controller)) {
           historyAbortRef.current = null;
+          historyRefreshPending.current = false;
         }
         if (seq === historyReqSeqRef.current && selectedEventIdRef.current === targetEventId && !skipSpinner) {
           setHistoryLoading(false);
@@ -361,22 +392,13 @@ export function useAdminCheckIn() {
     [],
   );
 
+  const refreshFromStream = () => setProgressRevision((revision) => revision + 1);
   useEventStream({
     module: 'realtime.checkin',
     topics: selectedEventId ? [`event:${selectedEventId}:checkins`] : [],
     enabled: Boolean(selectedEventId),
-    onEvent: () => {
-      setProgressRevision((r) => r + 1);
-      if (selectedEventId) {
-        void fetchHistory(selectedEventId, historyPage, historyRoleFilter, true);
-      }
-    },
-    onResync: () => {
-      setProgressRevision((r) => r + 1);
-      if (selectedEventId) {
-        void fetchHistory(selectedEventId, historyPage, historyRoleFilter, true);
-      }
-    },
+    onEvent: refreshFromStream,
+    onResync: refreshFromStream,
   });
 
   // A confirmed receipt refreshes both views if its event is still selected.
@@ -505,6 +527,7 @@ export function useAdminCheckIn() {
     queueMicrotask(() => {
       if (cancelled) return;
       setManualFieldError(null);
+      loadedHistoryScope.current = null;
       setHistory(null);
       setHistoryError(null);
       setPackError(null);
@@ -520,11 +543,10 @@ export function useAdminCheckIn() {
     return () => { cancelled = true; };
   }, [historyPage, historyRoleFilter, refreshOfflineState, selectedEventId]);
 
-  useEffect(() => {
-    if (!selectedEventId) return;
+  useLayoutEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) void fetchHistory(selectedEventId, historyPage, historyRoleFilter);
+      if (!cancelled) void fetchHistory(selectedEventId, historyPage, historyRoleFilter, true);
     });
     return () => {
       cancelled = true;
@@ -751,7 +773,7 @@ export function useAdminCheckIn() {
     .join(' ');
   return {
     selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput, statusFilter,
-    setStatusFilter, setEventsPage, eventsResult, eventsLoading, eventsError,
+    setStatusFilter, eventsPage, setEventsPage, eventsPageMeta, eventsResult, eventsLoading, eventsError, retryEvents,
     selectedEvent, selectedEventLoading, selectedEventError, manualInput, setManualInput,
     manualFieldError, setManualFieldError, submitting, historyRoleFilter, setHistoryRoleFilter, historyPage,
     setHistoryPage, history, historyLoading, historyError, progressRevision, manualInputRef, handleSelectEvent,

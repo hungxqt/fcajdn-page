@@ -309,7 +309,7 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
     );
 
     // Finding 14: Notifications tab -> Send email manually -> ManualEmailModal pre-filled
-    fireEvent.click(screen.getByRole('tab', { name: /Email notifications/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Email log/i }));
     const sendManualBtn = await screen.findByRole('button', { name: /Send email manually/i });
     fireEvent.click(sendManualBtn);
 

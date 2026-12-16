@@ -1,5 +1,6 @@
+import { useEventStream } from '../../../hooks/useEventStream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AdminEventPrepTab } from './AdminEventPrepTab';
 import { AdminEventDetailPage } from '../../../pages/admin/AdminEventDetailPage';
@@ -14,6 +15,8 @@ import type {
   PrepTemplateSummaryView,
   UserView,
 } from '../../../types/api';
+
+vi.mock('../../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
 
 function jsonResponse(body: unknown, status = 200) {
   return Promise.resolve(
@@ -255,8 +258,12 @@ describe('AdminEventPrepTab', () => {
     expect(screen.getByText('Confirm venue access')).toBeInTheDocument();
     expect(screen.queryByText('Test HDMI projector')).not.toBeInTheDocument();
 
-    // Clear filters & test assignee filter ("mine")
-    fireEvent.change(screen.getByLabelText(/^Status$/i), { target: { value: 'all' } });
+    fireEvent.click(screen.getByRole('button', { name: /AV & Tech \(1\)/i }));
+    expect(screen.getByText('No matching prep tasks')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('Test HDMI projector')).toBeVisible();
+
+    // Test assignee filter ("mine")
     fireEvent.change(screen.getByLabelText(/^Assignee$/i), { target: { value: 'mine' } });
     expect(screen.getByText('Confirm venue access')).toBeInTheDocument();
     expect(screen.queryByText('Test HDMI projector')).not.toBeInTheDocument();
@@ -370,8 +377,12 @@ describe('AdminEventPrepTab', () => {
       </MemoryRouter>,
     );
 
-    // Apply template from empty state CTA
-    fireEvent.click(await screen.findByRole('button', { name: /Apply Standard AWS Meetup Template/i }));
+    const applyTemplate = await screen.findByRole('button', { name: /Apply Standard AWS Meetup Template/i });
+    expect(screen.getByRole('button', { name: 'Add custom task' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Manage templates' })).toHaveAttribute('href', '/admin/events/prep-templates');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.queryByText('0/0')).not.toBeInTheDocument();
+    fireEvent.click(applyTemplate);
     const applyDialog = await screen.findByRole('dialog');
     expect(await within(applyDialog).findByText('Collect speaker slides')).toBeInTheDocument();
     fireEvent.click(within(applyDialog).getByRole('button', { name: /Apply template/i }));
@@ -409,6 +420,121 @@ describe('AdminEventPrepTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move Collect speaker slides up' }));
     await waitFor(() => expect(reorderBody).toEqual({ task_ids: ['t-b', 't-a', 't-custom'] }));
   });
+
+  it.each([
+    { canManageTemplates: true, eventStatus: 'published' as const },
+    { canManageTemplates: false, eventStatus: 'published' as const },
+    { canManageTemplates: true, eventStatus: 'cancelled' as const },
+    { canManageTemplates: false, eventStatus: 'cancelled' as const },
+  ])('keeps empty checklist actions matched to template permissions and event status (%o)', async ({
+    canManageTemplates, eventStatus,
+  }) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => jsonResponse(makeChecklistResponse([])));
+    render(
+      <MemoryRouter>
+        <AdminEventPrepTab
+          eventId="ev-1"
+          eventStartsAt="2026-08-20T09:00:00Z"
+          eventTimezone="Asia/Ho_Chi_Minh"
+          eventStatus={eventStatus}
+          canManageTemplates={canManageTemplates}
+        />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', {
+      name: 'Internal Event Prep Checklist',
+      level: 2,
+    })).toBeVisible();
+    expect(screen.getByText('No prep tasks yet')).toBeVisible();
+    const manageLink = screen.queryByRole('link', { name: 'Manage templates' });
+    const applyButton = screen.queryByRole('button', { name: 'Apply Standard AWS Meetup Template' });
+    const addButton = screen.queryByRole('button', { name: 'Add custom task' });
+    if (canManageTemplates) {
+      expect(manageLink).toHaveAttribute('href', '/admin/events/prep-templates');
+    } else {
+      expect(manageLink).not.toBeInTheDocument();
+    }
+    if (eventStatus === 'published') {
+      expect(applyButton).toBeVisible();
+      expect(addButton).toBeVisible();
+    } else {
+      expect(applyButton).not.toBeInTheDocument();
+      expect(addButton).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
+  it.each(['POST', 'PATCH'] as const)(
+    'keeps the newer SSE snapshot when the %s response arrives last',
+    async (method) => {
+      const creating = method === 'POST';
+      const original = makeTask();
+      const written = creating
+        ? makeTask({ id: 'task-2', title: 'Set up the projector' })
+        : { ...original, status: 'done' as const };
+      const newer = {
+        ...written,
+        title: creating ? 'Set up the backup projector' : 'Confirm the new room booking',
+        status: creating ? 'done' as const : 'in_progress' as const,
+        updated_at: '2026-08-02T00:00:00Z',
+      };
+      const latest = makeChecklistResponse(creating ? [original, newer] : [newer]);
+      const refreshes: Array<(response: Response) => void> = [];
+      const writes: Array<(response: Response) => void> = [];
+      const onSummaryChange = vi.fn();
+      let loaded = false;
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+        if (init?.method === method) {
+          return new Promise<Response>((resolve) => writes.push(resolve));
+        }
+        if (loaded) return new Promise<Response>((resolve) => refreshes.push(resolve));
+        loaded = true;
+        return Response.json(makeChecklistResponse([original]));
+      });
+      render(
+        <MemoryRouter>
+          <AdminEventPrepTab
+            eventId="ev-1"
+            eventStartsAt="2026-08-20T09:00:00Z"
+            eventStatus="published"
+            onSummaryChange={onSummaryChange}
+          />
+        </MemoryRouter>,
+      );
+
+      const markDone = await screen.findByRole('checkbox', { name: "Mark 'Confirm room booking' as done" });
+      if (creating) {
+        fireEvent.click(screen.getByRole('button', { name: 'Add task' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.change(within(dialog).getByLabelText(/Task title/i), {
+          target: { value: written.title },
+        });
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Add task' }));
+      } else {
+        fireEvent.click(markDone);
+      }
+      await waitFor(() => expect(writes).toHaveLength(1));
+
+      const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+        options.topics.includes('event:ev-1:prep')).pop()![0];
+      await act(async () => stream.onEvent?.([]));
+      expect(refreshes).toHaveLength(1);
+      await act(async () => refreshes[0](Response.json(latest)));
+      expect(screen.getByLabelText('Status for ' + newer.title)).toHaveValue(newer.status);
+      expect(onSummaryChange).toHaveBeenLastCalledWith(latest.summary);
+
+      await act(async () => writes[0](Response.json(written, creating ? { status: 201 } : undefined)));
+      expect(onSummaryChange).toHaveBeenLastCalledWith(latest.summary);
+      expect(screen.queryByText(written.title)).not.toBeInTheDocument();
+      expect(screen.getAllByText(newer.title)).toHaveLength(1);
+      expect(screen.getByLabelText('Status for ' + newer.title)).toHaveValue(newer.status);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+      expect(refreshes).toHaveLength(2);
+      await act(async () => refreshes[1](Response.json(latest)));
+      expect(onSummaryChange).toHaveBeenLastCalledWith(latest.summary);
+    },
+  );
 
   it('controls "Prep checklist" tab visibility by role on AdminEventDetailPage', async () => {
     const mockUseUser = vi.spyOn(adminAuth, 'useSafeAuthUser');
@@ -463,4 +589,59 @@ describe('AdminEventPrepTab', () => {
     expect(await screen.findByText('Internal Event Prep Checklist')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Manage templates/i })).not.toBeInTheDocument();
   });
+});
+
+it('keeps a completed task and summary when a delayed prep refresh returns older data', async () => {
+  setCsrfToken('csrf-prep');
+  const task = makeTask();
+  const otherTask = makeTask({ id: 'task-2', title: 'Confirm catering' });
+  const staleChecklist = makeChecklistResponse([task, otherTask]);
+  const replies: Array<(response: Response) => void> = [];
+  const onSummaryChange = vi.fn();
+  let loaded = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+    if (init?.method === 'PATCH') return Response.json({ ...task, status: 'done' });
+    if (loaded) return new Promise<Response>((resolve) => replies.push(resolve));
+    loaded = true;
+    return Response.json(staleChecklist);
+  });
+  render(
+    <MemoryRouter>
+      <AdminEventPrepTab
+        eventId="ev-1"
+        eventStartsAt="2026-08-20T09:00:00Z"
+        eventStatus="published"
+        onSummaryChange={onSummaryChange}
+      />
+    </MemoryRouter>,
+  );
+  const markDone = await screen.findByRole('checkbox', { name: "Mark 'Confirm room booking' as done" });
+  const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+    options.topics.includes('event:ev-1:prep')).pop()![0];
+  await act(async () => stream.onResync?.({ reason: 'reconnected' }));
+  expect(replies).toHaveLength(1);
+  fireEvent.click(markDone);
+  expect(await screen.findByRole('checkbox', { name: "Mark 'Confirm room booking' as to do" })).toBeChecked();
+  await act(async () => replies[0](Response.json(staleChecklist)));
+  expect(screen.getByRole('progressbar', { name: 'Event prep completion' })).toHaveAttribute('value', '1');
+  expect(onSummaryChange).toHaveBeenLastCalledWith(expect.objectContaining({ done_count: 1 }));
+
+  expect(replies).toHaveLength(2);
+  const changedOtherTask = { ...otherTask, title: 'Confirm updated catering' };
+  const reconciled = makeChecklistResponse([{ ...task, status: 'done' }, changedOtherTask]);
+  await act(async () => replies[1](Response.json(reconciled)));
+  expect(screen.getByText(changedOtherTask.title)).toBeVisible();
+  expect(onSummaryChange).toHaveBeenLastCalledWith(reconciled.summary);
+
+  await act(async () => stream.onEvent?.([]));
+  await act(async () => stream.onResync?.({ reason: 'reconnected' }));
+  expect(replies).toHaveLength(4);
+  const latest = makeChecklistResponse([
+    { ...task, status: 'done', title: 'Newest prep task' },
+    changedOtherTask,
+  ]);
+  await act(async () => replies[3](Response.json(latest)));
+  await act(async () => replies[2](Response.json(staleChecklist)));
+  expect(screen.getByText('Newest prep task')).toBeVisible();
+  expect(onSummaryChange).toHaveBeenLastCalledWith(latest.summary);
 });

@@ -1,9 +1,13 @@
+import { useEventStream } from '../../hooks/useEventStream';
+import { MyStaffEventsPage } from '../../pages/me/MyStaffEventsPage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
+
+vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
 
 const STAFF_EVENT = {
   id: 'ev-staff-1',
@@ -291,3 +295,64 @@ describe('Finding 23: Scoped Event Staff UI', () => {
     await waitFor(() => expect(revokeCalls).toEqual(['st-1']));
   });
 });
+
+
+it.each(['initial search timer', 'assignment revoked'] as const)(
+  'keeps staff pagination valid after the %s',
+  async (scenario) => {
+    const requests: URLSearchParams[] = [];
+    const replies: Array<(response: Response) => void> = [];
+    const response = (page: number, totalPages: number, title: string | null) => Response.json({
+      data: title ? [{ ...STAFF_EVENT, title }] : [],
+      meta: { page, page_size: 20, total_pages: totalPages, total_items: totalPages === 2 ? 21 : 20 },
+    });
+    let revoked = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const params = new URL(String(input), 'https://example.test').searchParams;
+      requests.push(params);
+      const page = Number(params.get('page'));
+      if (revoked && page === 2) return new Promise<Response>((resolve) => replies.push(resolve));
+      return response(page, revoked ? 1 : 2, page === 2 ? 'Final assignment' : 'Remaining assignments');
+    });
+    if (scenario === 'initial search timer') vi.useFakeTimers();
+    try {
+      await act(async () => {
+        render(<MemoryRouter><MyStaffEventsPage /></MemoryRouter>);
+      });
+      expect(screen.getByRole('link', { name: 'Remaining assignments' })).toBeVisible();
+
+      if (scenario === 'assignment revoked') {
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'summit' } });
+        fireEvent.change(screen.getByLabelText('Filter by staff role'), { target: { value: 'check_in_staff' } });
+        await waitFor(() => expect(requests.at(-1)?.get('q')).toBe('summit'));
+        await screen.findByRole('link', { name: 'Remaining assignments' });
+      }
+
+      const [top] = screen.getAllByRole('navigation', { name: 'Pagination' });
+      await act(async () => fireEvent.click(within(top).getByRole('button', { name: 'Next' })));
+      expect(screen.getByRole('link', { name: 'Final assignment' })).toBeVisible();
+
+      if (scenario === 'initial search timer') {
+        await act(async () => vi.advanceTimersByTimeAsync(250));
+        expect(screen.getByRole('link', { name: 'Final assignment' })).toBeVisible();
+        expect(top).toHaveTextContent('Page 2 of 2');
+        return;
+      }
+
+      revoked = true;
+      const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+        options.topics.includes('me:staff')).pop()![0];
+      await act(async () => stream.onResync?.({ reason: 'reconnected' }));
+      expect(replies).toHaveLength(1);
+      await act(async () => replies[0](response(2, 1, null)));
+      expect(await screen.findByRole('link', { name: 'Remaining assignments' })).toBeVisible();
+      expect(requests.at(-1)?.get('page')).toBe('1');
+      expect(requests.at(-1)?.get('q')).toBe('summit');
+      expect(requests.at(-1)?.get('staff_role')).toBe('check_in_staff');
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  },
+);
