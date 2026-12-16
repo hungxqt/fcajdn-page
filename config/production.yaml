@@ -547,4 +547,4 @@ settings:
     max_stream_lifetime_seconds: 600
     max_total_connections: 1000
     max_connections_per_user: 6
-    max_connections_per_ip: 12
+    max_connections_per_ip: 200

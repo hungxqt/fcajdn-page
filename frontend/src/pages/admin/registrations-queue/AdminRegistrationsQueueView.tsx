@@ -17,6 +17,7 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     showSelection,
     effectiveSelectedIds,
     singleEventSummary,
+    liveBatchEvent,
     mixedEvents,
     selectedEventIds,
     canBatchApprove,
@@ -130,13 +131,13 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
       ) : null}
 
       <BatchReviewModal
-        open={Boolean(batchDecision && singleEventSummary)}
+        open={Boolean(batchDecision && liveBatchEvent)}
         decision={batchDecision ?? 'approve'}
-        eventId={singleEventSummary?.id ?? ''}
-        eventTitle={singleEventSummary?.title ?? ''}
+        eventId={liveBatchEvent?.id ?? ''}
+        eventTitle={liveBatchEvent?.title ?? ''}
         registrationIds={effectiveSelectedIds}
-        capacity={singleEventSummary?.capacity}
-        generalRegisteredCount={singleEventSummary?.registered_count}
+        capacity={liveBatchEvent?.capacity}
+        generalRegisteredCount={liveBatchEvent?.registered_count}
         onClose={() => setBatchDecision(null)}
         onSuccess={(res) => void handleBatchSuccess(res)}
         onConflictRefresh={() => void load()}

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
-import { useEventStream } from '../../../hooks/useEventStream';
+import { useEventStreamSubscriptions } from '../../../hooks/useEventStream';
+import { useRefreshCoordinator } from '../../../hooks/useRefreshCoordinator';
 import { apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
@@ -84,10 +85,29 @@ export function useAdminRegistrationsQueue() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [batchDecision, setBatchDecision] = useState<BatchReviewDecision | null>(null);
+  const [batchSession, setBatchSession] = useState<{
+    decision: BatchReviewDecision;
+    event: QueueEvent;
+  } | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const reqIdRef = useRef(0);
+  const coordinator = useRefreshCoordinator();
+  const queueQueryKey = JSON.stringify([
+    eventIdParam,
+    status,
+    staleFilterActive,
+    staleHoursValid,
+    qParam,
+    occupation,
+    experienceBand,
+    hasLinks,
+    sort,
+    page,
+  ]);
+  const activeQueueKeyRef = useRef(queueQueryKey);
+  useEffect(() => {
+    activeQueueKeyRef.current = queueQueryKey;
+  }, [queueQueryKey]);
   const resultRef = useRef(result);
   useEffect(() => {
     resultRef.current = result;
@@ -152,34 +172,53 @@ export function useAdminRegistrationsQueue() {
     return () => window.clearTimeout(timer);
   }, [searchInput, qParam, searchParams, setSearchParams]);
 
+  const buildQueueQuery = useCallback(
+    () => ({
+      ...(eventIdParam ? { event_id: eventIdParam } : {}),
+      status,
+      ...(staleFilterActive && staleHoursValid !== null
+        ? { stale_hours: staleHoursValid }
+        : {}),
+      ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
+      ...(occupation ? { occupation_status: occupation } : {}),
+      ...(experienceBand ? { cloud_experience_band: experienceBand } : {}),
+      ...(hasLinks ? { has_links: hasLinks } : {}),
+      sort,
+      page,
+      page_size: 20,
+    }),
+    [
+      eventIdParam,
+      status,
+      staleFilterActive,
+      staleHoursValid,
+      qParam,
+      occupation,
+      experienceBand,
+      hasLinks,
+      sort,
+      page,
+    ],
+  );
+
   const load = useCallback(async () => {
-    const reqId = ++reqIdRef.current;
+    const targetQueryKey = queueQueryKey;
+    const query = buildQueueQuery();
+    const handle = coordinator.beginNormal();
     await Promise.resolve();
-    if (reqId !== reqIdRef.current) return;
+    if (!handle.isCurrent() || activeQueueKeyRef.current !== targetQueryKey) {
+      handle.finish();
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     let redirected = false;
     try {
       const response = await apiFetch<AdminRegistrationListResponse>(
         '/api/v1/admin/registrations',
-        {
-          query: {
-            ...(eventIdParam ? { event_id: eventIdParam } : {}),
-            status,
-            ...(staleFilterActive && staleHoursValid !== null
-              ? { stale_hours: staleHoursValid }
-              : {}),
-            ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
-            ...(occupation ? { occupation_status: occupation } : {}),
-            ...(experienceBand ? { cloud_experience_band: experienceBand } : {}),
-            ...(hasLinks ? { has_links: hasLinks } : {}),
-            sort,
-            page,
-            page_size: 20,
-          },
-        },
+        { query, signal: handle.signal },
       );
-      if (reqId !== reqIdRef.current) return;
+      if (!handle.isCurrent() || activeQueueKeyRef.current !== targetQueryKey) return;
       const { total_items, total_pages } = response.meta;
       if (!response.data.length && total_items > 0 && total_pages > 0 && page > total_pages) {
         const position = takeQueuePosition(key, search, state, navigationType === 'POP');
@@ -195,91 +234,81 @@ export function useAdminRegistrationsQueue() {
       setResult(response);
       setNowMs(Date.now());
     } catch (err) {
-      if (reqId === reqIdRef.current) setLoadError(getFriendlyErrorMessage(err));
+      if (!(err instanceof DOMException && err.name === 'AbortError') && handle.isCurrent()) {
+        setLoadError(getFriendlyErrorMessage(err));
+      }
     } finally {
-      if (!redirected && reqId === reqIdRef.current) setLoading(false);
+      const shouldClear = !redirected && handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setLoading(false);
     }
   }, [
-    eventIdParam,
-    status,
-    staleFilterActive,
-    staleHoursValid,
-    qParam,
-    occupation,
-    experienceBand,
-    hasLinks,
-    sort,
-    page,
+    buildQueueQuery,
+    coordinator,
     key,
-    search,
-    state,
     navigationType,
+    page,
+    queueQueryKey,
+    search,
+    setLoadError,
+    setLoading,
+    setNowMs,
+    setResult,
     setSearchParams,
+    state,
   ]);
 
   useEffect(() => {
     Promise.resolve().then(() => void load());
-    return () => { reqIdRef.current += 1; };
   }, [load]);
 
-  const reloadSilent = useCallback(async () => {
+  const reloadSilent = async () => {
     if (!resultRef.current) {
       await load();
       return;
     }
-    const reqId = ++reqIdRef.current;
-    try {
-      const response = await apiFetch<AdminRegistrationListResponse>(
-        '/api/v1/admin/registrations',
-        {
-          query: {
-            ...(eventIdParam ? { event_id: eventIdParam } : {}),
-            status,
-            ...(staleFilterActive && staleHoursValid !== null
-              ? { stale_hours: staleHoursValid }
-              : {}),
-            ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
-            ...(occupation ? { occupation_status: occupation } : {}),
-            ...(experienceBand ? { cloud_experience_band: experienceBand } : {}),
-            ...(hasLinks ? { has_links: hasLinks } : {}),
-            sort,
-            page,
-            page_size: 20,
-          },
-        },
-      );
-      if (reqId !== reqIdRef.current) return;
-      setResult(response);
-      setNowMs(Date.now());
-      setLoadError(null);
-    } catch {
-      // Non-blocking background sync preserves filters, pagination, and bulk selection.
-    }
-  }, [
-    eventIdParam,
-    experienceBand,
-    hasLinks,
-    load,
-    occupation,
-    page,
-    qParam,
-    sort,
-    staleFilterActive,
-    staleHoursValid,
-    status,
-  ]);
+    const targetQueryKey = queueQueryKey;
+    const query = buildQueueQuery();
+    const scopedEventId = eventIdParam;
+    coordinator.requestSilent(async (handle) => {
+      try {
+        const response = await apiFetch<AdminRegistrationListResponse>(
+          '/api/v1/admin/registrations',
+          { query, signal: handle.signal },
+        );
+        if (!handle.isCurrent() || activeQueueKeyRef.current !== targetQueryKey) return;
+        setResult(response);
+        setNowMs(Date.now());
+        setLoadError(null);
+        if (scopedEventId && !response.data.some((item) => item.event.id === scopedEventId)) {
+          apiFetch<QueueEvent>(`/api/v1/admin/events/${encodeURIComponent(scopedEventId)}`, {
+            signal: handle.signal,
+          })
+            .then((event) => {
+              if (handle.isCurrent()) setEventDetail(event);
+            })
+            .catch(() => {
+              // Ignore non-blocking event header refresh error.
+            });
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        // Non-blocking background sync preserves filters, pagination, and bulk selection.
+      }
+    });
+  };
 
-  useEventStream({
-    module: 'realtime.review_queue',
-    topics: ['admin:registrations', ...(eventIdParam ? [`event:${eventIdParam}:registrations`] : [])],
-    onEvent: () => void reloadSilent(),
-    onResync: () => void reloadSilent(),
-  });
-
-  useEventStream({
-    module: 'realtime.event_details',
-    topics: eventIdParam ? [`event:${eventIdParam}:detail`] : [],
-    enabled: Boolean(eventIdParam),
+  useEventStreamSubscriptions({
+    subscriptions: eventIdParam
+      ? [
+          { module: 'realtime.review_queue', topics: [`event:${eventIdParam}:registrations`] },
+          { module: 'realtime.event_details', topics: [`event:${eventIdParam}:detail`] },
+          { module: 'realtime.checkin', topics: [`event:${eventIdParam}:checkins`] },
+        ]
+      : [
+          { module: 'realtime.review_queue', topics: ['admin:registrations'] },
+          { module: 'realtime.checkin', topics: [], prefixTopics: ['event:'] },
+        ],
     onEvent: () => void reloadSilent(),
     onResync: () => void reloadSilent(),
   });
@@ -322,6 +351,24 @@ export function useAdminRegistrationsQueue() {
     [selectedIds, selectableById, showSelection],
   );
 
+  const [prevResult, setPrevResult] = useState(result);
+  if (result !== prevResult) {
+    setPrevResult(result);
+    if (selectedIds.length > 0) {
+      const prunedCount = selectedIds.length - effectiveSelectedIds.length;
+      if (prunedCount > 0) {
+        setSelectedIds(effectiveSelectedIds);
+        if (batchSession === null) {
+          setSelectionNotice(
+            prunedCount === 1
+              ? '1 selected application is no longer eligible and was removed from your selection.'
+              : `${prunedCount} selected applications are no longer eligible and were removed from your selection.`,
+          );
+        }
+      }
+    }
+  }
+
   const selectedRows = useMemo(
     () =>
       effectiveSelectedIds
@@ -338,6 +385,20 @@ export function useAdminRegistrationsQueue() {
   const mixedEvents = selectedEventIds.length > 1;
   const singleEventSummary =
     selectedEventIds.length === 1 ? selectedRows[0]?.event ?? null : null;
+  const batchDecision = batchSession?.decision ?? null;
+  const setBatchDecision = (next: BatchReviewDecision | null) => {
+    if (next === null) {
+      setBatchSession(null);
+      return;
+    }
+    if (!singleEventSummary || effectiveSelectedIds.length === 0) return;
+    setBatchSession({ decision: next, event: singleEventSummary });
+  };
+  const liveBatchEvent = batchSession
+    ? (result?.data.find((item) => item.event.id === batchSession.event.id)?.event ??
+      (selectedEvent?.id === batchSession.event.id ? selectedEvent : null) ??
+      batchSession.event)
+    : null;
   const canBatchApprove =
     singleEventSummary !== null && selectedRows.every((item) => item.review.can_approve);
   const canBatchReject =
@@ -354,17 +415,24 @@ export function useAdminRegistrationsQueue() {
 
   const setRowSelected = (id: string, checked: boolean) => {
     if (!checked) {
-      setSelectedIds(effectiveSelectedIds.filter((item) => item !== id));
+      setSelectedIds((prev) => prev.filter((item) => item !== id && selectableById.has(item)));
       setSelectionNotice(null);
       return;
     }
-    if (!selectableById.has(id) || effectiveSelectedIds.includes(id)) return;
+    if (!selectableById.has(id)) return;
     if (effectiveSelectedIds.length >= MAX_BATCH_REVIEW) {
       setSelectionNotice(`Each batch review supports at most ${MAX_BATCH_REVIEW} applications.`);
       return;
     }
-    setSelectedIds([...effectiveSelectedIds, id]);
     setSelectionNotice(null);
+    setSelectedIds((prev) => {
+      const filtered = prev.filter((item) => selectableById.has(item));
+      if (filtered.includes(id)) return filtered;
+      if (filtered.length >= MAX_BATCH_REVIEW) {
+        return filtered;
+      }
+      return [...filtered, id];
+    });
   };
 
   const setSelectAllVisible = (checked: boolean) => {
@@ -383,7 +451,7 @@ export function useAdminRegistrationsQueue() {
   };
 
   const handleBatchSuccess = async (res: BatchReviewRegistrationsView) => {
-    setBatchDecision(null);
+    setBatchSession(null);
     clearSelection();
     if (res.decision === 'approve') {
       const alreadyNote =
@@ -402,7 +470,9 @@ export function useAdminRegistrationsQueue() {
         `Batch rejected ${res.rejected_count}/${res.processed_count} applications${alreadyNote}.`,
       );
     }
-    await load();
+    await coordinator.runMutation(async () => {
+      await load();
+    });
   };
 
   return {
@@ -418,6 +488,8 @@ export function useAdminRegistrationsQueue() {
     selectedEventIds,
     mixedEvents,
     singleEventSummary,
+    batchSession,
+    liveBatchEvent,
     canBatchApprove,
     canBatchReject,
     allVisibleSelected,

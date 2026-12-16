@@ -437,7 +437,9 @@ server {
         proxy_cache_bypass 1;
         gzip off;
         proxy_http_version 1.1;
-        proxy_set_header Connection "";
+        # Inherit server-level `proxy_set_header` directives (including `Connection ""`, `Host`,
+        # `X-Forwarded-For $remote_addr`, `X-Real-IP`, `X-Forwarded-Proto`, `X-Request-Id`).
+        # Defining any `proxy_set_header` inside this location would drop all server-level headers.
         proxy_read_timeout 3600s;
         proxy_send_timeout 60s;
         add_header Strict-Transport-Security "max-age=15552000; includeSubDomains" always;

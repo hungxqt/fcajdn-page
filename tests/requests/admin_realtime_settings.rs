@@ -122,17 +122,22 @@ async fn public_config_and_admin_realtime_flags_rbac_persistence_and_audit() {
         .await;
         let unverified_session = create_session_for_user(&ctx, &unverified_admin).await;
 
-        // 1. Public config works anonymously, returns no-store, and omits admin metadata.
+        // 1. Public config works anonymously, defaults to disabled on fresh boot, returns no-store, and omits admin metadata.
         let pub_res = request.get("/api/v1/config/realtime").await;
         assert_eq!(pub_res.status_code(), 200, "{}", pub_res.text());
         assert_eq!(pub_res.header(CACHE_CONTROL).to_str().unwrap(), "no-store");
         let pub_json = json_body(&pub_res.text());
-        assert_eq!(pub_json["enabled"], true);
+        assert_eq!(pub_json["enabled"], false);
         let pub_obj = pub_json.as_object().unwrap();
         let mut keys: Vec<&str> = pub_obj.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, vec!["enabled", "modules", "version"]);
         assert_eq!(pub_json["modules"].as_object().unwrap().len(), 14);
+        assert!(pub_json["modules"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|v| v == &json!(false)));
 
         // 2. RBAC enforcement on admin endpoints.
         assert_eq!(
@@ -186,7 +191,7 @@ async fn public_config_and_admin_realtime_flags_rbac_persistence_and_audit() {
         assert_eq!(bad_key.status_code(), 400, "{}", bad_key.text());
         assert_eq!(json_body(&bad_key.text())["error"], "validation_failed");
 
-        // 4. Initial GET returns all 14 enabled modules.
+        // 4. Initial GET returns `enabled = false` with 0 effective enabled modules (while all 14 raw module toggles remain true).
         let get_admin = request
             .get("/api/v1/admin/settings/realtime")
             .with_session(&admin_session)
@@ -197,10 +202,27 @@ async fn public_config_and_admin_realtime_flags_rbac_persistence_and_audit() {
             "no-store"
         );
         let initial_view = json_body(&get_admin.text());
-        assert_eq!(initial_view["enabled"], true);
-        assert_eq!(initial_view["enabled_module_count"], 14);
-        assert_eq!(initial_view["disabled_module_count"], 0);
+        assert_eq!(initial_view["enabled"], false);
+        assert_eq!(initial_view["enabled_module_count"], 0);
+        assert_eq!(initial_view["disabled_module_count"], 14);
         assert_eq!(initial_view["modules"].as_array().unwrap().len(), 14);
+        assert!(initial_view["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["enabled"] == true && m["effective_enabled"] == false));
+
+        // 4b. Admin enables global realtime -> all 14 modules become effective.
+        let enable_res = request
+            .patch("/api/v1/admin/settings/realtime")
+            .with_session(&admin_session)
+            .json(&json!({ "enabled": true }))
+            .await;
+        assert_eq!(enable_res.status_code(), 200, "{}", enable_res.text());
+        let enabled_view = json_body(&enable_res.text());
+        assert_eq!(enabled_view["enabled"], true);
+        assert_eq!(enabled_view["enabled_module_count"], 14);
+        assert_eq!(enabled_view["disabled_module_count"], 0);
 
         // 5. Disable `realtime.live_qa` -> persists to Postgres, increments version, logs audit.
         let patch_res = request
@@ -233,7 +255,7 @@ async fn public_config_and_admin_realtime_flags_rbac_persistence_and_audit() {
             .await;
         assert_eq!(audit_res.status_code(), 200, "{}", audit_res.text());
         let audits = json_body(&audit_res.text());
-        assert_eq!(audits["data"].as_array().unwrap().len(), 1, "{audits}");
+        assert_eq!(audits["data"].as_array().unwrap().len(), 2, "{audits}");
         assert_eq!(
             audits["data"][0]["action"],
             "policy.realtime_feature_flags_updated"
@@ -257,6 +279,16 @@ async fn global_disable_closes_streams_returns_503_and_keeps_rest_functional() {
     let user_session = login(&server, &user.email, TEST_PASSWORD).await;
 
     let event_pid = insert_event(ctx, admin.id, "published", &[]).await;
+
+    // Fresh boot refuses SSE with 503 `realtime_disabled` until an Admin enables realtime.
+    let initial_sse = open_sse(&client, addr, None).await;
+    assert_eq!(initial_sse.status().as_u16(), 503);
+    let enable_res = server
+        .patch("/api/v1/admin/settings/realtime")
+        .with_session(&admin_session)
+        .json(&json!({ "enabled": true }))
+        .await;
+    assert_eq!(enable_res.status_code(), 200, "{}", enable_res.text());
 
     // Two concurrent clients open live SSE streams.
     let mut guest_resp = open_sse(&client, addr, None).await;
@@ -368,6 +400,12 @@ async fn module_flag_suppression_and_reenable_propagates_live() {
 
     let admin = create_admin(ctx, "rt-mod-admin@example.test").await;
     let admin_session = login(&server, &admin.email, TEST_PASSWORD).await;
+    let enable_res = server
+        .patch("/api/v1/admin/settings/realtime")
+        .with_session(&admin_session)
+        .json(&json!({ "enabled": true }))
+        .await;
+    assert_eq!(enable_res.status_code(), 200, "{}", enable_res.text());
     let ev_pid_str = insert_event(ctx, admin.id, "published", &[]).await;
     let ev = row(ctx, &ev_pid_str).await;
 

@@ -6,6 +6,21 @@ import type {
   RealtimeWireEvent,
 } from '../lib/realtimeApi';
 
+export interface EventStreamSubscriptionSpec {
+  module: RealtimeModuleKey;
+  topics: string[];
+  prefixTopics?: string[];
+  enabled?: boolean;
+}
+
+export interface UseEventStreamSubscriptionsOptions {
+  subscriptions: EventStreamSubscriptionSpec[];
+  enabled?: boolean;
+  debounceMs?: number;
+  onEvent: (events: RealtimeWireEvent[]) => void;
+  onResync?: (resync: RealtimeResyncEvent) => void;
+}
+
 export interface UseEventStreamOptions {
   module: RealtimeModuleKey;
   topics: string[];
@@ -16,17 +31,18 @@ export interface UseEventStreamOptions {
   onResync?: (resync: RealtimeResyncEvent) => void;
 }
 
-export function useEventStream({
-  module,
-  topics,
-  prefixTopics,
+/**
+ * Subscribes a single data source to one or more SSE modules/topics while coalescing
+ * cross-module invalidation bursts and synchronous `onResync` broadcasts into one callback.
+ */
+export function useEventStreamSubscriptions({
+  subscriptions,
   enabled = true,
   debounceMs = 250,
   onEvent,
   onResync,
-}: UseEventStreamOptions): void {
+}: UseEventStreamSubscriptionsOptions): void {
   const { isModuleEnabled, subscribe } = useRealtime();
-  const moduleEnabled = isModuleEnabled(module);
 
   const onEventRef = useRef(onEvent);
   const onResyncRef = useRef(onResync);
@@ -39,58 +55,103 @@ export function useEventStream({
     onResyncRef.current = onResync;
   }, [onResync]);
 
-  const topicsKey = useMemo(() => topics.join('\n'), [topics]);
-  const prefixKey = useMemo(() => (prefixTopics ?? []).join('\n'), [prefixTopics]);
+  const activeSpecs = subscriptions
+    .filter((sub) => (sub.enabled ?? true) && isModuleEnabled(sub.module))
+    .map((sub) => ({
+      module: sub.module,
+      topics: sub.topics,
+      prefixTopics: sub.prefixTopics ?? [],
+    }))
+    .filter((sub) => sub.topics.length > 0 || sub.prefixTopics.length > 0);
+
+  const specsKey = JSON.stringify(activeSpecs);
 
   useEffect(() => {
-    if (!enabled || !moduleEnabled) return;
-    const topicList = topicsKey.length > 0 ? topicsKey.split('\n') : [];
-    const prefixList = prefixKey.length > 0 ? prefixKey.split('\n') : [];
-    if (topicList.length === 0 && prefixList.length === 0) return;
+    if (!enabled || !specsKey || specsKey === '[]') return;
+    const parsedSpecs = JSON.parse(specsKey) as Array<{
+      module: RealtimeModuleKey;
+      topics: string[];
+      prefixTopics: string[];
+    }>;
+    if (parsedSpecs.length === 0) return;
 
     let buffer: RealtimeWireEvent[] = [];
     let flushTimer: number | null = null;
+    let resyncEmittedThisTick = false;
+    let disposed = false;
 
     const flush = () => {
       flushTimer = null;
-      if (buffer.length === 0) return;
+      if (disposed || buffer.length === 0) return;
       const batch = buffer;
       buffer = [];
       onEventRef.current(batch);
     };
 
-    const unsubscribe = subscribe({
-      module,
-      topics: topicList,
-      prefixTopics: prefixList,
-      onInvalidate: (event) => {
-        buffer.push(event);
-        if (debounceMs <= 0) {
-          flush();
-          return;
-        }
-        if (flushTimer !== null) {
-          window.clearTimeout(flushTimer);
-        }
-        flushTimer = window.setTimeout(flush, debounceMs);
-      },
-      onResync: (resync) => {
-        if (flushTimer !== null) {
-          window.clearTimeout(flushTimer);
-          flushTimer = null;
-        }
-        buffer = [];
-        onResyncRef.current?.(resync);
-      },
-    });
+    const unsubscribers = parsedSpecs.map((spec) =>
+      subscribe({
+        module: spec.module,
+        topics: spec.topics,
+        prefixTopics: spec.prefixTopics,
+        onInvalidate: (event) => {
+          buffer.push(event);
+          if (debounceMs <= 0) {
+            flush();
+            return;
+          }
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+          }
+          flushTimer = window.setTimeout(flush, debounceMs);
+        },
+        onResync: (resync) => {
+          if (flushTimer !== null) {
+            window.clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          buffer = [];
+          if (resyncEmittedThisTick || disposed) return;
+          resyncEmittedThisTick = true;
+          Promise.resolve().then(() => {
+            resyncEmittedThisTick = false;
+          });
+          onResyncRef.current?.(resync);
+        },
+      }),
+    );
 
     return () => {
-      unsubscribe();
+      disposed = true;
+      for (const unsub of unsubscribers) {
+        unsub();
+      }
       if (flushTimer !== null) {
         window.clearTimeout(flushTimer);
         flushTimer = null;
       }
       buffer = [];
     };
-  }, [enabled, moduleEnabled, module, topicsKey, prefixKey, debounceMs, subscribe]);
+  }, [enabled, specsKey, debounceMs, subscribe]);
+}
+
+export function useEventStream({
+  module,
+  topics,
+  prefixTopics,
+  enabled = true,
+  debounceMs = 250,
+  onEvent,
+  onResync,
+}: UseEventStreamOptions): void {
+  const subscriptions = useMemo(
+    () => [{ module, topics, prefixTopics }],
+    [module, topics, prefixTopics],
+  );
+  useEventStreamSubscriptions({
+    subscriptions,
+    enabled,
+    debounceMs,
+    onEvent,
+    onResync,
+  });
 }

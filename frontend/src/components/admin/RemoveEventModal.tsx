@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type RefObject } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -18,6 +18,9 @@ export function RemoveEventModal({
   event,
   busy,
   error,
+  staleNotice,
+  confirmDisabled = false,
+  fallbackFocusRef,
   onClose,
   onConfirm,
 }: {
@@ -25,6 +28,9 @@ export function RemoveEventModal({
   event: RemovableEvent | null;
   busy: boolean;
   error?: string | null;
+  staleNotice?: string | null;
+  confirmDisabled?: boolean;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -55,6 +61,7 @@ export function RemoveEventModal({
       title="Remove event"
       onClose={() => !busy && onClose()}
       initialFocusRef={keepBtnRef}
+      fallbackFocusRef={fallbackFocusRef}
       footer={
         <>
           <Button
@@ -65,13 +72,14 @@ export function RemoveEventModal({
           >
             Keep event
           </Button>
-          <Button variant="destructive" loading={busy} onClick={onConfirm}>
+          <Button variant="destructive" loading={busy} disabled={busy || confirmDisabled} onClick={onConfirm}>
             Remove permanently
           </Button>
         </>
       }
     >
       <div className="ui-flex-col ui-gap-3">
+        {staleNotice ? <Alert tone="warning">{staleNotice}</Alert> : null}
         {error ? <Alert tone="destructive">{error}</Alert> : null}
 
         <p className="text-text-muted m-0">

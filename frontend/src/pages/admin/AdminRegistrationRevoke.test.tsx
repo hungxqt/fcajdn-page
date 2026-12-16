@@ -65,7 +65,7 @@ describe('admin revoke of a registered attendee', () => {
     fireEvent.change(within(dialog).getByLabelText(/Revocation reason/), { target: { value: 'No longer eligible' } });
     fireEvent.click(confirmButton);
     await waitFor(() => expect(calls.some((call) => call.url.endsWith('/revoke') && call.method === 'POST')).toBe(true));
-    expect(JSON.parse(calls.find((call) => call.url.endsWith('/revoke'))!.body!)).toEqual({ review_note: 'No longer eligible' });
+    expect(JSON.parse(calls.find((call) => call.url.endsWith('/revoke'))!.body!)).toEqual({ review_note: 'No longer eligible', expected_status: 'registered' });
     expect(await screen.findByText(/Attendance revoked/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revoke attendance' })).not.toBeInTheDocument();
   });

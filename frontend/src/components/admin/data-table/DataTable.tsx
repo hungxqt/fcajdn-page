@@ -25,6 +25,10 @@ interface SelectionCellContextValue {
   getGroup: (row: RowData) => string | undefined;
   toggle: (row: RowData, checked: boolean) => void;
   isSelected: (row: RowData) => boolean;
+  showSelectAll: boolean;
+  selectAllChecked?: boolean | 'indeterminate';
+  selectAllLabel: string;
+  onSelectAll?: (checked: boolean) => void;
 }
 
 const SelectionCellContext = createContext<SelectionCellContextValue>({
@@ -33,7 +37,36 @@ const SelectionCellContext = createContext<SelectionCellContextValue>({
   getGroup: () => undefined,
   toggle: () => undefined,
   isSelected: () => false,
+  showSelectAll: true,
+  selectAllChecked: undefined,
+  selectAllLabel: 'Select all rows on this page',
+  onSelectAll: undefined,
 });
+
+function SelectionHeader({
+  allSelected,
+  someSelected,
+  onToggleFallback,
+}: {
+  allSelected: boolean;
+  someSelected: boolean;
+  onToggleFallback: (next: boolean) => void;
+}) {
+  const context = useContext(SelectionCellContext);
+  if (!context.showSelectAll) return null;
+  const checked =
+    context.selectAllChecked ?? (allSelected ? true : someSelected ? 'indeterminate' : false);
+  return (
+    <Checkbox
+      className="ui-touch-target"
+      aria-label={context.selectAllLabel}
+      checked={checked}
+      onCheckedChange={(next) =>
+        context.onSelectAll ? context.onSelectAll(Boolean(next)) : onToggleFallback(Boolean(next))
+      }
+    />
+  );
+}
 
 function SelectionCell({ row, index, tableAllowsSelection, onClick }: { row: RowData; index: number; tableAllowsSelection: boolean; onClick: (event: MouseEvent) => void }) {
   const context = useContext(SelectionCellContext);
@@ -118,14 +151,13 @@ export function DataTable<TData extends RowData>({
     return [
       {
         id: 'select',
-        header: ({ table }) => showSelectAll ? (
-          <Checkbox
-            className="ui-touch-target"
-            aria-label={selectAllLabel}
-            checked={selectAllChecked ?? (table.getIsAllPageRowsSelected() ? true : table.getIsSomePageRowsSelected() ? 'indeterminate' : false)}
-            onCheckedChange={(checked) => onSelectAll ? onSelectAll(Boolean(checked)) : table.toggleAllPageRowsSelected(Boolean(checked))}
+        header: ({ table }) => (
+          <SelectionHeader
+            allSelected={table.getIsAllPageRowsSelected()}
+            someSelected={table.getIsSomePageRowsSelected()}
+            onToggleFallback={(next) => table.toggleAllPageRowsSelected(next)}
           />
-        ) : null,
+        ),
         cell: ({ row }) => (
           <SelectionCell
             row={row.original}
@@ -138,7 +170,7 @@ export function DataTable<TData extends RowData>({
       },
       ...columns,
     ];
-  }, [columns, enableSelection, onSelectAll, selectAllChecked, selectAllLabel, showSelectAll]);
+  }, [columns, enableSelection]);
 
   const table = useReactTable({
     data,
@@ -183,7 +215,11 @@ export function DataTable<TData extends RowData>({
       onSelectionChange?.(next);
       onRowSelectionToggle?.(row as TData, checked);
     },
-  }), [activeSelection, canSelectRow, getRowId, getSelectionLabel, onRowSelectionToggle, onSelectionChange, selectedGroupValue, selectionGroupKey]);
+    showSelectAll,
+    selectAllChecked,
+    selectAllLabel,
+    onSelectAll,
+  }), [activeSelection, canSelectRow, getRowId, getSelectionLabel, onRowSelectionToggle, onSelectAll, onSelectionChange, selectAllChecked, selectAllLabel, selectedGroupValue, selectionGroupKey, showSelectAll]);
 
   const pagination = (label: string) => meta && onPageChange ? (
     <nav className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3" aria-label={label}>

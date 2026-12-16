@@ -12,7 +12,10 @@ use event_platform::{
     authz::EventStaffRole,
     services::{
         begin_locking_tx,
-        realtime::{self, hub::ReplayResult, EventAudience, RealtimeHub, RealtimeModule},
+        realtime::{
+            self, hub::ReplayResult, EventAudience, RealtimeFeatureConfig, RealtimeHub,
+            RealtimeModule,
+        },
     },
     settings::{AppSettings, RealtimeSettings},
 };
@@ -22,8 +25,8 @@ use serial_test::serial;
 use tokio::time::{sleep, timeout};
 
 use crate::support::{
-    app_server, create_admin, create_session_for_user, create_user, insert_event, login, row,
-    TestRequestSessionExt, TestSession, TEST_PASSWORD,
+    app_server, create_admin, create_session_for_user, create_user, execute, insert_event, login,
+    row, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -194,6 +197,16 @@ async fn open_sse(
     session: Option<&TestSession>,
     last_event_id: Option<u64>,
 ) -> reqwest::Response {
+    open_sse_with_ip(client, addr, session, last_event_id, None).await
+}
+
+async fn open_sse_with_ip(
+    client: &reqwest::Client,
+    addr: SocketAddr,
+    session: Option<&TestSession>,
+    last_event_id: Option<u64>,
+    x_forwarded_for: Option<&str>,
+) -> reqwest::Response {
     let mut req = client.get(format!("http://{addr}/api/v1/events/stream"));
     if let Some(s) = session {
         req = req.header("cookie", s.cookie_value());
@@ -201,7 +214,25 @@ async fn open_sse(
     if let Some(id) = last_event_id {
         req = req.header("Last-Event-ID", id.to_string());
     }
+    if let Some(xff) = x_forwarded_for {
+        req = req.header("X-Forwarded-For", xff);
+    }
     req.send().await.expect("GET /api/v1/events/stream")
+}
+
+async fn enable_global_realtime(ctx: &AppContext) {
+    execute(
+        ctx,
+        "UPDATE system_feature_flags SET enabled = TRUE WHERE key = 'realtime.enabled'",
+        vec![],
+    )
+    .await;
+    ctx.shared_store
+        .get::<Arc<RealtimeFeatureConfig>>()
+        .expect("RealtimeFeatureConfig")
+        .reload_from_db(&ctx.db)
+        .await
+        .expect("reload realtime config");
 }
 
 fn hub_latest_version(ctx: &AppContext) -> u64 {
@@ -220,6 +251,7 @@ fn hub_latest_version(ctx: &AppContext) -> u64 {
 async fn sse_post_commit_headers_and_rollback_silence() {
     let boot = boot_test::<App>().await.expect("boot_test");
     let ctx = &boot.app_context;
+    enable_global_realtime(ctx).await;
     let server = app_server(&boot);
     let (addr, srv) = spawn_http_router(&boot).await;
     let client = reqwest::Client::new();
@@ -334,6 +366,7 @@ async fn sse_post_commit_headers_and_rollback_silence() {
 async fn sse_enforces_audience_isolation_and_kiosk_lock_scoping() {
     let boot = boot_test::<App>().await.expect("boot_test");
     let ctx = &boot.app_context;
+    enable_global_realtime(ctx).await;
     let server = app_server(&boot);
     let (addr, srv) = spawn_http_router(&boot).await;
     let client = reqwest::Client::new();
@@ -527,6 +560,7 @@ async fn sse_enforces_audience_isolation_and_kiosk_lock_scoping() {
 async fn sse_connection_limits_and_disconnect_cleanup() {
     let boot = boot_test::<App>().await.expect("boot_test");
     let ctx = &boot.app_context;
+    enable_global_realtime(ctx).await;
     let server = app_server(&boot);
 
     let hub = Arc::new(RealtimeHub::new(&RealtimeSettings {
@@ -603,6 +637,7 @@ async fn sse_connection_limits_and_disconnect_cleanup() {
 async fn sse_heartbeat_replay_lag_and_session_invalidation() {
     let boot = boot_test::<App>().await.expect("boot_test");
     let ctx = &boot.app_context;
+    enable_global_realtime(ctx).await;
     let server = app_server(&boot);
 
     let mut custom_settings = (*AppSettings::get(ctx).expect("settings")).clone();
@@ -712,4 +747,141 @@ async fn sse_heartbeat_replay_lag_and_session_invalidation() {
     );
 
     srv.abort();
+}
+
+#[tokio::test]
+#[serial]
+async fn sse_defaults_to_disabled_until_admin_enables_flag() {
+    let boot = boot_test::<App>().await.expect("boot_test");
+    let ctx = &boot.app_context;
+    let server = app_server(&boot);
+    let (addr, srv) = spawn_http_router(&boot).await;
+    let client = reqwest::Client::new();
+
+    let cfg_res = server.get("/api/v1/config/realtime").await;
+    assert_eq!(cfg_res.status_code(), 200);
+    let cfg_json: Value = serde_json::from_str(&cfg_res.text()).unwrap();
+    assert_eq!(cfg_json["enabled"], false);
+
+    let sse_res = open_sse(&client, addr, None, None).await;
+    assert_eq!(sse_res.status().as_u16(), 503);
+    let err_json: Value = sse_res.json().await.unwrap();
+    assert_eq!(err_json["error"], "realtime_disabled");
+
+    enable_global_realtime(ctx).await;
+    let ok_res = open_sse(&client, addr, None, None).await;
+    assert_eq!(ok_res.status().as_u16(), 200);
+
+    drop(ok_res);
+    srv.abort();
+}
+
+#[tokio::test]
+#[serial]
+async fn sse_isolates_ip_buckets_from_rightmost_x_forwarded_for() {
+    let boot = boot_test::<App>().await.expect("boot_test");
+    let ctx = &boot.app_context;
+    enable_global_realtime(ctx).await;
+
+    let hub = Arc::new(RealtimeHub::new(&RealtimeSettings {
+        channel_capacity: 64,
+        replay_buffer_size: 16,
+        heartbeat_seconds: 20,
+        max_stream_lifetime_seconds: 60,
+        max_total_connections: 10,
+        max_connections_per_user: 10,
+        max_connections_per_ip: 1,
+    }));
+    ctx.shared_store.insert(Arc::clone(&hub));
+
+    let (addr, srv) = spawn_http_router(&boot).await;
+    let client = reqwest::Client::new();
+
+    let r_ip_a = open_sse_with_ip(&client, addr, None, None, Some("198.51.100.10")).await;
+    assert_eq!(r_ip_a.status().as_u16(), 200);
+
+    // Same rightmost IP -> hits `max_connections_per_ip = 1` despite differing spoofed left value.
+    let r_ip_a_dup = open_sse_with_ip(
+        &client,
+        addr,
+        None,
+        None,
+        Some("203.0.113.99, 198.51.100.10"),
+    )
+    .await;
+    assert_eq!(r_ip_a_dup.status().as_u16(), 429);
+
+    // Different rightmost IP gets its own independent bucket and succeeds.
+    let r_ip_b = open_sse_with_ip(&client, addr, None, None, Some("203.0.113.20")).await;
+    assert_eq!(r_ip_b.status().as_u16(), 200);
+    assert_eq!(hub.active_connections(), 2);
+
+    drop(r_ip_a);
+    drop(r_ip_b);
+    srv.abort();
+}
+
+#[tokio::test]
+#[serial]
+async fn reject_and_revoke_enforce_expected_status_against_concurrent_transition() {
+    let boot = boot_test::<App>().await.expect("boot_test");
+    let ctx = &boot.app_context;
+    let server = app_server(&boot);
+
+    let admin = create_admin(ctx, "reg-drift-admin@example.test").await;
+    let admin_session = login(&server, &admin.email, TEST_PASSWORD).await;
+    let attendee = create_user(ctx, "reg-drift-user@example.test", TEST_PASSWORD, true).await;
+    let att_session = login(&server, &attendee.email, TEST_PASSWORD).await;
+    let event_pid = insert_event(ctx, admin.id, "published", &[]).await;
+
+    let reg_res = server
+        .post(&format!("/api/v1/events/{event_pid}/registrations"))
+        .with_session(&att_session)
+        .json(&json!({ "reason": "Testing optimistic expected_status guard on moderation." }))
+        .await;
+    assert_eq!(reg_res.status_code(), 201, "{}", reg_res.text());
+    let reg_json: Value = serde_json::from_str(&reg_res.text()).unwrap();
+    let reg_pid = reg_json["id"].as_str().unwrap();
+
+    // Concurrent admin approves (`pending` -> `registered`).
+    let app_res = server
+        .post(&format!("/api/v1/admin/registrations/{reg_pid}/approve"))
+        .with_session(&admin_session)
+        .json(&json!({}))
+        .await;
+    assert_eq!(app_res.status_code(), 200, "{}", app_res.text());
+
+    // Admin with stale modal snapshot (`expected_status: "pending"`) must get 409 on both reject and revoke.
+    let stale_reject = server
+        .post(&format!("/api/v1/admin/registrations/{reg_pid}/reject"))
+        .with_session(&admin_session)
+        .json(&json!({
+            "review_note": "Stale reject from pending modal",
+            "expected_status": "pending"
+        }))
+        .await;
+    assert_eq!(stale_reject.status_code(), 409, "{}", stale_reject.text());
+    let reject_err: Value = serde_json::from_str(&stale_reject.text()).unwrap();
+    assert_eq!(reject_err["error"], "invalid_state_transition");
+
+    let stale_revoke = server
+        .post(&format!("/api/v1/admin/registrations/{reg_pid}/revoke"))
+        .with_session(&admin_session)
+        .json(&json!({
+            "review_note": "Stale revoke from pending modal",
+            "expected_status": "pending"
+        }))
+        .await;
+    assert_eq!(stale_revoke.status_code(), 409, "{}", stale_revoke.text());
+    let revoke_err: Value = serde_json::from_str(&stale_revoke.text()).unwrap();
+    assert_eq!(revoke_err["error"], "invalid_state_transition");
+
+    // Registration remains `registered` with seat untouched.
+    let detail_res = server
+        .get(&format!("/api/v1/admin/registrations/{reg_pid}"))
+        .with_session(&admin_session)
+        .await;
+    assert_eq!(detail_res.status_code(), 200, "{}", detail_res.text());
+    let detail_json: Value = serde_json::from_str(&detail_res.text()).unwrap();
+    assert_eq!(detail_json["status"], "registered");
 }

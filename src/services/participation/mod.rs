@@ -16,8 +16,8 @@ mod review;
 mod validation;
 
 pub use admin_actions::{
-    lift_participation_restriction, manual_add, revoke, revoke_with_request_id,
-    LiftRestrictionOutcome,
+    lift_participation_restriction, manual_add, revoke,
+    revoke_with_expected_status_and_request_id, revoke_with_request_id, LiftRestrictionOutcome,
 };
 pub use apply::{
     apply, apply_in_tx, apply_in_tx_with_outbox, apply_with_answers,
@@ -43,7 +43,7 @@ pub use review::{
     approve_in_tx_with_outbox, batch_review, batch_review_in_tx, batch_review_in_tx_with_outbox,
     batch_review_in_tx_with_outbox_and_request_id, batch_review_with_request_id, reject,
     reject_in_tx, reject_in_tx_with_outbox, reject_in_tx_with_outbox_and_request_id,
-    reject_with_request_id, AttendeeReviewOutcome, BatchDecision, BatchReviewItemOutcome,
-    BatchReviewOutcome,
+    reject_with_expected_status_and_request_id, reject_with_request_id, AttendeeReviewOutcome,
+    BatchDecision, BatchReviewItemOutcome, BatchReviewOutcome,
 };
 pub(crate) use validation::{normalize_reason_for_field, sorted_unique_pair};

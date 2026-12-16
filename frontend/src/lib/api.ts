@@ -1285,12 +1285,16 @@ export function approveAdminRegistration(
 export function rejectAdminRegistration(
   registrationId: string,
   reviewNote: string,
+  expectedStatus?: string,
 ): Promise<AdminRegistrationView> {
   return apiFetch<AdminRegistrationView>(
     `/api/v1/admin/registrations/${encodeURIComponent(registrationId)}/reject`,
     {
       method: 'POST',
-      body: { review_note: reviewNote },
+      body: {
+        review_note: reviewNote,
+        ...(expectedStatus ? { expected_status: expectedStatus } : {}),
+      },
     },
   );
 }
@@ -1298,12 +1302,16 @@ export function rejectAdminRegistration(
 export function revokeAdminRegistration(
   registrationId: string,
   reviewNote: string,
+  expectedStatus?: string,
 ): Promise<AdminRegistrationView> {
   return apiFetch<AdminRegistrationView>(
     `/api/v1/admin/registrations/${encodeURIComponent(registrationId)}/revoke`,
     {
       method: 'POST',
-      body: { review_note: reviewNote },
+      body: {
+        review_note: reviewNote,
+        ...(expectedStatus ? { expected_status: expectedStatus } : {}),
+      },
     },
   );
 }

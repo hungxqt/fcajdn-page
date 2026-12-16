@@ -39,9 +39,15 @@ function focusFirstInvalidCloneField(errs: Record<string, string>) {
 
 function CloneEventModalInner({
   source,
+  staleNotice,
+  confirmDisabled,
+  fallbackFocusRef,
   onClose,
 }: {
   source: CloneSourceEvent;
+  staleNotice?: string | null;
+  confirmDisabled?: boolean;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   const navigate = useNavigate();
@@ -137,12 +143,13 @@ function CloneEventModalInner({
       open
       title="Duplicate event"
       onClose={() => !submitting && onClose()}
+      fallbackFocusRef={fallbackFocusRef}
       footer={
         <>
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="clone-event-form" loading={submitting}>
+          <Button type="submit" form="clone-event-form" loading={submitting} disabled={submitting || Boolean(confirmDisabled)}>
             <Copy size={14} aria-hidden="true" />
             Create copy
           </Button>
@@ -155,6 +162,7 @@ function CloneEventModalInner({
         onSubmit={handleSubmit}
         noValidate
       >
+        {staleNotice ? <Alert tone="warning">{staleNotice}</Alert> : null}
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
 
         <Alert tone="info">
@@ -275,21 +283,40 @@ function CloneEventModalInner({
 export function CloneEventModal({
   open,
   source,
+  staleNotice,
+  confirmDisabled = false,
   onClose,
   returnFocusRef,
+  fallbackFocusRef,
 }: {
   open: boolean;
   source: CloneSourceEvent | null;
+  staleNotice?: string | null;
+  confirmDisabled?: boolean;
   onClose: () => void;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const handleClose = () => {
     onClose();
-    if (returnFocusRef) {
-      window.setTimeout(() => returnFocusRef.current?.focus(), 0);
-    }
+    window.setTimeout(() => {
+      if (returnFocusRef?.current?.isConnected) {
+        returnFocusRef.current.focus();
+      } else if (fallbackFocusRef?.current?.isConnected) {
+        fallbackFocusRef.current.focus();
+      }
+    }, 0);
   };
 
   if (!open || !source) return null;
-  return <CloneEventModalInner key={source.id} source={source} onClose={handleClose} />;
+  return (
+    <CloneEventModalInner
+      key={source.id}
+      source={source}
+      staleNotice={staleNotice}
+      confirmDisabled={confirmDisabled}
+      fallbackFocusRef={fallbackFocusRef}
+      onClose={handleClose}
+    />
+  );
 }

@@ -70,6 +70,9 @@ pub struct ApproveRegistrationParams {
 pub struct RejectRegistrationParams {
     #[serde(deserialize_with = "multi_line")]
     pub review_note: String,
+    /// Optional status snapshot verified inside the locking transaction (`409 invalid_state_transition` on drift).
+    #[serde(default, deserialize_with = "single_line_opt")]
+    pub expected_status: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -312,11 +315,12 @@ async fn reject(
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {
     let request_id = extract_request_id(maybe_req_id);
-    let outcome = crate::services::participation::reject_with_request_id(
+    let outcome = crate::services::participation::reject_with_expected_status_and_request_id(
         &ctx,
         &admin.actor,
         &registration_id,
         &params.review_note,
+        params.expected_status.as_deref(),
         request_id,
     )
     .await?;
@@ -333,11 +337,12 @@ async fn revoke(
     ValidJson(params): ValidJson<RejectRegistrationParams>,
 ) -> Result<Response> {
     let request_id = extract_request_id(maybe_req_id);
-    let outcome = crate::services::participation::revoke_with_request_id(
+    let outcome = crate::services::participation::revoke_with_expected_status_and_request_id(
         &ctx,
         &admin.actor,
         &registration_id,
         &params.review_note,
+        params.expected_status.as_deref(),
         request_id,
     )
     .await?;

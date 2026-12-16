@@ -86,6 +86,7 @@ mod m20262103_000001_add_guest_search_check_ins;
 mod m20262103_000002_validate_guest_search_check_ins;
 mod m20262104_000001_post_event_followup_notifications;
 mod m20262105_000001_add_system_feature_flags;
+mod m20262106_000001_default_realtime_disabled;
 
 pub struct Migrator;
 
@@ -176,6 +177,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_070200_community_impact_analytics_indexes::Migration),
             Box::new(m20261206_070300_user_personalization_preference::Migration),
             Box::new(m20262105_000001_add_system_feature_flags::Migration),
+            Box::new(m20262106_000001_default_realtime_disabled::Migration),
             // inject-above (do not remove this comment)
         ]
     }

@@ -444,11 +444,43 @@ pub async fn reject_in_tx_with_outbox_and_request_id(
     review_note: &str,
     request_id: Option<String>,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
+    reject_in_tx_with_outbox_inner(
+        tx,
+        admin,
+        settings,
+        registration_pid,
+        review_note,
+        None,
+        request_id,
+    )
+    .await
+}
+
+async fn reject_in_tx_with_outbox_inner(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    registration_pid: &str,
+    review_note: &str,
+    expected_status: Option<&str>,
+    request_id: Option<String>,
+) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
     event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let cleaned_note = normalize_required_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
 
     let mut ctx = lock_application_for_review(tx, admin, pid).await?;
+
+    if expected_status
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|expected| ctx.part.status != expected)
+    {
+        return Err(AppError::InvalidStateTransition {
+            from: ctx.part.status,
+            to: "rejected".to_string(),
+        });
+    }
 
     // Idempotent 200 if already rejected (preserve original review_note and decision metadata)
     if ctx.part.status == RegistrationStatus::Rejected.as_str() {
@@ -595,18 +627,39 @@ pub async fn reject_with_request_id(
     review_note: &str,
     request_id: Option<String>,
 ) -> Result<AttendeeReviewOutcome, AppError> {
+    reject_with_expected_status_and_request_id(
+        ctx,
+        admin,
+        registration_pid,
+        review_note,
+        None,
+        request_id,
+    )
+    .await
+}
+
+/// [`reject_with_request_id`] enforcing an optional expected participation status inside the transaction.
+pub async fn reject_with_expected_status_and_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    registration_pid: &str,
+    review_note: &str,
+    expected_status: Option<&str>,
+    request_id: Option<String>,
+) -> Result<AttendeeReviewOutcome, AppError> {
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_required_review_note(review_note, &settings.registration)?;
     let _ = parse_pid(registration_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (outcome, outbox_id) = reject_in_tx_with_outbox_and_request_id(
+    let (outcome, outbox_id) = reject_in_tx_with_outbox_inner(
         &tx,
         admin,
         &settings.registration,
         registration_pid,
         &cleaned_note,
+        expected_status,
         request_id,
     )
     .await?;

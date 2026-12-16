@@ -74,7 +74,7 @@ impl Default for RealtimeConfigSnapshot {
                 key: GLOBAL_REALTIME_FLAG_KEY.to_string(),
                 label: "Enable Realtime Updates".to_string(),
                 description: GLOBAL_REALTIME_FLAG_DESCRIPTION.to_string(),
-                enabled: true,
+                enabled: false,
                 updated_at: None,
                 updated_by_user_id: None,
             },
@@ -94,7 +94,7 @@ impl Default for RealtimeConfigSnapshot {
             );
         }
         Self {
-            global_enabled: true,
+            global_enabled: false,
             modules,
             version: 1,
             updated_at: None,
@@ -174,7 +174,7 @@ impl RealtimeFeatureConfig {
             build_snapshot_from_db(db, 1).await?
         } else {
             tracing::warn!(
-                "system_feature_flags table absent during boot (historical migration); defaulting realtime flags to enabled"
+                "system_feature_flags table absent during boot (historical migration); defaulting realtime.enabled to false"
             );
             RealtimeConfigSnapshot::default()
         };
