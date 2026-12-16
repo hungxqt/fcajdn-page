@@ -1,12 +1,12 @@
 # Continuous delivery to the Production environment (`https://dn.awsfcaj.tech`).
 #
-#   merge to main ──► plan (runner: production) ──► build/promote (runner: ci, :<sha12>)
+#   merge to main ──► plan (runner: production) ──► build (runner: ci, :<sha12>)
 #                                                          └──► deploy (runner: production)
 #                                                                 └──► publish :latest (runner: ci)
 #
 # Preserves Production configuration compatibility (`DEPLOY_DIR`, `DEPLOY_COMPOSE_FILE`, `.deploy-state/production.json`),
-# supports Build-Once-Deploy-Many digest promotion from verified Dev builds (or explicit `promote_digest`) with source-build fallback,
-# uses immutable `ghcr.io/hungxqt/fcajdn-page:<sha12>@sha256:...` digests, keeps per-environment isolation from Dev,
+# always builds immutable `ghcr.io/hungxqt/fcajdn-page:<sha12>@sha256:...` images from the planned `main` commit
+# (approach B: never reuses an existing tag or promotes a Dev digest), keeps per-environment isolation from Dev,
 # and only moves `:latest` after Production smoke tests pass.
 name: Deploy
 
@@ -28,11 +28,6 @@ on:
         description: "Deploy even when no backend/frontend source changed"
         type: boolean
         default: false
-      promote_digest:
-        description: "Optional verified sha256 image digest to promote without rebuilding"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -72,9 +67,6 @@ jobs:
       backup_before_deploy: ${{ vars.PROD_BACKUP_BEFORE_DEPLOY || vars.BACKUP_BEFORE_DEPLOY || 'true' }}
       m5_gate_mode: ${{ vars.PROD_M5_GATE_MODE || vars.M5_GATE_MODE || 'auto' }}
       publish_latest: true
-      enable_promote: true
-      promote_from_repository: ${{ vars.DEV_IMAGE_REPOSITORY || 'ghcr.io/hungxqt/fcajdn-page-dev' }}
-      promote_digest: ${{ inputs.promote_digest || '' }}
       ref: ${{ inputs.ref || '' }}
       maintenance: ${{ inputs.maintenance == true }}
       force: ${{ inputs.force == true }}
