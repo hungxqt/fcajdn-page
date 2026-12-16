@@ -7,7 +7,7 @@ import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 
-vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
+vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn(), useEventStreamSubscriptions: vi.fn() }));
 
 const STAFF_EVENT = {
   id: 'ev-staff-1',

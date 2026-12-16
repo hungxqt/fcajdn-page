@@ -5,7 +5,10 @@ import type { EventSummaryView, ListResponse } from '../../types/api';
 import { EventsDiscoveryPage } from '../../pages/public/EventsDiscoveryPage';
 import { useEventStream } from '../../hooks/useEventStream';
 
-vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
+vi.mock('../../hooks/useEventStream', () => ({
+  useEventStream: vi.fn(),
+  useEventStreamSubscriptions: vi.fn(),
+}));
 
 vi.mock('../../components/events/EventsCalendar', () => ({
   EventsCalendar: ({ cfpOnly, period, month, filters, onMonthChange }: {

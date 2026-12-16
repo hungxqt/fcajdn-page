@@ -167,7 +167,7 @@ impl RealtimeModule {
         let mut seeds = Vec::with_capacity(Self::ALL.len() + 1);
         seeds.push(DefaultFlagSeed {
             key: GLOBAL_REALTIME_FLAG_KEY,
-            enabled: true,
+            enabled: false,
             description: GLOBAL_REALTIME_FLAG_DESCRIPTION,
         });
         for module in Self::ALL {

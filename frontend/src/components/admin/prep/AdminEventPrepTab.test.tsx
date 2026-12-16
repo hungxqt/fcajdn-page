@@ -16,7 +16,7 @@ import type {
   UserView,
 } from '../../../types/api';
 
-vi.mock('../../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
+vi.mock('../../../hooks/useEventStream', () => ({ useEventStream: vi.fn(), useEventStreamSubscriptions: vi.fn() }));
 
 function jsonResponse(body: unknown, status = 200) {
   return Promise.resolve(

@@ -229,6 +229,19 @@ pub async fn revoke_with_request_id(
     note: &str,
     request_id: Option<String>,
 ) -> Result<AttendeeReviewOutcome, AppError> {
+    revoke_with_expected_status_and_request_id(ctx, admin, registration_pid, note, None, request_id)
+        .await
+}
+
+/// [`revoke_with_request_id`] enforcing an optional expected participation status inside the transaction.
+pub async fn revoke_with_expected_status_and_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    registration_pid: &str,
+    note: &str,
+    expected_status: Option<&str>,
+    request_id: Option<String>,
+) -> Result<AttendeeReviewOutcome, AppError> {
     if admin.status != AccountStatus::Active {
         return Err(AppError::Forbidden);
     }
@@ -281,6 +294,17 @@ pub async fn revoke_with_request_id(
         .find(|u| u.id == part.user_id)
         .cloned()
         .ok_or(AppError::NotFound)?;
+
+    if expected_status
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|expected| part.status != expected)
+    {
+        return Err(AppError::InvalidStateTransition {
+            from: part.status,
+            to: "revoked".to_string(),
+        });
+    }
 
     if already_revoked {
         let reviewer = load_reviewer_opt(

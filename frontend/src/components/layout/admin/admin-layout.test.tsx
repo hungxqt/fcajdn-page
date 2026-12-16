@@ -9,7 +9,7 @@ import AdminLayout from './AdminLayout';
 import { AdminSidebar } from './AdminSidebar';
 import { getEventIdFromLocation, getEventSubNavKey } from './adminNav';
 
-vi.mock('@/hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
+vi.mock('@/hooks/useEventStream', () => ({ useEventStream: vi.fn(), useEventStreamSubscriptions: vi.fn() }));
 
 function renderSidebar(pathname: string) {
   return render(

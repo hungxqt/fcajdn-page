@@ -22,7 +22,8 @@ import { APPLICATION_REVIEW_NOTICE, APPLY_TO_ATTEND, type ParticipationAction } 
 import { EventAnnouncementsTab } from '../../components/announcements/EventAnnouncementsTab';
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { useAuth } from '../../context/AuthContext';
-import { useEventStream } from '../../hooks/useEventStream';
+import { useEventStream, useEventStreamSubscriptions } from '../../hooks/useEventStream';
+import { useRefreshCoordinator } from '../../hooks/useRefreshCoordinator';
 import { ApiError, apiFetch, listEventAnnouncements, respondMyRsvpReconfirmation } from '../../lib/api';
 import { buildRegistrationAttributionPayload, clearStoredAttribution } from '../../lib/attribution';
 import { downloadEventIcs } from '../../lib/calendarIcs';
@@ -109,11 +110,12 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
   const [announcementsReloadNonce, setAnnouncementsReloadNonce] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const loadReqIdRef = useRef(0);
+  const eventCoordinator = useRefreshCoordinator();
+  const programCoordinator = useRefreshCoordinator();
+  const announcementsCoordinator = useRefreshCoordinator();
   const eventRef = useRef(event);
   const programRef = useRef(program);
   const announcementsRef = useRef(announcements);
-  const silentAnnouncementsControllerRef = useRef<AbortController | null>(null);
   useEffect(() => {
     eventRef.current = event;
   }, [event]);
@@ -164,53 +166,45 @@ function EventDetail({ eventId }: { eventId?: string }) {
   );
   const announcementsEventId = event?.id ?? null;
 
-  const fetchAnnouncementsList = useCallback(
-    (signal: AbortSignal, silent: boolean) => {
-      if (!announcementsEventId || !canAccessAnnouncements) {
-        setAnnouncements(null);
+  const loadAnnouncementsNormal = useCallback(() => {
+    if (!announcementsEventId || !canAccessAnnouncements) {
+      announcementsCoordinator.cancelSilent();
+      setAnnouncements(null);
+      setAnnouncementsError(null);
+      setAnnouncementsLoading(false);
+      return;
+    }
+    const handle = announcementsCoordinator.beginNormal();
+    setAnnouncementsLoading(true);
+    setAnnouncementsError(null);
+    void listEventAnnouncements(announcementsEventId, {
+      page: announcementsPage,
+      page_size: 20,
+      signal: handle.signal,
+    })
+      .then((res) => {
+        if (!handle.isCurrent()) return;
+        setAnnouncements(res);
         setAnnouncementsError(null);
-        setAnnouncementsLoading(false);
-        return;
-      }
-      if (!silent) {
-        setAnnouncementsLoading(true);
-        setAnnouncementsError(null);
-      }
-      listEventAnnouncements(announcementsEventId, {
-        page: announcementsPage,
-        page_size: 20,
-        signal,
       })
-        .then((res) => {
-          if (signal.aborted) return;
-          setAnnouncements(res);
-          setAnnouncementsError(null);
-        })
-        .catch((error) => {
-          if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return;
-          if (!silent) {
-            setAnnouncementsError(getFriendlyErrorMessage(error));
-          }
-        })
-        .finally(() => {
-          if (!signal.aborted && !silent) setAnnouncementsLoading(false);
-        });
-    },
-    [announcementsEventId, canAccessAnnouncements, announcementsPage],
-  );
+      .catch((error) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (handle.isCurrent()) {
+          setAnnouncementsError(getFriendlyErrorMessage(error));
+        }
+      })
+      .finally(() => {
+        const shouldClear = handle.isLatestNormal();
+        handle.finish();
+        if (shouldClear) setAnnouncementsLoading(false);
+      });
+  }, [announcementsEventId, canAccessAnnouncements, announcementsPage, announcementsCoordinator]);
 
   useEffect(() => {
-    const controller = new AbortController();
     Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        fetchAnnouncementsList(controller.signal, false);
-      }
+      loadAnnouncementsNormal();
     });
-    return () => {
-      controller.abort();
-      silentAnnouncementsControllerRef.current?.abort();
-    };
-  }, [fetchAnnouncementsList, announcementsReloadNonce]);
+  }, [loadAnnouncementsNormal, announcementsReloadNonce]);
 
   useDocumentTitle(
     event
@@ -251,73 +245,174 @@ function EventDetail({ eventId }: { eventId?: string }) {
 
   const loadEvent = useCallback(async (retainError = false, silent = false) => {
     if (!eventId) return;
-    const requestId = ++loadReqIdRef.current;
-    const skipSpinner = silent && eventRef.current !== null;
-    if (!skipSpinner) {
-      setLoading(true);
-      if (!retainError) setLoadError(null);
-      setLastClosedReg(null);
+    if (silent && eventRef.current !== null) {
+      eventCoordinator.requestSilent(async (handle) => {
+        try {
+          const loadedEvent = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
+            signal: handle.signal,
+          });
+          if (!handle.isCurrent()) return;
+          setEvent(loadedEvent);
+          setLoadError(null);
+          setNowMs(Date.now());
+          if (user && !loadedEvent.viewer?.attendee_participation && loadedEvent.viewer?.participation?.type !== 'attendee') {
+            apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
+              query: { event_id: loadedEvent.id, sort: '-applied_at', page: 1, page_size: 1 },
+              signal: handle.signal,
+            })
+              .then((response) => {
+                if (!handle.isCurrent()) return;
+                const latest = response.data[0] ?? null;
+                setLastClosedReg(latest && ['rejected', 'cancelled', 'revoked'].includes(latest.status) ? latest : null);
+              })
+              .catch(() => {
+                // Non-blocking background check retains existing lastClosedReg on failure.
+              });
+          }
+        } catch {
+          // Preserve existing UI during transient background refresh errors.
+        }
+      });
+      return;
     }
+
+    const handle = eventCoordinator.beginNormal();
+    setLoading(true);
+    if (!retainError) setLoadError(null);
+    setLastClosedReg(null);
     try {
-      const loadedEvent = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
-      if (requestId !== loadReqIdRef.current) return;
+      const loadedEvent = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
+        signal: handle.signal,
+      });
+      if (!handle.isCurrent()) return;
       setEvent(loadedEvent);
       setLoadError(null);
       setNowMs(Date.now());
       if (user && !loadedEvent.viewer?.attendee_participation && loadedEvent.viewer?.participation?.type !== 'attendee') {
-        apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', { query: { event_id: loadedEvent.id, sort: '-applied_at', page: 1, page_size: 1 } })
+        apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
+          query: { event_id: loadedEvent.id, sort: '-applied_at', page: 1, page_size: 1 },
+          signal: handle.signal,
+        })
           .then((response) => {
-            if (requestId !== loadReqIdRef.current) return;
+            if (!handle.isCurrent()) return;
             const latest = response.data[0] ?? null;
             setLastClosedReg(latest && ['rejected', 'cancelled', 'revoked'].includes(latest.status) ? latest : null);
           })
           .catch(() => {
-            if (requestId === loadReqIdRef.current && !skipSpinner) setLastClosedReg(null);
+            if (handle.isCurrent()) setLastClosedReg(null);
           });
       }
     } catch (error) {
-      if (requestId === loadReqIdRef.current && !skipSpinner) setLoadError(getFriendlyErrorMessage(error));
+      if (!(error instanceof DOMException && error.name === 'AbortError') && handle.isCurrent()) {
+        setLoadError(getFriendlyErrorMessage(error));
+      }
     } finally {
-      if (requestId === loadReqIdRef.current && !skipSpinner) setLoading(false);
+      const shouldClear = handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setLoading(false);
     }
-  }, [eventId, user]);
+  }, [eventId, eventCoordinator, user]);
 
   const loadProgram = useCallback(async (silent = false) => {
     if (!eventId) return;
-    const skipSpinner = silent && programRef.current !== null;
-    if (!skipSpinner) {
-      setProgramLoading(true);
-      setProgramError(null);
+    if (silent && programRef.current !== null) {
+      programCoordinator.requestSilent(async (handle) => {
+        try {
+          const [programRes, agendaRes] = await Promise.all([
+            apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, {
+              query: { page: programPage, page_size: 20 },
+              signal: handle.signal,
+            }),
+            apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`, {
+              signal: handle.signal,
+            }).catch(() => ({ data: [] as AgendaItemView[] })),
+          ]);
+          if (!handle.isCurrent()) return;
+          setProgram(programRes);
+          setAgendaItems(agendaRes.data);
+          setProgramError(null);
+        } catch {
+          // Preserve existing program view on silent failure.
+        }
+      });
+      return;
     }
+
+    const handle = programCoordinator.beginNormal();
+    setProgramLoading(true);
+    setProgramError(null);
     try {
       const [programRes, agendaRes] = await Promise.all([
-        apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, { query: { page: programPage, page_size: 20 } }),
-        apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`).catch(() => ({ data: [] as AgendaItemView[] })),
+        apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, {
+          query: { page: programPage, page_size: 20 },
+          signal: handle.signal,
+        }),
+        apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`, {
+          signal: handle.signal,
+        }).catch(() => ({ data: [] as AgendaItemView[] })),
       ]);
+      if (!handle.isCurrent()) return;
       setProgram(programRes);
       setAgendaItems(agendaRes.data);
       setProgramError(null);
     } catch (error) {
-      if (!skipSpinner) setProgramError(getFriendlyErrorMessage(error));
+      if (!(error instanceof DOMException && error.name === 'AbortError') && handle.isCurrent()) {
+        setProgramError(getFriendlyErrorMessage(error));
+      }
+    } finally {
+      const shouldClear = handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setProgramLoading(false);
     }
-    finally {
-      if (!skipSpinner) setProgramLoading(false);
-    }
-  }, [eventId, programPage]);
+  }, [eventId, programCoordinator, programPage]);
 
   const resolvedEventId = event?.id ?? eventId ?? '';
 
   const reloadAnnouncementsSilent = useCallback(() => {
     if (!announcementsEventId || !canAccessAnnouncements) return;
-    silentAnnouncementsControllerRef.current?.abort();
-    const controller = new AbortController();
-    silentAnnouncementsControllerRef.current = controller;
-    fetchAnnouncementsList(controller.signal, announcementsRef.current !== null);
-  }, [announcementsEventId, canAccessAnnouncements, fetchAnnouncementsList]);
+    if (announcementsRef.current === null) {
+      loadAnnouncementsNormal();
+      return;
+    }
+    const targetEventId = announcementsEventId;
+    const targetPage = announcementsPage;
+    announcementsCoordinator.requestSilent(async (handle) => {
+      try {
+        const res = await listEventAnnouncements(targetEventId, {
+          page: targetPage,
+          page_size: 20,
+          signal: handle.signal,
+        });
+        if (!handle.isCurrent()) return;
+        setAnnouncements(res);
+        setAnnouncementsError(null);
+      } catch {
+        // Non-blocking background sync preserves announcements state.
+      }
+    });
+  }, [announcementsCoordinator, announcementsEventId, announcementsPage, canAccessAnnouncements, loadAnnouncementsNormal]);
 
-  useEventStream({
-    module: 'realtime.event_details',
-    topics: resolvedEventId ? [`event:${resolvedEventId}:detail`] : [],
+  useEventStreamSubscriptions({
+    subscriptions: [
+      {
+        module: 'realtime.event_details',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:detail`] : [],
+      },
+      {
+        module: 'realtime.event_resources',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:resources`] : [],
+      },
+      {
+        module: 'realtime.attendee_registration',
+        topics: ['me:registrations', 'me:tickets'],
+        enabled: Boolean(user),
+      },
+      {
+        module: 'realtime.speaker_proposals',
+        topics: ['me:submissions'],
+        enabled: Boolean(user),
+      },
+    ],
     enabled: Boolean(resolvedEventId),
     onEvent: () => void loadEvent(false, true),
     onResync: () => void loadEvent(false, true),
@@ -329,30 +424,6 @@ function EventDetail({ eventId }: { eventId?: string }) {
     enabled: Boolean(resolvedEventId),
     onEvent: () => void loadProgram(true),
     onResync: () => void loadProgram(true),
-  });
-
-  useEventStream({
-    module: 'realtime.event_resources',
-    topics: resolvedEventId ? [`event:${resolvedEventId}:resources`] : [],
-    enabled: Boolean(resolvedEventId),
-    onEvent: () => void loadEvent(false, true),
-    onResync: () => void loadEvent(false, true),
-  });
-
-  useEventStream({
-    module: 'realtime.attendee_registration',
-    topics: ['me:registrations', 'me:tickets'],
-    enabled: Boolean(user && resolvedEventId),
-    onEvent: () => void loadEvent(false, true),
-    onResync: () => void loadEvent(false, true),
-  });
-
-  useEventStream({
-    module: 'realtime.speaker_proposals',
-    topics: ['me:submissions'],
-    enabled: Boolean(user && resolvedEventId),
-    onEvent: () => void loadEvent(false, true),
-    onResync: () => void loadEvent(false, true),
   });
 
   useEventStream({
@@ -426,71 +497,77 @@ function EventDetail({ eventId }: { eventId?: string }) {
   }) => {
     if (!event || !user || actionBusy || awaitingApplicationRefresh) return;
     setApplyFormError(null); setApplyMissingProfile(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
-    try {
-      const attribution = buildRegistrationAttributionPayload(selfReportedSource);
-      const registration = await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
-        method: 'POST',
-        body: {
-          reason,
-          ...(answers.length > 0 ? { answers } : {}),
-          ...(attribution ? { attribution } : {}),
-        },
-      });
-      clearRegistrationDraft(user.id, event.id);
-      clearStoredAttribution();
-      setApplyModalOpen(false);
-      setSubmittedApplication({ registration, userId: user.id });
-      await loadEvent();
-    } catch (error) {
-      if (isProfileIncompleteError(error)) {
-        // Stay in the modal so the typed reason is kept; the user opens the profile form on purpose.
-        setApplyMissingProfile(missingProfileItems(error));
-      } else if (error instanceof ApiError && error.code === 'validation_failed') {
-        setApplyFieldErrors(extractFieldErrors(error)); setApplyFormError(getFriendlyErrorMessage(error));
-      } else if (error instanceof ApiError && error.code === 'invalid_intake_questions') {
-        // Reload latest active questions while preserving user inputs inside the open modal.
-        setApplyFormError(getFriendlyErrorMessage(error));
-        void loadEvent();
-      } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration', 'registration_revoked'].includes(error.code)) {
-        setApplyModalOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent();
-      } else setApplyFormError(getFriendlyErrorMessage(error));
-    } finally { setActionBusy(false); }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const attribution = buildRegistrationAttributionPayload(selfReportedSource);
+        const registration = await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
+          method: 'POST',
+          body: {
+            reason,
+            ...(answers.length > 0 ? { answers } : {}),
+            ...(attribution ? { attribution } : {}),
+          },
+        });
+        clearRegistrationDraft(user.id, event.id);
+        clearStoredAttribution();
+        setApplyModalOpen(false);
+        setSubmittedApplication({ registration, userId: user.id });
+        await loadEvent();
+      } catch (error) {
+        if (isProfileIncompleteError(error)) {
+          // Stay in the modal so the typed reason is kept; the user opens the profile form on purpose.
+          setApplyMissingProfile(missingProfileItems(error));
+        } else if (error instanceof ApiError && error.code === 'validation_failed') {
+          setApplyFieldErrors(extractFieldErrors(error)); setApplyFormError(getFriendlyErrorMessage(error));
+        } else if (error instanceof ApiError && error.code === 'invalid_intake_questions') {
+          // Reload latest active questions while preserving user inputs inside the open modal.
+          setApplyFormError(getFriendlyErrorMessage(error));
+          void loadEvent();
+        } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration', 'registration_revoked'].includes(error.code)) {
+          setApplyModalOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent();
+        } else setApplyFormError(getFriendlyErrorMessage(error));
+      } finally { setActionBusy(false); }
+    });
   };
 
   const handleCancelRegistration = async () => {
     if (!attendeeParticipation?.registration_id || actionBusy) return;
     const registrationId = attendeeParticipation.registration_id;
     setActionError(null); setActionSuccess(null); setActionBusy(true);
-    try {
-      const response = await apiFetch<RegistrationView>(`/api/v1/me/registrations/${encodeURIComponent(registrationId)}/cancel`, { method: 'POST' });
-      setCancelConfirmOpen(false);
-      setSubmittedApplication(null);
-      setActionSuccess(response.registered_at ? 'Event registration canceled.' : 'Registration application withdrawn.');
-      await loadEvent();
-    } catch (error) { setCancelConfirmOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent(); }
-    finally { setActionBusy(false); }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const response = await apiFetch<RegistrationView>(`/api/v1/me/registrations/${encodeURIComponent(registrationId)}/cancel`, { method: 'POST' });
+        setCancelConfirmOpen(false);
+        setSubmittedApplication(null);
+        setActionSuccess(response.registered_at ? 'Event registration canceled.' : 'Registration application withdrawn.');
+        await loadEvent();
+      } catch (error) { setCancelConfirmOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent(); }
+      finally { setActionBusy(false); }
+    });
   };
 
   const handleReconfirmAttendee = async (action: RsvpReconfirmationAction) => {
     if (!attendeeParticipation?.registration_id || actionBusy) return;
     const registrationId = attendeeParticipation.registration_id;
     setActionError(null); setActionSuccess(null); setActionBusy(true);
-    try {
-      const res = await respondMyRsvpReconfirmation(registrationId, action);
-      setReleaseConfirmOpen(false);
-      setActionSuccess(
-        res.reconfirmation_status === 'confirmed'
-          ? 'Attendance confirmed. Your QR ticket remains active.'
-          : 'Seat released and QR ticket invalidated.',
-      );
-      await loadEvent();
-    } catch (error) {
-      setReleaseConfirmOpen(false);
-      setActionError(getFriendlyErrorMessage(error));
-      await loadEvent();
-    } finally {
-      setActionBusy(false);
-    }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const res = await respondMyRsvpReconfirmation(registrationId, action);
+        setReleaseConfirmOpen(false);
+        setActionSuccess(
+          res.reconfirmation_status === 'confirmed'
+            ? 'Attendance confirmed. Your QR ticket remains active.'
+            : 'Seat released and QR ticket invalidated.',
+        );
+        await loadEvent();
+      } catch (error) {
+        setReleaseConfirmOpen(false);
+        setActionError(getFriendlyErrorMessage(error));
+        await loadEvent();
+      } finally {
+        setActionBusy(false);
+      }
+    });
   };
 
   if (loading && !event) return (

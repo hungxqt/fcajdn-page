@@ -153,6 +153,23 @@ export function AdminEventAttendeesTab({
     () => (showSelection ? selectedIds.filter((id) => selectableById.has(id)) : []),
     [selectedIds, selectableById, showSelection],
   );
+  const [prevAttendees, setPrevAttendees] = useState(attendees);
+  if (attendees !== prevAttendees) {
+    setPrevAttendees(attendees);
+    if (selectedIds.length > 0) {
+      const prunedCount = selectedIds.length - effectiveSelectedIds.length;
+      if (prunedCount > 0) {
+        setSelectedIds(effectiveSelectedIds);
+        if (batchDecision === null) {
+          setSelectionNotice(
+            prunedCount === 1
+              ? "1 selected application is no longer eligible and was removed from your selection."
+              : `${prunedCount} selected applications are no longer eligible and were removed from your selection.`,
+          );
+        }
+      }
+    }
+  }
   const allVisibleSelected =
     selectableRows.length > 0 &&
     selectableRows.every((row) => effectiveSelectedIds.includes(row.id));

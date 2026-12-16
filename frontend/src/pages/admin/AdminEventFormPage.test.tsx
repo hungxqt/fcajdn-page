@@ -8,7 +8,7 @@ import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 import type { AdminEventView } from '../../types/api';
 
-vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
+vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn(), useEventStreamSubscriptions: vi.fn() }));
 
 const event: AdminEventView = {
   id: 'edit-event', title: 'Curated cloud day', description: 'Description', status: 'draft',

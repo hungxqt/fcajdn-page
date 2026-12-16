@@ -67,7 +67,7 @@ export function LivePollsPanel({
     () => ({
       module: 'realtime.live_qa' as const,
       topics: [`event:${eventId}:polls`],
-      fallbackOnlyWhenRealtimeEnabled: true,
+      fallbackOnlyWhenRealtimeEnabled: false,
     }),
     [eventId],
   );

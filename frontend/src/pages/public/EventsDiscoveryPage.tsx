@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CalendarDays, CalendarPlus, List, RotateCcw, Search } from 'lucide-react';
 import { apiFetch, buildPublicCalendarFeedUrl } from '@/lib/api';
@@ -9,6 +9,7 @@ import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type { EventSeriesSummaryView, EventSummaryView, ListResponse, LocationType } from '@/types/api';
 import { useOptionalAuth } from '@/context/AuthContext';
 import { useEventStream } from '@/hooks/useEventStream';
+import { useRefreshCoordinator } from '@/hooks/useRefreshCoordinator';
 import { useEventRecommendations } from '@/components/events/useEventRecommendations';
 import { ACCOUNT_PATHS } from '@/lib/redirect';
 import { Input } from '@/components/ui/Input';
@@ -109,8 +110,7 @@ export function EventsDiscoveryPage() {
 
   const [list, setList] = useState<LoadedList | null>(null);
   const listRef = useRef<LoadedList | null>(null);
-  const [streamRevision, setStreamRevision] = useState(0);
-  const loadedStreamRevision = useRef(0);
+  const coordinator = useRefreshCoordinator();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -118,6 +118,14 @@ export function EventsDiscoveryPage() {
   const searchQuery = apiSearchQuery(search);
   const [apiQuery, setApiQuery] = useState(searchQuery);
   const listKey = `${apiQuery}\u0000${retry}`;
+  const activeKeyRef = useRef(listKey);
+  const activeViewRef = useRef(view);
+  useEffect(() => {
+    activeKeyRef.current = listKey;
+  }, [listKey]);
+  useEffect(() => {
+    activeViewRef.current = view;
+  }, [view]);
 
   useEffect(() => {
     if (searchQuery === apiQuery) return undefined;
@@ -125,33 +133,34 @@ export function EventsDiscoveryPage() {
     return () => window.clearTimeout(timer);
   }, [apiQuery, searchQuery]);
 
-  // Append pages for navigation. A stream refresh reloads the same cache from page one.
-  useLayoutEffect(() => {
-    if (view === 'calendar') return;
-    const current = listRef.current?.key === listKey ? listRef.current : null;
-    const cachedPages = current?.loadedPages ?? 0;
-    const requestedPages = Math.min(page, Math.max(cachedPages + 1, MAX_DEEP_LINK_PAGES));
-    const endOfList = current?.meta && current.meta.page >= current.meta.total_pages;
-    const hasRequestedPages = cachedPages >= requestedPages || Boolean(endOfList);
-    const refreshing = loadedStreamRevision.current !== streamRevision;
-    const background = refreshing && hasRequestedPages;
-    const start = refreshing ? 0 : cachedPages;
-    const target = refreshing ? Math.max(requestedPages, cachedPages) : requestedPages;
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    void Promise.resolve().then(async () => {
-      if (signal.aborted) return;
-      if (!background) {
-        setLoading(!hasRequestedPages);
-        if (!refreshing && hasRequestedPages) return;
+  // BUG-05: the API does the (diacritic-insensitive) search; pages are fetched one after another
+  // and appended, so Load more costs one request and a `?page=N` link at most MAX_DEEP_LINK_PAGES.
+  useEffect(() => {
+    if (view === 'calendar') {
+      coordinator.cancelSilent();
+      return undefined;
+    }
+    const key = listKey;
+    const current = listRef.current?.key === key ? listRef.current : null;
+    const start = current?.loadedPages ?? 0;
+    const target = Math.min(page, Math.max(start + 1, MAX_DEEP_LINK_PAGES));
+    if (current && (start >= target || (current.meta && current.meta.page >= current.meta.total_pages))) {
+      // Nothing to fetch (for example back from the calendar); make sure no spinner is left over.
+      let active = true;
+      Promise.resolve().then(() => { if (active) setLoading(false); });
+      return () => { active = false; };
+    }
+    const handle = coordinator.beginNormal();
+    Promise.resolve()
+      .then(async () => {
+        if (!handle.isCurrent()) return;
+        setLoading(true);
         setError(false);
-      }
-
-      let state: LoadedList = start > 0 && current
-        ? current
-        : { key: listKey, pages: [], meta: null, loadedPages: 0 };
-      try {
+        let state: LoadedList = current ?? { key, pages: [], meta: null, loadedPages: 0 };
+        if (!current) {
+          listRef.current = state;
+          setList(state);
+        }
         for (let next = start + 1; next <= target; next += 1) {
           const response = await apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
             query: {
@@ -161,45 +170,86 @@ export function EventsDiscoveryPage() {
               sort: '-starts_at',
               q: apiQuery || undefined,
             },
-            signal,
+            signal: handle.signal,
           });
-          if (signal.aborted) return;
+          if (!handle.isCurrent() || activeKeyRef.current !== key || activeViewRef.current === 'calendar') return;
           state = {
-            key: listKey,
+            key,
             pages: [...state.pages, response.data],
             meta: response.meta,
             loadedPages: next,
           };
-          if (!background) {
-            listRef.current = state;
-            setList(state);
-          }
-          if (response.meta.page >= response.meta.total_pages) break;
-        }
-        if (background) {
           listRef.current = state;
           setList(state);
-          setError(false);
+          if (response.meta.page >= response.meta.total_pages) break;
         }
-      } catch {
-        if (!signal.aborted && !background) setError(true);
-      } finally {
-        if (!signal.aborted) {
-          loadedStreamRevision.current = streamRevision;
-          setLoading(false);
+      })
+      .catch((reason: unknown) => {
+        if (reason instanceof DOMException && reason.name === 'AbortError') return;
+        if (handle.isCurrent() && activeKeyRef.current === key) setError(true);
+      })
+      .finally(() => {
+        const shouldClear = handle.isLatestNormal();
+        handle.finish();
+        if (shouldClear) setLoading(false);
+      });
+    return () => handle.cancel();
+  }, [apiQuery, coordinator, listKey, page, view]);
+
+  const reloadListSilent = useCallback(() => {
+    if (view === 'calendar') return;
+    const key = `${apiQuery}\u0000${retry}`;
+    const queryStr = apiQuery;
+    const requestedPage = page;
+    coordinator.requestSilent(async (handle) => {
+      const isStale = () =>
+        !handle.isCurrent() ||
+        activeViewRef.current === 'calendar' ||
+        activeKeyRef.current !== key;
+      if (isStale()) return;
+      const current = listRef.current?.key === key ? listRef.current : null;
+      const pagesToFetch = Math.max(
+        1,
+        current ? current.loadedPages : Math.min(requestedPage, MAX_DEEP_LINK_PAGES),
+      );
+      try {
+        const pages: EventSummaryView[][] = [];
+        let meta: ListResponse<EventSummaryView>['meta'] | null = null;
+        let loadedPages = 0;
+        for (let p = 1; p <= pagesToFetch; p += 1) {
+          const response = await apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
+            query: {
+              status: 'all',
+              page: p,
+              page_size: LIST_PAGE_SIZE,
+              sort: '-starts_at',
+              q: queryStr || undefined,
+            },
+            signal: handle.signal,
+          });
+          if (isStale()) return;
+          pages.push(response.data);
+          meta = response.meta;
+          loadedPages = p;
+          if (response.meta.page >= response.meta.total_pages) break;
         }
+        if (isStale()) return;
+        const nextState: LoadedList = { key, pages, meta, loadedPages };
+        listRef.current = nextState;
+        setList(nextState);
+        setError(false);
+      } catch (reason: unknown) {
+        if (reason instanceof DOMException && reason.name === 'AbortError') return;
       }
     });
-    return () => controller.abort();
-  }, [apiQuery, listKey, page, streamRevision, view]);
+  }, [apiQuery, coordinator, page, retry, view]);
 
-  const refreshFromStream = () => setStreamRevision((revision) => revision + 1);
   useEventStream({
     module: 'realtime.public_events',
     topics: ['public:events'],
     enabled: view !== 'calendar',
-    onEvent: refreshFromStream,
-    onResync: refreshFromStream,
+    onEvent: reloadListSilent,
+    onResync: reloadListSilent,
   });
 
   // Show only up to the page in the URL, so Back to a smaller `page` shows fewer rows (cached pages

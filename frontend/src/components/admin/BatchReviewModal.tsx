@@ -39,28 +39,61 @@ function BatchReviewModalInner({
   onSuccess,
   onConflictRefresh,
 }: Omit<BatchReviewModalProps, 'open'>) {
+  const [snapshot] = useState(() => ({
+    decision,
+    eventId,
+    eventTitle,
+    registrationIds: [...registrationIds],
+  }));
   const [reviewNote, setReviewNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirmOverLimitRequired, setConfirmOverLimitRequired] = useState(false);
+  const [overLimitBaseline, setOverLimitBaseline] = useState<{
+    capacity: number | null;
+    generalRegisteredCount: number | null;
+  } | null>(null);
+  const [overLimitResetNotice, setOverLimitResetNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const isApprove = decision === 'approve';
-  const totalSelected = registrationIds.length;
+  const isApprove = snapshot.decision === 'approve';
+  const totalSelected = snapshot.registrationIds.length;
+  const liveIdSet = new Set(registrationIds);
+  const missingCount = snapshot.registrationIds.filter((id) => !liveIdSet.has(id)).length;
+  const eventChanged = Boolean(eventId) && eventId !== snapshot.eventId;
+  const hasStaleBatch = snapshot.registrationIds.length === 0 || missingCount > 0 || eventChanged;
+
   const generalNeeded = generalSelectedCount ?? totalSelected;
   const validCapacity = typeof capacity === 'number' && capacity > 0 ? capacity : null;
   const hasCapacityInfo =
     validCapacity !== null &&
     typeof generalRegisteredCount === 'number' &&
     generalRegisteredCount >= 0;
+  const currentGeneralCount = hasCapacityInfo ? generalRegisteredCount : null;
+
+  if (
+    confirmOverLimitRequired &&
+    overLimitBaseline !== null &&
+    (validCapacity !== overLimitBaseline.capacity ||
+      currentGeneralCount !== overLimitBaseline.generalRegisteredCount)
+  ) {
+    setConfirmOverLimitRequired(false);
+    setOverLimitBaseline(null);
+    setOverLimitResetNotice(
+      'Event capacity counts changed while this dialog was open. Re-check projected capacity before confirming over the limit.',
+    );
+  }
+
   const projectedGeneral = hasCapacityInfo ? generalRegisteredCount + generalNeeded : 0;
   const overCapacity = validCapacity !== null && hasCapacityInfo && projectedGeneral > validCapacity;
   const remainingAfter = validCapacity !== null && hasCapacityInfo ? Math.max(0, validCapacity - projectedGeneral) : 0;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting || hasStaleBatch) return;
     setSubmitError(null);
     setNoteError(null);
+    setOverLimitResetNotice(null);
 
     if (reviewNote.includes('\0')) {
       setNoteError('Review note contains an invalid character.');
@@ -83,9 +116,9 @@ function BatchReviewModalInner({
 
     setSubmitting(true);
     try {
-      const res = await batchReviewAdminRegistrations(eventId, {
-        decision,
-        registration_ids: registrationIds,
+      const res = await batchReviewAdminRegistrations(snapshot.eventId, {
+        decision: snapshot.decision,
+        registration_ids: snapshot.registrationIds,
         ...(trimmed ? { review_note: trimmed } : {}),
         ...(isApprove && confirmOverLimitRequired ? { confirm_over_limit: true } : {}),
       });
@@ -93,6 +126,10 @@ function BatchReviewModalInner({
     } catch (err) {
       if (isApprove && err instanceof ApiError && err.status === 409 && err.code === 'confirmation_required') {
         setConfirmOverLimitRequired(true);
+        setOverLimitBaseline({
+          capacity: validCapacity,
+          generalRegisteredCount: currentGeneralCount,
+        });
         setSubmitError(getFriendlyErrorMessage(err));
         return;
       }
@@ -128,6 +165,7 @@ function BatchReviewModalInner({
             form="batch-review-form"
             variant={isApprove ? 'primary' : 'destructive'}
             loading={submitting}
+            disabled={submitting || hasStaleBatch}
           >
             {isApprove ? <Check size={14} aria-hidden="true" /> : <X size={14} aria-hidden="true" />}
             {isApprove ? `Confirm approve (${totalSelected})` : `Confirm reject (${totalSelected})`}
@@ -136,11 +174,19 @@ function BatchReviewModalInner({
       }
     >
       <form id="batch-review-form" className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
+        {hasStaleBatch ? (
+          <Alert tone="warning">
+            {missingCount > 0
+              ? `${missingCount} of ${totalSelected} selected ${totalSelected === 1 ? 'application is' : 'applications are'} no longer eligible or in this view. Your notes are preserved and submission is blocked to prevent sending a partial batch — cancel to review the updated list.`
+              : 'The selected batch context changed while this dialog was open. Cancel and reopen to confirm your selection.'}
+          </Alert>
+        ) : null}
+        {overLimitResetNotice ? <Alert tone="warning">{overLimitResetNotice}</Alert> : null}
         {submitError ? <Alert tone="destructive">{submitError}</Alert> : null}
 
         <div className="ui-flex ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
           <div className="text-sm text-text-strong">
-            <strong>Event:</strong> {eventTitle}
+            <strong>Event:</strong> {eventTitle || snapshot.eventTitle}
           </div>
           <div className="text-sm text-text-muted">
             Selected applications: <strong className="tabular-nums text-text-strong">{totalSelected}</strong>
@@ -221,7 +267,15 @@ function BatchReviewModalInner({
 }
 
 export function BatchReviewModal({ open, ...props }: BatchReviewModalProps) {
-  if (!open || props.registrationIds.length === 0) return null;
-  const resetKey = `${props.decision}-${props.eventId}-${props.registrationIds.join(',')}`;
+  const [wasOpen, setWasOpen] = useState(false);
+  const [sessionSeq, setSessionSeq] = useState(0);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setSessionSeq((n) => n + 1);
+    }
+  }
+  if (!open) return null;
+  const resetKey = `${props.decision}-${props.eventId}-${sessionSeq}`;
   return <BatchReviewModalInner key={resetKey} {...props} />;
 }

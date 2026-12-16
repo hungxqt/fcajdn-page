@@ -16,6 +16,7 @@ export type ModalProps = {
   footer?: ReactNode;
   size?: DialogSize;
   initialFocusRef?: RefObject<HTMLElement | null>;
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
 };
 
 export function Modal({
@@ -26,6 +27,7 @@ export function Modal({
   footer,
   size = 'md',
   initialFocusRef,
+  fallbackFocusRef,
 }: ModalProps) {
   const openerRef = useRef<HTMLElement | null>(null);
 
@@ -37,10 +39,17 @@ export function Modal({
 
   const restoreOpenerFocus = useCallback(() => {
     const opener = openerRef.current;
-    if (!opener?.isConnected) return;
-    opener.focus();
     openerRef.current = null;
-  }, []);
+    if (!opener) return;
+    if (opener.isConnected) {
+      opener.focus();
+      return;
+    }
+    const fallback = fallbackFocusRef?.current;
+    if (fallback?.isConnected) {
+      fallback.focus();
+    }
+  }, [fallbackFocusRef]);
 
   useEffect(() => {
     if (!open) return;

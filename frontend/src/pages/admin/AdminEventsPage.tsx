@@ -4,7 +4,8 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { Copy, Ellipsis, Plus, Trash2 } from "lucide-react";
 import { pendingAttendeeLabel, pendingAttendeeQueue } from "../../components/admin/eventReviewLinks";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/shadcn/dropdown-menu";
-import { useEventStream } from "../../hooks/useEventStream";
+import { useEventStreamSubscriptions } from "../../hooks/useEventStream";
+import { useRefreshCoordinator } from "../../hooks/useRefreshCoordinator";
 import {
   AdminFilterBar,
   AdminFilterField,
@@ -100,7 +101,9 @@ function EventListActions({ event, onDuplicate, onRemove }: {
           if (!action || !trigger) return;
           nextAction.current = null;
           event.preventDefault();
-          trigger.focus();
+          if (trigger.isConnected) {
+            trigger.focus();
+          }
           if (action === "duplicate") onDuplicate(trigger);
           else onRemove();
         }}>
@@ -147,11 +150,17 @@ export function AdminEventsPage() {
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const pageTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const coordinator = useRefreshCoordinator();
+  const queryKey = `${status}\u0000${sort}\u0000${page}\u0000${qParam}`;
+  const activeQueryKeyRef = useRef(queryKey);
+  useEffect(() => {
+    activeQueryKeyRef.current = queryKey;
+  }, [queryKey]);
   const resultRef = useRef(result);
   useEffect(() => {
     resultRef.current = result;
   }, [result]);
-  const silentControllerRef = useRef<AbortController | null>(null);
 
   if (qParam !== syncedQParam) {
     setSyncedQParam(qParam);
@@ -183,10 +192,11 @@ export function AdminEventsPage() {
   }, [searchInput, qParam, searchParams, setSearchParams]);
 
   useEffect(() => {
-    const controller = new AbortController();
+    const targetQueryKey = queryKey;
+    const handle = coordinator.beginNormal();
     Promise.resolve()
       .then(() => {
-        if (controller.signal.aborted) return null;
+        if (!handle.isCurrent()) return null;
         setLoading(true);
         setErrorMsg(null);
         return apiFetch<ListResponse<AdminEventSummaryView>>(
@@ -199,71 +209,65 @@ export function AdminEventsPage() {
               page,
               page_size: 20,
             },
-            signal: controller.signal,
+            signal: handle.signal,
           },
         );
       })
       .then((res) => {
-        if (res && !controller.signal.aborted) setResult(res);
+        if (res && handle.isCurrent() && activeQueryKeyRef.current === targetQueryKey) {
+          setResult(res);
+        }
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        if (!controller.signal.aborted)
+        if (handle.isCurrent() && activeQueryKeyRef.current === targetQueryKey) {
           setErrorMsg(getFriendlyErrorMessage(err));
+        }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        const shouldClear = handle.isLatestNormal();
+        handle.finish();
+        if (shouldClear) setLoading(false);
       });
     return () => {
-      controller.abort();
-      silentControllerRef.current?.abort();
+      handle.cancel();
     };
-  }, [status, sort, page, qParam, refreshKey]);
+  }, [coordinator, page, qParam, queryKey, refreshKey, sort, status]);
 
   const reloadSilent = useCallback(() => {
     if (!resultRef.current) {
       setRefreshKey((k) => k + 1);
       return;
     }
-    silentControllerRef.current?.abort();
-    const controller = new AbortController();
-    silentControllerRef.current = controller;
-    apiFetch<ListResponse<AdminEventSummaryView>>("/api/v1/admin/events", {
-      query: {
-        status: status === "all" ? undefined : status,
-        sort,
-        q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
-        page,
-        page_size: 20,
-      },
-      signal: controller.signal,
-    })
-      .then((res) => {
-        if (!controller.signal.aborted) {
+    const targetQueryKey = queryKey;
+    coordinator.requestSilent(async (handle) => {
+      try {
+        const res = await apiFetch<ListResponse<AdminEventSummaryView>>("/api/v1/admin/events", {
+          query: {
+            status: status === "all" ? undefined : status,
+            sort,
+            q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
+            page,
+            page_size: 20,
+          },
+          signal: handle.signal,
+        });
+        if (handle.isCurrent() && activeQueryKeyRef.current === targetQueryKey) {
           setResult(res);
           setErrorMsg(null);
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
-      })
-      .finally(() => {
-        if (silentControllerRef.current === controller) {
-          silentControllerRef.current = null;
-        }
-      });
-  }, [page, qParam, sort, status]);
+      }
+    });
+  }, [coordinator, page, qParam, queryKey, sort, status]);
 
-  useEventStream({
-    module: "realtime.admin_dashboard",
-    topics: ["admin:events"],
-    onEvent: reloadSilent,
-    onResync: reloadSilent,
-  });
-
-  useEventStream({
-    module: "realtime.public_events",
-    topics: ["public:events"],
+  useEventStreamSubscriptions({
+    subscriptions: [
+      { module: "realtime.admin_dashboard", topics: ["admin:events"] },
+      { module: "realtime.public_events", topics: ["public:events"] },
+      { module: "realtime.review_queue", topics: ["admin:registrations"] },
+    ],
     onEvent: reloadSilent,
     onResync: reloadSilent,
   });
@@ -276,25 +280,36 @@ export function AdminEventsPage() {
     setSearchParams(next);
   };
 
+  const liveRemoveEvent = removeTarget
+    ? result?.data.find((ev) => ev.id === removeTarget.id) ?? null
+    : null;
+  const removeTargetMissing = Boolean(removeTarget && result && !liveRemoveEvent);
+  const liveCloneEvent = cloneTarget
+    ? result?.data.find((ev) => ev.id === cloneTarget.id) ?? null
+    : null;
+  const cloneTargetMissing = Boolean(cloneTarget && result && !liveCloneEvent);
+
   const handleConfirmRemove = async () => {
-    if (!removeTarget || removing) return;
+    if (!removeTarget || removing || removeTargetMissing) return;
     setRemoving(true);
     setRemoveError(null);
-    const removedTitle = removeTarget.title;
-    try {
-      await deleteAdminEvent(removeTarget.id);
-      setRemoveTarget(null);
-      setNoticeMsg(`Removed "${removedTitle}".`);
-      if (result && result.data.length <= 1 && page > 1) {
-        updateParam("page", String(page - 1));
-      } else {
-        setRefreshKey((k) => k + 1);
+    const removedTitle = (liveRemoveEvent ?? removeTarget).title;
+    await coordinator.runMutation(async () => {
+      try {
+        await deleteAdminEvent(removeTarget.id);
+        setRemoveTarget(null);
+        setNoticeMsg(`Removed "${removedTitle}".`);
+        if (result && result.data.length <= 1 && page > 1) {
+          updateParam("page", String(page - 1));
+        } else {
+          setRefreshKey((k) => k + 1);
+        }
+      } catch (err) {
+        setRemoveError(getFriendlyErrorMessage(err));
+      } finally {
+        setRemoving(false);
       }
-    } catch (err) {
-      setRemoveError(getFriendlyErrorMessage(err));
-    } finally {
-      setRemoving(false);
-    }
+    });
   };
 
   const mobile = useAdminMobileLayout();
@@ -316,6 +331,7 @@ export function AdminEventsPage() {
     <AdminPage>
       <AdminPageHeader
         title="Manage events"
+        titleRef={pageTitleRef}
         description="Create, edit, publish, cancel, and remove events, and configure speakers."
         meta={
           result && result.meta.total_pages <= 1 ? (
@@ -501,16 +517,30 @@ export function AdminEventsPage() {
 
       <CloneEventModal
         open={Boolean(cloneTarget)}
-        source={cloneTarget}
+        source={liveCloneEvent ?? cloneTarget}
+        staleNotice={
+          cloneTargetMissing
+            ? "This event is no longer in the current list (it may have been deleted or moved off this page). Close this dialog to review the updated list."
+            : null
+        }
+        confirmDisabled={cloneTargetMissing}
         onClose={() => setCloneTarget(null)}
         returnFocusRef={cloneTriggerRef}
+        fallbackFocusRef={pageTitleRef}
       />
 
       <RemoveEventModal
         open={Boolean(removeTarget)}
-        event={removeTarget}
+        event={liveRemoveEvent ?? removeTarget}
         busy={removing}
         error={removeError}
+        staleNotice={
+          removeTargetMissing
+            ? "This event is no longer in the current list (it may have already been removed or filtered out). Close this dialog and check the updated list."
+            : null
+        }
+        confirmDisabled={removeTargetMissing}
+        fallbackFocusRef={pageTitleRef}
         onClose={() => {
           if (!removing) {
             setRemoveTarget(null);
