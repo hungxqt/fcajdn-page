@@ -36,7 +36,9 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 COPY --from=planner /usr/src/recipe.json recipe.json
 # Dependency layer exported to GitHub Actions cache (`type=gha,scope=event-platform`).
-RUN cargo chef cook --release --locked --bin event_platform-cli --recipe-path recipe.json
+ARG CARGO_BUILD_JOBS=""
+RUN if [ -z "${CARGO_BUILD_JOBS}" ]; then unset CARGO_BUILD_JOBS; fi \
+    && cargo chef cook --release --locked --bin event_platform-cli --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY .cargo .cargo
 COPY migration migration
@@ -45,7 +47,8 @@ COPY src src
 COPY frontend/public/brand/aws-bimi.svg frontend/public/brand/aws-bimi.svg
 ARG BUILD_SHA=dev
 ENV BUILD_SHA=${BUILD_SHA}
-RUN cargo build --release --locked --bin event_platform-cli
+RUN if [ -z "${CARGO_BUILD_JOBS}" ]; then unset CARGO_BUILD_JOBS; fi \
+    && cargo build --release --locked --bin event_platform-cli
 
 FROM debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS runtime
 RUN apt-get update \

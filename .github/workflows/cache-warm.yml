@@ -50,11 +50,12 @@ concurrency:
 # Same as ci.yaml.
 env:
   CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: "2"
 
 jobs:
   warm-rust-tests:
     name: Warm rust-tests cache
-    runs-on: ubuntu-latest
+    runs-on: ["self-hosted", "linux", "ci"]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -69,7 +70,7 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: /tmp/test-db-metrics.tsv
+      TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
       # Keep these identical to the test shards in ci.yaml: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -77,6 +78,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "10"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95.0"
@@ -90,7 +95,7 @@ jobs:
 
   warm-clippy:
     name: Warm clippy cache
-    runs-on: ubuntu-latest
+    runs-on: ["self-hosted", "linux", "ci"]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -99,6 +104,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check free disk space
+        env:
+          MIN_FREE_DISK_GB: "10"
+        run: bash deploy/ci/check-disk-space.sh
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.95.0"

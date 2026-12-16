@@ -47,18 +47,19 @@ Thực hiện độc lập hoàn toàn giữa Dev và Production qua GitHub Acti
 
 ---
 
-## 3. Quản lý Self-Hosted Runners (`dev` & `production`)
+## 3. Quản lý Self-Hosted Runners (`ci`, `dev` & `production`)
 
-Trên VM `100.74.1.52`, hai runner cần tách thư mục cài đặt và nhãn (labels) rõ ràng:
+Trên VM `100.74.1.52`, ba runner tách biệt user, thư mục cài đặt, Docker daemon và nhãn (labels) rõ ràng (chi tiết cài đặt và cgroup cho `fcajdn-ci` xem [ci-runner-guide.md](ci-runner-guide.md)):
 
-| Thuộc tính | Runner Production | Runner Dev |
-|---|---|---|
-| User & Docker daemon | User vận hành Prod + Docker rootful | User không đặc quyền `devci` + **Docker Rootless** (`DOCKER_HOST=unix:///run/user/<DEV_UID>/docker.sock`) |
-| Labels bắt buộc | `self-hosted`, `linux`, `production` | `self-hosted`, `linux`, `dev` |
-| Giới hạn tài nguyên cgroup | Theo host mặc định | `user-<DEV_UID>.slice` (`MemoryHigh=2560M`, `MemoryMax=3G`, `CPUQuota=200%`, `TasksMax=2048`) |
-| Thư mục deploy sở hữu | `/opt/fcajdn-page` | `/opt/fcajdn-page-dev` (`0750`, thuộc riêng `devci`) |
-| Cô lập trạng thái `.deploy-state` | Mode `0700` / `0600` (không chia sẻ sang Dev) | Mode `0700` / `0600` (không đọc được `/opt/fcajdn-page` hay `/run/docker.sock`) |
-| Khóa đồng bộ (`flock`) | `/opt/fcajdn-page/.deploy-state/.deploy.lock` (`0600`) | `/opt/fcajdn-page-dev/.deploy-state/.deploy.lock` (`0600`) |
+| Thuộc tính | Runner Production | Runner Dev | Runner CI (`fcajdn-ci`) |
+|---|---|---|---|
+| User & Docker daemon | User vận hành Prod + Docker rootful | User `devci` + **Docker Rootless** (`unix:///run/user/<DEV_UID>/docker.sock`) | User `gh-ci` + **Docker Rootless** (`unix:///run/user/<CI_UID>/docker.sock`) |
+| Labels bắt buộc | `self-hosted`, `linux`, `production` | `self-hosted`, `linux`, `dev` | `self-hosted`, `linux`, `ci` |
+| Phạm vi công việc | Chỉ `plan`, `deploy` Production | Chỉ `plan`, `deploy` Dev | CI, cache warm/cleanup, CD `build`, `publish_verified`, `publish_latest` |
+| Giới hạn tài nguyên cgroup | Ưu tiên host (`CPUWeight=500`, `IOWeight=500`) | `user-<DEV_UID>.slice` (`MemoryHigh=2560M`, `MemoryMax=3G`, `CPUQuota=200%`, `TasksMax=2048`) | `user-<CI_UID>.slice` (công thức theo baseline trên 16 GiB RAM / 4 GiB swap; `CPUWeight=50`, `IOWeight=50`, `CPUQuota=200%`) |
+| Thư mục sở hữu | `/opt/fcajdn-page` | `/opt/fcajdn-page-dev` (`0750`, thuộc riêng `devci`) | Chỉ `/home/gh-ci` (không truy cập `/opt/fcajdn-page*`) |
+| Cô lập trạng thái `.deploy-state` | Mode `0700` / `0600` (không chia sẻ sang Dev/CI) | Mode `0700` / `0600` (không đọc được Prod hay CI) | Không có trạng thái deploy |
+| Khóa đồng bộ (`flock`) | `/opt/fcajdn-page/.deploy-state/.deploy.lock` (`0600`) | `/opt/fcajdn-page-dev/.deploy-state/.deploy.lock` (`0600`) | 1 runner instance duy nhất (tuần tự hóa job CI/build) |
 
 ### Lệnh kiểm tra nhanh trên VM (chỉ đọc)
 
@@ -72,6 +73,7 @@ sudo journalctl -u actions.runner.<org>-<repo>.<runner-name>.service -n 100 --no
 # Kiểm tra các container và Compose projects đang chạy (từng daemon riêng biệt)
 docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
 sudo -u devci XDG_RUNTIME_DIR=/run/user/$(id -u devci) DOCKER_HOST=unix:///run/user/$(id -u devci)/docker.sock docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+sudo -u gh-ci XDG_RUNTIME_DIR=/run/user/$(id -u gh-ci) DOCKER_HOST=unix:///run/user/$(id -u gh-ci)/docker.sock docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
 docker compose ls
 ```
 
