@@ -7,7 +7,7 @@ Trên repository:
 - [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml): File Compose đứng **độc lập hoàn toàn** cho Dev (không merge `docker-compose.prod.yml`, không dùng `!reset`/`!override`, chỉ ghép cùng `docker-compose.dev.secrets.yml`):
   - `name: event-platform-dev`
   - Bao gồm đầy đủ `mailpit`, `minio`, `minio-init`, `minio-proxy`, `postgres`, `proxy-certs`, `proxy`, `db-grants`, `migrate`, `doctor`, `api`, `worker`, `scheduler`
-  - Image ứng dụng chuẩn hóa theo `tqhung0105/fcajdn-page` gắn digest SHA256 (`dev-<sha12>@sha256:...`)
+  - Image ứng dụng chuẩn hóa theo `ghcr.io/hungxqt/fcajdn-page-dev` gắn digest SHA256 (`dev-<sha12>@sha256:...`)
   - Giới hạn RAM từng container (`512m` cho `api`/`postgres`, `256m` cho `worker`/`minio`, `128m` cho `scheduler`/`proxy`/`mailpit`, `64m` cho `minio-proxy`) thực thi trong cgroup v2 slice của user `devci`
   - Tách tag infra image (`DEV_INFRA_TAG:-dev`) tránh nhầm lẫn với tag `:1`
   - Cấu hình `HOST=https://dev-page.awsfcaj.tech`, `FRONTEND_URL=https://dev-page.awsfcaj.tech`, `GOOGLE_OAUTH_ENABLED="false"`, `ALLOW_INSECURE_LOCAL_TRANSPORT="true"`, `MAILER_HOST=mailpit`, `MAILER_PORT=1025`, `MAILER_TLS=none`, `STORAGE_BUCKET=event-platform-dev-slides`

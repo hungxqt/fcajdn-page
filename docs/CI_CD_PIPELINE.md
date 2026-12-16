@@ -74,23 +74,23 @@ Chia làm 4 job tách bạch đặc quyền:
    - Đặt `tag=dev-<sha12>` cho `dev` và `tag=<sha12>` cho `production` (không đọc chéo state hay promote giữa các nhánh).
 
 2. **`build` (GitHub-hosted `ubuntu-latest`)**
-   - Chỉ job này (và `publish_latest`) giữ secret push Docker Hub (`DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`).
+   - Chỉ job này (và `publish_latest`) yêu cầu `permissions: packages: write`, đăng nhập `ghcr.io` bằng `secrets.GITHUB_TOKEN` (không cần lưu token push tĩnh trong Repository Secrets).
    - Luôn build trực tiếp từ commit `needs.plan.outputs.sha` đã checkout (Cách B — không kiểm tra tái sử dụng `:tag` và không promote digest chéo nhánh).
    - Dùng Buildx GitHub Actions cache scope tách riêng theo môi trường: `scope=event-platform-dev` cho Dev và `scope=event-platform-prod` cho Production.
    - Gắn nhãn truy xuất:
      - `org.opencontainers.image.revision=<sha40>`
      - `org.opencontainers.image.source=<repo_url>`
      - `dev.fcajdn.deployable-hash=<sha256_tree_hash>`
-   - Xác minh digest tuyệt đối qua `steps.docker_build.outputs.digest` (`BUILT_DIGEST`), chỉ đẩy tag `dev-<sha12>` hoặc `<sha12>`; **chưa cập nhật `:latest` ở bước này**.
+   - Xác minh digest tuyệt đối qua `steps.docker_build.outputs.digest` (`BUILT_DIGEST`), chỉ đẩy vào package riêng của từng môi trường (`ghcr.io/hungxqt/fcajdn-page-dev:dev-<sha12>` cho Dev hoặc `ghcr.io/hungxqt/fcajdn-page:<sha12>` cho Production); **chưa cập nhật `:latest` ở bước này**.
 
 3. **`deploy` (self-hosted runner với GitHub Environment `dev` hoặc `production`)**
    - Checkout đúng commit `needs.plan.outputs.sha` và thực thi [deploy/ci/run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh).
-   - Chỉ nhận `DOCKERHUB_PULL_*` (tùy chọn read-only) và `DEV_*` (chỉ khi chạy trên Environment `dev`); **tuyệt đối không truyền push token `DOCKERHUB_TOKEN` xuống self-hosted runner**.
+   - Chỉ yêu cầu `permissions: packages: read` kèm token ngắn hạn `GITHUB_TOKEN` (tùy chọn `REGISTRY_PULL_*`) và `DEV_*` (chỉ khi chạy trên Environment `dev`); **tuyệt đối không cấp `packages: write` hay push token xuống self-hosted runner**.
    - Runner `dev` chạy dưới tài khoản tách biệt `devci` + **Docker Rootless**, không chia sẻ socket hay thư mục với runner `production`.
    - Chi tiết bên trong `run-deploy.sh`:
      1. Nếu là `dev`: đồng bộ các file `deploy/` cần thiết cho Dev (`docker-compose.dev.yml`, `nginx/`, `postgres/`, scripts) sang `/opt/fcajdn-page-dev/deploy` và sinh `/opt/fcajdn-page-dev/docker-compose.dev.secrets.yml` (quyền `0600`) qua [deploy/ci/render-dev-secrets.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/render-dev-secrets.sh).
      2. Chiếm khóa `flock` **theo từng môi trường** tại `${DEPLOY_DIR}/.deploy-state/.deploy.lock` (`chmod 700` thư mục `.deploy-state`, `umask 077`, mode `0600`).
-     3. Pull `tqhung0105/fcajdn-page@<digest>`, xác minh `RepoDigests` + khớp chặt `org.opencontainers.image.revision == $SHA` và `dev.fcajdn.deployable-hash == $DEPLOYABLE_HASH`, kiểm tra `docker compose config --format json` khớp 100% digest trên `migrate`, `doctor`, `api`, `worker`, `scheduler`.
+     3. Đăng nhập `ghcr.io` bằng `REGISTRY_PULL_*` / `GITHUB_TOKEN` (read-only), pull `<IMAGE_REPOSITORY>@<digest>`, xác minh `RepoDigests` + khớp chặt `org.opencontainers.image.revision == $SHA` và `dev.fcajdn.deployable-hash == $DEPLOYABLE_HASH`, kiểm tra `docker compose config --format json` khớp 100% `${IMAGE_REPOSITORY}...@<digest>` trên `migrate`, `doctor`, `api`, `worker`, `scheduler`.
      4. Đảm bảo hạ tầng phụ trợ (`postgres`, `minio` + `minio-init`, `mailpit` trên Dev) sẵn sàng mà không khởi động lại khi đang khỏe; dựng lại `proxy_img` trước khi chạy idempotent `proxy-certs` trên mọi lần deploy (nếu chứng chỉ vừa gia hạn, `PROXY_CERTS_REGENERATED=true` sẽ ép tái tạo các proxy sau khi rollover app).
      5. Kiểm tra pending non-backward-compatible migration (fail-closed trừ khi `maintenance=true`), kiểm tra rollback incompatible migration, chạy M5 gate nếu cần.
      6. Backup & Drain: nếu `maintenance=true`, dừng app clean -> đợi `0` kết nối DB `app_runtime`/`app_queue`. Khi `public.events` tồn tại và (`maintenance=true` hoặc `BACKUP_BEFORE_DEPLOY` khác `false`, mặc định trên Prod là `true`), backup `pg_dump -Fc` + kiểm tra TOC + ghi bảng `public.backup_runs`.
@@ -102,15 +102,15 @@ Chia làm 4 job tách bạch đặc quyền:
 
 4. **`publish_latest` (`ubuntu-latest`, gắn `environment: ${{ inputs.environment }}`, sau khi `deploy` thành công)**
    - Chỉ chạy khi `inputs.publish_latest == true`, `needs.plan.outputs.publish_latest == 'true'` (forward deploy không rollback trên `main`), và `needs.deploy.result == 'success'`.
-   - Gắn `tqhung0105/fcajdn-page:latest` trỏ vào `@sha256:<digest>` vừa vượt qua smoke test Production.
+   - Gắn `ghcr.io/hungxqt/fcajdn-page:latest` trỏ vào `@sha256:<digest>` vừa vượt qua smoke test Production.
 
 ---
 
-## 3. Tách biệt Build, Tag & Cache Scope giữa Dev và Production (Cách B)
+## 3. Tách biệt Package GHCR, Tag & Cache Scope giữa Dev và Production (Cách B)
 
-Mặc dù dùng chung repository Docker Hub `tqhung0105/fcajdn-page`, pipeline tách bạch hoàn toàn artifact và ranh giới bảo mật giữa hai nhánh:
+Mỗi môi trường sử dụng một package GHCR riêng biệt (mặc định liên kết vào repo `hungxqt/fcajdn-page` với quyền `packages: write` khi build và `packages: read` khi deploy):
 
-1. **Tag & cleanup theo namespace**: Dev sử dụng tag `dev-<sha12>`, Production sử dụng `<sha12>` và `:latest` (chỉ cập nhật bởi `publish_latest` sau smoke test Production). Bước cleanup chỉ được phép dọn tag trong namespace của chính môi trường đó.
+1. **Tách package & namespace cleanup**: Dev đẩy vào `ghcr.io/hungxqt/fcajdn-page-dev` với tag `dev-<sha12>`, Production đẩy vào `ghcr.io/hungxqt/fcajdn-page` với tag `<sha12>` và `:latest` (chỉ cập nhật bởi `publish_latest` sau smoke test Production). Bước cleanup chỉ thao tác trên đúng `IMAGE_REPOSITORY` và namespace tag của chính môi trường đó.
 2. **Luôn build từ commit mục tiêu (không promote chéo nhánh)**: Dev runner (`devci`) không chia sẻ trạng thái hay quyền đọc file sang thư mục Production (`/opt/fcajdn-page`) và ngược lại; `main` luôn biên dịch lại image từ commit đã merge với chữ ký `org.opencontainers.image.revision` khớp chính xác 100%.
 3. **Cache Buildx tách riêng**: `scope=event-platform-dev` và `scope=event-platform-prod` tránh cache poisoning giữa `develop` và `main`.
 

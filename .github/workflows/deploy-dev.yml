@@ -2,10 +2,10 @@
 #
 #   push/merge to develop ──► plan (runner: dev) ──► build (GitHub-hosted) ──► deploy (runner: dev)
 #
-# Dev never updates `:latest`, builds and runs `:dev-<sha12>` tags, isolates Postgres/MinIO/Compose
-# project (`event-platform-dev`) under its own rootless Docker daemon, renders GitHub Environment `dev`
-# secrets into `docker-compose.dev.secrets.yml` (mode 0600, no `.env`), and runs standalone
-# `deploy/docker-compose.dev.yml`.
+# Dev never updates `:latest`, builds and pushes `ghcr.io/hungxqt/fcajdn-page-dev:dev-<sha12>`
+# under its own GHCR package, isolates Postgres/MinIO/Compose project (`event-platform-dev`) under its own
+# rootless Docker daemon, renders GitHub Environment `dev` secrets into `docker-compose.dev.secrets.yml`
+# (mode 0600, no `.env`), and runs standalone `deploy/docker-compose.dev.yml`.
 name: Deploy Dev
 
 on:
@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 # Serialize Dev deployments; never cancel an active deployment when a newer commit arrives.
 concurrency:
@@ -51,6 +52,8 @@ jobs:
       compose_files: deploy/docker-compose.dev.yml,docker-compose.dev.secrets.yml
       env_file: ""
       state_file: ${{ vars.DEV_DEPLOY_STATE_FILE || '.deploy-state/dev.json' }}
+      image_repository: ${{ vars.DEV_IMAGE_REPOSITORY || 'ghcr.io/hungxqt/fcajdn-page-dev' }}
+      registry: ${{ vars.DEV_CONTAINER_REGISTRY || 'ghcr.io' }}
       storage_provider: minio
       base_url: ${{ vars.DEV_DEPLOY_BASE_URL || 'https://dev-page.awsfcaj.tech' }}
       public_url: https://dev-page.awsfcaj.tech

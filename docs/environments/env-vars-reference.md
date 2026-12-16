@@ -71,12 +71,14 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 
 ## 2. GitHub Secrets & Variables
 
-### 2.1. Repository Secrets (chỉ Job `build` & `publish_latest` trên `ubuntu-latest`)
+### 2.1. GitHub Container Registry (`ghcr.io`) & Permissions (Không cần static registry secret)
 
-- `DOCKERHUB_USERNAME`: Tài khoản Docker Hub để đẩy image.
-- `DOCKERHUB_TOKEN`: Access token có quyền push (tuyệt đối **không** truyền vào job `deploy` trên self-hosted runner).
+- Workflow sử dụng `secrets.GITHUB_TOKEN` (ngắn hạn, tự cấp phát theo từng run) thay vì static username/token dài hạn:
+  - Job `build` & `publish_latest` (`ubuntu-latest`): `packages: write`.
+  - Job `deploy` (self-hosted runner): `packages: read` — tuyệt đối **không** có quyền push lên registry.
+- Tùy chọn override khi dùng registry khác hoặc mirror nội bộ: `REGISTRY_PULL_USERNAME`, `REGISTRY_PULL_TOKEN` (secrets), `DEV_IMAGE_REPOSITORY` / `DEV_CONTAINER_REGISTRY`, `PROD_IMAGE_REPOSITORY` / `PROD_CONTAINER_REGISTRY` (variables).
 
-### 2.2. GitHub Environment `dev` Secrets (11 biến bắt buộc + pull tùy chọn)
+### 2.2. GitHub Environment `dev` Secrets (11 biến bắt buộc)
 
 - `DEV_POSTGRES_PASSWORD`
 - `DEV_APP_OWNER_PASSWORD`
@@ -89,7 +91,6 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 - `DEV_MINIO_ROOT_PASSWORD` (tối thiểu 8 ký tự)
 - `DEV_STORAGE_ACCESS_KEY_ID`
 - `DEV_STORAGE_SECRET_ACCESS_KEY`
-- Tùy chọn read-only cho runner `dev` / `production`: `DOCKERHUB_PULL_USERNAME`, `DOCKERHUB_PULL_TOKEN`.
 
 ### 2.3. GitHub Repository Variables (Tất cả đều có giá trị mặc định an toàn)
 

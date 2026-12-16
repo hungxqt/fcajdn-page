@@ -16,7 +16,7 @@ x-logging: &logging
     max-file: "5"
 
 x-dev-app: &dev-app
-  image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+  image: ${APP_IMAGE:-ghcr.io/hungxqt/fcajdn-page-dev:${IMAGE_TAG:-dev}}
   restart: unless-stopped
   logging: *logging
   security_opt: ["no-new-privileges:true"]

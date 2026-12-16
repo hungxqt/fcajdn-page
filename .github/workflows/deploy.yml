@@ -5,8 +5,8 @@
 #                                                                 └──► publish :latest (GitHub-hosted)
 #
 # Preserves Production configuration compatibility (`DEPLOY_DIR`, `DEPLOY_COMPOSE_FILE`, `.deploy-state/production.json`),
-# always builds immutable `:<sha12>@sha256:...` images from the checked-out `main` commit, keeps per-environment
-# isolation from Dev, and only moves `:latest` after Production smoke tests pass.
+# always builds immutable `ghcr.io/hungxqt/fcajdn-page:<sha12>@sha256:...` images from the checked-out `main` commit,
+# keeps per-environment isolation from Dev, and only moves `:latest` after Production smoke tests pass.
 name: Deploy
 
 on:
@@ -30,6 +30,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 # Serialize production deployments; never cancel an active deployment when a newer commit arrives.
 concurrency:
@@ -52,6 +53,8 @@ jobs:
       compose_files: ${{ vars.PROD_DEPLOY_COMPOSE_FILES || vars.DEPLOY_COMPOSE_FILE || 'docker-compose.local.yml' }}
       env_file: ${{ vars.PROD_DEPLOY_ENV_FILE || vars.DEPLOY_ENV_FILE || '' }}
       state_file: ${{ vars.PROD_DEPLOY_STATE_FILE || vars.DEPLOY_STATE_FILE || '.deploy-state/production.json' }}
+      image_repository: ${{ vars.PROD_IMAGE_REPOSITORY || 'ghcr.io/hungxqt/fcajdn-page' }}
+      registry: ${{ vars.PROD_CONTAINER_REGISTRY || 'ghcr.io' }}
       storage_provider: ${{ vars.PROD_DEPLOY_STORAGE_PROVIDER || vars.DEPLOY_STORAGE_PROVIDER || '' }}
       base_url: ${{ vars.PROD_DEPLOY_BASE_URL || vars.DEPLOY_BASE_URL || '' }}
       public_url: ${{ vars.PUBLIC_URL || 'https://dn.awsfcaj.tech' }}

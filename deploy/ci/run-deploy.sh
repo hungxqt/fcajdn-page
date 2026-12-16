@@ -97,10 +97,14 @@ cleanup_docker_config() {
 
 main() {
   echo "::group::Validate deployment environment"
-  : "${ENVIRONMENT:?}" "${COMPOSE_PROJECT_NAME:?}" "${DEPLOY_DIR:?}" "${DOCKERHUB_REPOSITORY:?}"
+  IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-}"
+  : "${ENVIRONMENT:?}" "${COMPOSE_PROJECT_NAME:?}" "${DEPLOY_DIR:?}" "${IMAGE_REPOSITORY:?}"
   : "${SHA:?}" "${TAG:?}" "${IMAGE_DIGEST:?}" "${DEPLOYABLE_HASH:?}"
   : "${IS_ROLLBACK:?}" "${MAINTENANCE:?}" "${FORCE:?}" "${UPDATE_NGINX:?}"
   UPDATE_POSTGRES="${UPDATE_POSTGRES:-false}"
+
+  [[ "$IMAGE_REPOSITORY" == "${IMAGE_REPOSITORY,,}" ]] || { echo "::error::IMAGE_REPOSITORY must be lowercase: $IMAGE_REPOSITORY" >&2; exit 1; }
+  [[ "$IMAGE_REPOSITORY" =~ ^[a-z0-9._-]+(/[a-z0-9._-]+)+$ ]] || { echo "::error::Invalid IMAGE_REPOSITORY format: $IMAGE_REPOSITORY" >&2; exit 1; }
 
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid target SHA: $SHA" >&2; exit 1; }
   if [ "$ENVIRONMENT" = "dev" ]; then
@@ -110,7 +114,7 @@ main() {
   fi
   [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Invalid image digest: $IMAGE_DIGEST" >&2; exit 1; }
   [[ "$DEPLOYABLE_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid deployable_hash: $DEPLOYABLE_HASH" >&2; exit 1; }
-  IMAGE_REF="${IMAGE_REF:-${DOCKERHUB_REPOSITORY}:${TAG}@${IMAGE_DIGEST}}"
+  IMAGE_REF="${IMAGE_REF:-${IMAGE_REPOSITORY}:${TAG}@${IMAGE_DIGEST}}"
   : "${IMAGE_REF:?}"
   case "$MAINTENANCE" in true|false) ;; *) echo "::error::Invalid maintenance flag: $MAINTENANCE" >&2; exit 1 ;; esac
   case "$FORCE" in true|false) ;; *) echo "::error::Invalid force flag: $FORCE" >&2; exit 1 ;; esac
@@ -277,20 +281,35 @@ main() {
 
   trap cleanup_docker_config EXIT
 
-  if [ -n "${DOCKERHUB_PULL_USERNAME:-}" ] && [ -n "${DOCKERHUB_PULL_TOKEN:-}" ]; then
-    echo "::group::Authenticate to Docker Hub"
+  REGISTRY_HOST="${REGISTRY:-}"
+  if [ -z "$REGISTRY_HOST" ]; then
+    first_seg="${IMAGE_REPOSITORY%%/*}"
+    if [[ "$first_seg" == *.* ]] || [[ "$first_seg" == *:* ]] || [ "$first_seg" = "localhost" ]; then
+      REGISTRY_HOST="$first_seg"
+    fi
+  fi
+
+  pull_user="${REGISTRY_PULL_USERNAME:-}"
+  pull_token="${REGISTRY_PULL_TOKEN:-}"
+  if [ -n "$pull_user" ] && [ -n "$pull_token" ]; then
+    echo "::group::Authenticate to container registry (${REGISTRY_HOST:-default})"
     # Script-owned config dir: cleanup deletes only this path, never an ambient DOCKER_CONFIG
     # that the runner service may export for the deploy user.
     docker_cfg="$(mktemp -d "${RUNNER_TEMP:-/tmp}/deploy-docker-config.XXXXXX")"
     chmod 700 "$docker_cfg"
     DEPLOY_DOCKER_CONFIG_TMP="$docker_cfg"
-    printf '%s\n' "$DOCKERHUB_PULL_TOKEN" \
-      | docker --config "$docker_cfg" login --username "$DOCKERHUB_PULL_USERNAME" --password-stdin >/dev/null
+    if [ -n "$REGISTRY_HOST" ]; then
+      printf '%s\n' "$pull_token" \
+        | docker --config "$docker_cfg" login "$REGISTRY_HOST" --username "$pull_user" --password-stdin >/dev/null
+    else
+      printf '%s\n' "$pull_token" \
+        | docker --config "$docker_cfg" login --username "$pull_user" --password-stdin >/dev/null
+    fi
     export DOCKER_CONFIG="$docker_cfg"
-    echo "Authenticated to Docker Hub with read-only pull credential ($DOCKERHUB_PULL_USERNAME)."
+    echo "Authenticated to ${REGISTRY_HOST:-registry} with read-only pull credential ($pull_user)."
     echo "::endgroup::"
-  elif [ -n "${DOCKERHUB_PULL_USERNAME:-}" ] || [ -n "${DOCKERHUB_PULL_TOKEN:-}" ]; then
-    echo "::error::Both DOCKERHUB_PULL_USERNAME and DOCKERHUB_PULL_TOKEN must be set together." >&2
+  elif [ -n "$pull_user" ] || [ -n "$pull_token" ]; then
+    echo "::error::Both REGISTRY_PULL_USERNAME and REGISTRY_PULL_TOKEN must be set together." >&2
     exit 1
   fi
 
@@ -314,12 +333,12 @@ main() {
   echo "Acquired environment deployment lock."
 
   echo "::group::Pull and verify application image"
-  pull_ref="${DOCKERHUB_REPOSITORY}@${IMAGE_DIGEST}"
+  pull_ref="${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"
   docker pull --quiet "$pull_ref"
 
   repo_digests="$(docker image inspect "$pull_ref" --format '{{json .RepoDigests}}')"
-  echo "$repo_digests" | grep -Fq "${DOCKERHUB_REPOSITORY}@${IMAGE_DIGEST}" || {
-    echo "::error::Pulled image digest verification failed: expected ${DOCKERHUB_REPOSITORY}@${IMAGE_DIGEST}, got $repo_digests" >&2
+  echo "$repo_digests" | grep -Fq "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" || {
+    echo "::error::Pulled image digest verification failed: expected ${IMAGE_REPOSITORY}@${IMAGE_DIGEST}, got $repo_digests" >&2
     exit 1
   }
 
@@ -335,7 +354,7 @@ main() {
     exit 1
   fi
 
-  docker tag "$pull_ref" "${DOCKERHUB_REPOSITORY}:${TAG}"
+  docker tag "$pull_ref" "${IMAGE_REPOSITORY}:${TAG}"
 
   cfg_json="$(run_compose --profile tools config --format json)"
   check_service_image() {
@@ -346,8 +365,8 @@ main() {
       got="$(printf '%s' "$cfg_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("services",{}).get(sys.argv[1],{}).get("image",""))' "$svc")"
     fi
     [ -n "$got" ] || { echo "::error::Compose service '$svc' missing from Compose config" >&2; exit 1; }
-    if [[ "$got" != *"@${IMAGE_DIGEST}"* ]]; then
-      echo "::error::Service '$svc' resolved to '$got' instead of target digest '@${IMAGE_DIGEST}'" >&2
+    if [[ "$got" != "${IMAGE_REPOSITORY}"*"@${IMAGE_DIGEST}"* ]]; then
+      echo "::error::Service '$svc' resolved to '$got' instead of '${IMAGE_REPOSITORY}...@${IMAGE_DIGEST}'" >&2
       exit 1
     fi
   }
@@ -830,8 +849,8 @@ PY
     fi
   }
 
-  protect_ref "${DOCKERHUB_REPOSITORY}@${IMAGE_DIGEST}"
-  protect_ref "${DOCKERHUB_REPOSITORY}:latest"
+  protect_ref "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}"
+  protect_ref "${IMAGE_REPOSITORY}:latest"
 
   # Protect all images referenced by any container visible to the current Docker context.
   while IFS= read -r cimg; do
@@ -855,7 +874,7 @@ PY
       seen_env_ids["$img_id"]=1
       env_image_ids+=("$img_id")
     fi
-  done < <(docker images --no-trunc --format '{{.Tag}}\t{{.ID}}' "$DOCKERHUB_REPOSITORY" 2>/dev/null || true)
+  done < <(docker images --no-trunc --format '{{.Tag}}\t{{.ID}}' "$IMAGE_REPOSITORY" 2>/dev/null || true)
 
   protected_app_count=0
   for img_id in "${env_image_ids[@]}"; do
@@ -879,12 +898,12 @@ PY
       continue
     fi
     if [ -n "$tag" ] && [ "$tag" != "<none>" ]; then
-      docker rmi "${DOCKERHUB_REPOSITORY}:${tag}" >/dev/null 2>&1 && removed=$((removed + 1)) || true
+      docker rmi "${IMAGE_REPOSITORY}:${tag}" >/dev/null 2>&1 && removed=$((removed + 1)) || true
     fi
     if [ -n "$digest" ] && [ "$digest" != "<none>" ]; then
-      docker rmi "${DOCKERHUB_REPOSITORY}@${digest}" >/dev/null 2>&1 && removed=$((removed + 1)) || true
+      docker rmi "${IMAGE_REPOSITORY}@${digest}" >/dev/null 2>&1 && removed=$((removed + 1)) || true
     fi
-  done < <(docker images --digests --no-trunc --format '{{.Tag}}\t{{.Digest}}\t{{.ID}}' "$DOCKERHUB_REPOSITORY" 2>/dev/null || true)
+  done < <(docker images --digests --no-trunc --format '{{.Tag}}\t{{.Digest}}\t{{.ID}}' "$IMAGE_REPOSITORY" 2>/dev/null || true)
 
   echo "Image cleanup finished (removed $removed obsolete ref(s); protected ${#protected_ids[@]} image ID(s); volumes untouched)."
   echo "::endgroup::"
