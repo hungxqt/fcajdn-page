@@ -246,7 +246,7 @@ jobs:
           tags: ${{ inputs.image_repository }}:${{ needs.plan.outputs.tag }}
           build-args: |
             BUILD_SHA=${{ needs.plan.outputs.tag }}
-            CARGO_BUILD_JOBS=2
+            CARGO_BUILD_JOBS=${{ runner.environment == 'self-hosted' && '2' || '' }}
           labels: |
             org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
