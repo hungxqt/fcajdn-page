@@ -24,6 +24,7 @@ Thực hiện độc lập hoàn toàn giữa Dev và Production qua GitHub Acti
    - Production: chọn branch `main` trên workflow **Deploy**, điền `ref=<commit_sha_cũ>`.
 3. Cơ chế an toàn tự động của `deploy-plan.sh` & `run-deploy.sh`:
    - Đặt `is_rollback=true` và `publish_latest=false` (không ghi đè `:latest` của Production bằng bản rollback).
+   - Job `build` luôn build lại image từ commit mục tiêu (Cách B, không dùng lại tag cũ trên GHCR), nên lượt rollback mất thêm thời gian build như một lượt deploy thường.
    - Quét các migration đã apply trong `public.seaql_migrations` nhưng chưa có ở commit mục tiêu:
      - Nếu là migration chỉ thêm bảng/cột an toàn (`additive`), hệ thống cảnh báo schema giữ forward-only và tiếp tục rollout image cũ.
      - **Nếu vướng migration breaking** (`m20261301_*` .. `m20261122_*`), `run-deploy.sh` **chặn ngay từ đầu** (`Rollback blocked`) vì việc hạ phiên bản image không thể tự đảo ngược cấu trúc database.
@@ -55,7 +56,7 @@ Trên VM `100.74.1.52`, ba runner tách biệt user, thư mục cài đặt, Doc
 |---|---|---|---|
 | User & Docker daemon | User vận hành Prod + Docker rootful | User `devci` + **Docker Rootless** (`unix:///run/user/<DEV_UID>/docker.sock`) | User `gh-ci` + **Docker Rootless** (`unix:///run/user/<CI_UID>/docker.sock`) |
 | Labels bắt buộc | `self-hosted`, `linux`, `production` | `self-hosted`, `linux`, `dev` | `self-hosted`, `linux`, `ci` |
-| Phạm vi công việc | Chỉ `plan`, `deploy` Production | Chỉ `plan`, `deploy` Dev | CI, cache warm/cleanup, CD `build`, `publish_verified`, `publish_latest` |
+| Phạm vi công việc | Chỉ `plan`, `deploy` Production | Chỉ `plan`, `deploy` Dev | CI, cache warm/cleanup, CD `build`, `publish_latest` |
 | Giới hạn tài nguyên cgroup | Ưu tiên host (`CPUWeight=500`, `IOWeight=500`) | `user-<DEV_UID>.slice` (`MemoryHigh=2560M`, `MemoryMax=3G`, `CPUQuota=200%`, `TasksMax=2048`) | `user-<CI_UID>.slice` (công thức theo baseline trên 16 GiB RAM / 4 GiB swap; `CPUWeight=50`, `IOWeight=50`, `CPUQuota=200%`) |
 | Thư mục sở hữu | `/opt/fcajdn-page` | `/opt/fcajdn-page-dev` (`0750`, thuộc riêng `devci`) | Chỉ `/home/gh-ci` (không truy cập `/opt/fcajdn-page*`) |
 | Cô lập trạng thái `.deploy-state` | Mode `0700` / `0600` (không chia sẻ sang Dev/CI) | Mode `0700` / `0600` (không đọc được Prod hay CI) | Không có trạng thái deploy |

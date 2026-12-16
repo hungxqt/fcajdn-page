@@ -107,11 +107,6 @@ main() {
   [[ "$IMAGE_REPOSITORY" =~ ^[a-z0-9._-]+(/[a-z0-9._-]+)+$ ]] || { echo "::error::Invalid IMAGE_REPOSITORY format: $IMAGE_REPOSITORY" >&2; exit 1; }
 
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Invalid target SHA: $SHA" >&2; exit 1; }
-  EXPECTED_IMAGE_REVISION="${EXPECTED_IMAGE_REVISION:-$SHA}"
-  [[ "$EXPECTED_IMAGE_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
-    echo "::error::Invalid EXPECTED_IMAGE_REVISION: '$EXPECTED_IMAGE_REVISION'" >&2
-    exit 1
-  }
   if [ "$ENVIRONMENT" = "dev" ]; then
     [[ "$TAG" =~ ^dev-[0-9a-f]{12}$ ]] || { echo "::error::Invalid dev image tag (expected dev-<sha12>): $TAG" >&2; exit 1; }
   else
@@ -354,8 +349,8 @@ main() {
     echo "::error::Pulled image deployable-hash '$img_tree' does not match target '$DEPLOYABLE_HASH'" >&2
     exit 1
   fi
-  if [ "$img_rev" != "$EXPECTED_IMAGE_REVISION" ]; then
-    echo "::error::Pulled image revision label '$img_rev' does not match expected revision '$EXPECTED_IMAGE_REVISION'" >&2
+  if [ "$img_rev" != "$SHA" ]; then
+    echo "::error::Pulled image revision label '$img_rev' does not match target SHA '$SHA'" >&2
     exit 1
   fi
 

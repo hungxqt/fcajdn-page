@@ -9,13 +9,13 @@ Tài liệu này mô tả kiến trúc **ba self-hosted runner** (`fcajdn-ci`, `
 | Thuộc tính | `fcajdn-ci` (Mới) | `fcajdn-dev` | `fcajdn-production` |
 |---|---|---|---|
 | **Labels** | `self-hosted`, `linux`, `ci` | `self-hosted`, `linux`, `dev` | `self-hosted`, `linux`, `production` |
-| **Vai trò workflow** | `ci.yaml`, `cache-warm.yml`, `cache-cleanup.yml`, và `build` / `publish_verified` / `publish_latest` trong `reusable-deploy.yml` | Chỉ `plan`, `deploy` (+ health/smoke check) cho `develop` | Chỉ `plan`, `deploy` (+ health/smoke check) cho `main` |
+| **Vai trò workflow** | `ci.yaml`, `cache-warm.yml`, `cache-cleanup.yml`, và `build` / `publish_latest` trong `reusable-deploy.yml` | Chỉ `plan`, `deploy` (+ health/smoke check) cho `develop` | Chỉ `plan`, `deploy` (+ health/smoke check) cho `main` |
 | **Build Docker image?** | **Có** (CI Trivy build + CD `build`) | **Không** | **Không** |
 | **Unix user** | `gh-ci` (không `sudo`, không `docker` group) | `devci` (không `sudo`, không `docker` group) | User vận hành Prod (`hungqt`) |
 | **Docker daemon** | **Docker Rootless riêng** (`/run/user/<CI_UID>/docker.sock`) | **Docker Rootless riêng** (`/run/user/<DEV_UID>/docker.sock`) | Docker Rootful (`/run/docker.sock`) |
 | **Thư mục được chạm** | Home của `gh-ci` (`actions-runner-ci`, `~/.cargo`, `~/.cache`) | `/opt/fcajdn-page-dev` | `/opt/fcajdn-page` |
 | **GitHub Environment** | **Không gắn** (không nhận `DEV_*` hay Prod secrets) | `dev` (chỉ ở job `deploy`) | `production` (chỉ ở job `deploy`) |
-| **Quyền GHCR (`GITHUB_TOKEN`)** | `packages: write` (build/promote/tag) | `packages: read` (chỉ pull digest) | `packages: read` (chỉ pull digest) |
+| **Quyền GHCR (`GITHUB_TOKEN`)** | `packages: write` (build, tag `:latest`) | `packages: read` (chỉ pull digest) | `packages: read` (chỉ pull digest) |
 | **Số instance đồng thời** | **1 instance duy nhất** (xếp hàng tuần tự) | 1 instance | 1 instance |
 
 ```mermaid
@@ -26,10 +26,9 @@ flowchart LR
     DEV_PUSH["Push develop"] --> DEV_PLAN["plan (fcajdn-dev)"]
     DEV_PLAN -->|"deploy=true"| DEV_BUILD["build (fcajdn-ci) -> :dev-<sha12>@sha256"]
     DEV_BUILD --> DEV_DEPLOY["deploy (fcajdn-dev) + smoke"]
-    DEV_DEPLOY -->|"success"| DEV_TAG["publish_verified (fcajdn-ci) -> :dev-verified-<hash16>"]
 
     MAIN_PUSH["Push main"] --> PROD_PLAN["plan (fcajdn-production)"]
-    PROD_PLAN -->|"deploy=true"| PROD_BUILD["build/promote (fcajdn-ci) -> :<sha12>@sha256"]
+    PROD_PLAN -->|"deploy=true"| PROD_BUILD["build (fcajdn-ci) -> :<sha12>@sha256"]
     PROD_BUILD --> PROD_DEPLOY["deploy (fcajdn-production) + smoke"]
     PROD_DEPLOY -->|"forward deploy success"| PROD_LATEST["publish_latest (fcajdn-ci) -> :latest"]
 ```
@@ -385,7 +384,7 @@ sudo systemctl restart systemd-journald
 * **Biện pháp thay thế nhiều lớp:**
   1. **Giữ repo ở trạng thái `private`** và tắt forking nếu không cần cộng tác viên ngoài.
   2. **Định tuyến PR không đáng tin cậy ra khỏi `fcajdn-ci`:** Trong [ci.yaml](../../.github/workflows/ci.yaml), mọi PR có `head.repo.full_name != github.repository` hoặc tác nhân `dependabot[bot]` đều bị đẩy sang `ubuntu-latest` (ephemeral), không bao giờ chạy trên VM `100.74.1.52`.
-  3. **Tách GitHub Environments & Secrets:** Chỉ job `deploy` (chạy trên `fcajdn-dev` hoặc `fcajdn-production`) gắn `environment: dev` / `environment: production`. Các job trên `fcajdn-ci` (`ci.yaml`, `build`, `publish_verified`, `publish_latest`) **không gắn Environment**, nên secrets `DEV_*` hay secrets Production không bao giờ đi vào `gh-ci`.
+  3. **Tách GitHub Environments & Secrets:** Chỉ job `deploy` (chạy trên `fcajdn-dev` hoặc `fcajdn-production`) gắn `environment: dev` / `environment: production`. Các job trên `fcajdn-ci` (`ci.yaml`, `build`, `publish_latest`) **không gắn Environment**, nên secrets `DEV_*` hay secrets Production không bao giờ đi vào `gh-ci`.
   4. **Branch Policy & Required Reviewers:**
      - `dev` Environment giới hạn branch `develop`; `production` Environment giới hạn branch `main` (khuyến nghị bật thêm *Required reviewers* trên Environment `production` tại **Settings -> Environments -> production**).
      - Trên **Settings -> Branches**, cấu hình branch protection cho `main` (và `develop`) yêu cầu các status check CI bắt buộc (`Format`, `Clippy`, `Frontend`, `Test`, `Dependency audit`, `Container security scan`, `Browser E2E (Playwright)`) và review trước khi merge.
@@ -449,7 +448,7 @@ Toàn bộ job trong [ci.yaml](../../.github/workflows/ci.yaml), [cache-warm.yml
 
 ### 10.1. Trạng thái đang vận hành & kết quả thử nghiệm thực tế trên VM `5.8 GiB`
 
-* **Chế độ đang kích hoạt trên repo `hungxqt/fcajdn-page`:** `CI_RUNNER_MODE=github-hosted` (các job CI, cache và CD `build` / `publish_verified` / `publish_latest` đang chạy tạm trên `ubuntu-latest`; `plan` và `deploy` vẫn chạy trên `fcajdn-dev` và `fcajdn-production`).
+* **Chế độ đang kích hoạt trên repo `hungxqt/fcajdn-page`:** `CI_RUNNER_MODE=github-hosted` (các job CI, cache và CD `build` / `publish_latest` đang chạy tạm trên `ubuntu-latest`; `plan` và `deploy` vẫn chạy trên `fcajdn-dev` và `fcajdn-production`).
 * **Runner `fcajdn-ci` đã được cài đặt sẵn sàng trên VM `100.74.1.52`:**
   * User `gh-ci` (`UID 1004`), thư mục `/home/gh-ci/actions-runner`, Rootless Docker `29.10.1` + Buildx `v0.39.1`, Rust `1.95.0`, `gh 2.107.0`, Playwright OS dependencies.
   * Slice `/etc/systemd/system/user-1004.slice.d/limits.conf` hiện hiệu chỉnh an toàn theo **5.8 GiB RAM thực đo hiện tại**: `MemoryHigh=2560M`, `MemoryMax=3584M`, `MemorySwapMax=3G`, `CPUWeight=50`, `CPUQuota=200%`, `IOWeight=50`, `TasksMax=4096`.
