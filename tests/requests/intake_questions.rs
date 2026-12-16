@@ -13,7 +13,7 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, insert_event, login, TestRequestSessionExt, TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, login, TestRequestSessionExt, TEST_PASSWORD,
 };
 
 #[tokio::test]
@@ -546,6 +546,13 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         assert!(early_csv_text.contains(",\"'=SUM(A1)\",Skills,Skills (#2)\r\n"));
         assert!(early_csv_text.contains(",\"'+cmd|' /C calc'\",Rust; SQL,true\r\n"));
 
+        let export = request
+            .get(&format!("/api/v1/admin/events/{ev_pid}/registrations.csv?expected_count=1"))
+            .with_session(&admin_tok)
+            .await;
+        assert_eq!(export.status_code(), 200, "{}", export.text());
+        assert_eq!(export.as_bytes(), early_csv.as_bytes());
+
         // Admin archives q_text_id & adds a NEW required question -> speaker edits topic_title AND Admin
         // approves grandfathered `wl_reg_pid` over capacity without re-answering the new required question!
         let put_v2 = request
@@ -604,6 +611,30 @@ async fn intake_waitlist_fallback_grandfathering_views_and_owasp_csv() {
         let csv_text = csv_res.text();
         assert!(csv_text.contains(",Skills,Skills (#2),Added later required\r\n"));
         assert!(csv_text.contains(",Rust; SQL,true,\r\n"));
+        // A legacy multi-line label is normalized and escaped on both duplicate headers.
+        execute(
+            &ctx,
+            "UPDATE event_intake_questions SET label = $1 WHERE pid IN ($2, $3)",
+            vec![
+                "@Skills, \"today\"\r\nTrack A".into(),
+                Uuid::parse_str(&q_multi_id).unwrap().into(),
+                Uuid::parse_str(&q_bool_id).unwrap().into(),
+            ],
+        ).await;
+        let export = request
+            .get(&format!("/api/v1/admin/events/{ev_pid}/registrations.csv?expected_count=2"))
+            .with_session(&admin_tok)
+            .await;
+        assert_eq!(export.status_code(), 200, "{}", export.text());
+        let export_text = export.text();
+        let lines: Vec<_> = export_text.split("\r\n").collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[0].ends_with(
+            ",\"'@Skills, \"\"today\"\" Track A\",\"'@Skills, \"\"today\"\" Track A (#2)\",Added later required"
+        ));
+        assert!(lines[1].ends_with(",Rust; SQL,true,"));
+        assert_eq!(lines[3], "");
+
         assert!(
             event_platform::models::_entities::attendee_application_answers::Entity::find()
                 .count(&ctx.db)

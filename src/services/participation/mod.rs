@@ -31,12 +31,12 @@ pub(crate) use queries::apply_event_time_filter;
 pub(crate) use queries::load_active_restriction_rows;
 pub use queries::{
     admin_get_application, admin_list_applications, admin_review_row, can_reject_application,
-    compute_approve_block_reason, compute_review_hints, get_mine, get_mine_with_application,
-    list_attendees, list_attendees_v14, list_attendees_v14_with_event, list_mine,
-    list_mine_with_applications, parse_time_filter, ActiveRestrictionRow, AdminApplicationRow,
-    AdminQueueFilter, AdminQueueSort, ApproveBlockReason, AttendeeApplicationRow, AttendeeFilter,
-    AttendeeRow, AttendeeSummary, ModerationBlockReason, MyApplicationRow, MyRegistrationFilter,
-    MySort, TimeFilter,
+    compute_approve_block_reason, compute_review_hints, export_registrations_csv, get_mine,
+    get_mine_with_application, list_attendees, list_attendees_v14, list_attendees_v14_with_event,
+    list_mine, list_mine_with_applications, parse_time_filter, ActiveRestrictionRow,
+    AdminApplicationRow, AdminQueueFilter, AdminQueueSort, ApproveBlockReason,
+    AttendeeApplicationRow, AttendeeFilter, AttendeeRow, AttendeeSummary, ModerationBlockReason,
+    MyApplicationRow, MyRegistrationFilter, MySort, TimeFilter,
 };
 pub use review::{
     approve, approve_confirmed, approve_confirmed_in_tx_with_outbox, approve_in_tx,

@@ -9,7 +9,7 @@ use std::{collections::HashMap, str::FromStr};
 use loco_rs::prelude::*;
 use sea_orm::{
     prelude::DateTimeWithTimeZone, sea_query::Expr, DatabaseTransaction, DbBackend,
-    FromQueryResult, QuerySelect, RelationTrait, Statement, Value,
+    FromQueryResult, JoinType, QuerySelect, RelationTrait, Select, Statement, Value,
 };
 use uuid::Uuid;
 
@@ -516,6 +516,53 @@ impl Model {
         .await?;
         sea_orm::TransactionSession::commit(tx).await?;
         Ok(rows)
+    }
+
+    /// Project one CSV row per attendee using only one-to-one joins.
+    /// The caller supplies the ordered attendee selection with its users join.
+    pub async fn find_attendee_roster<C: ConnectionTrait>(
+        db: &C,
+        attendees: Select<Entity>,
+        limit: u64,
+    ) -> Result<Vec<RosterRow>, DbErr> {
+        use super::_entities::{attendee_applications, event_check_ins, event_tickets, users};
+
+        let person_check_in = Entity::belongs_to(event_check_ins::Entity)
+            .from((Column::EventId, Column::UserId))
+            .to((
+                event_check_ins::Column::EventId,
+                event_check_ins::Column::UserId,
+            ))
+            .into();
+        attendees
+            .join(JoinType::LeftJoin, attendee_application_relation())
+            .join(JoinType::LeftJoin, Relation::EventTickets.def())
+            .join(
+                JoinType::LeftJoin,
+                event_tickets::Relation::EventCheckIns.def(),
+            )
+            .join_as(JoinType::LeftJoin, person_check_in, "check_in_by_person")
+            .select_only()
+            .column_as(attendee_applications::Column::Id, "application_id")
+            .column(users::Column::Name)
+            .column(users::Column::Email)
+            .column(Column::ParticipationType)
+            .column(Column::Status)
+            .expr_as(Expr::cust("NULL::text"), "topic_title")
+            .column(event_tickets::Column::TicketCode)
+            .expr_as(
+                Expr::cust(
+                    r#"COALESCE("event_check_ins"."checked_in_at",
+                          CASE WHEN "event_participations"."status" = 'registered'
+                               THEN "check_in_by_person"."checked_in_at" END)"#,
+                ),
+                "checked_in_at",
+            )
+            .column(Column::RegisteredAt)
+            .limit(limit)
+            .into_model::<RosterRow>()
+            .all(db)
+            .await
     }
 
     pub fn participation_type_enum(&self) -> Result<ParticipationType, AppError> {

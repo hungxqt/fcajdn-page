@@ -125,6 +125,27 @@ pub fn render_roster_csv_with_intake(
     }
     csv.push_str("\r\n");
 
+    append_roster_csv_rows(
+        &mut csv,
+        rows,
+        event_status,
+        event_starts_at,
+        now,
+        active_questions,
+        answers_by_application,
+    );
+    csv
+}
+
+pub(crate) fn append_roster_csv_rows(
+    csv: &mut String,
+    rows: &[RosterRow],
+    event_status: EventStatus,
+    event_starts_at: DateTimeWithTimeZone,
+    now: DateTime<Utc>,
+    active_questions: &[event_intake_questions::Model],
+    answers_by_application: &HashMap<i64, Vec<ApplicationAnswerView>>,
+) {
     for row in rows {
         let effective = effective_status_for_participation_at(
             &row.participation_type,
@@ -168,7 +189,6 @@ pub fn render_roster_csv_with_intake(
         }
         csv.push_str("\r\n");
     }
-    csv
 }
 
 #[cfg(test)]
