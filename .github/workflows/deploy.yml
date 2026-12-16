@@ -53,7 +53,7 @@ jobs:
     with:
       environment: production
       runner_labels: '["self-hosted", "linux", "production"]'
-      build_runner_labels: '["self-hosted", "linux", "ci"]'
+      build_runner_labels: ${{ vars.CI_RUNNER_MODE == 'github-hosted' && '["ubuntu-latest"]' || '["self-hosted", "linux", "ci"]' }}
       target_branch: main
       compose_project: event-platform-prod
       deployment_directory: ${{ vars.PROD_DEPLOY_DIR || vars.DEPLOY_DIR || '/opt/fcajdn-page' }}

@@ -96,6 +96,7 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 
 | Variable | Mặc định khi không thiết lập | Mục đích |
 |---|---|---|
+| `CI_RUNNER_MODE` | `self-hosted` | Đặt `github-hosted` để chuyển tạm thời CI, cache và CD `build`/`publish_*` sang `ubuntu-latest` (`plan`/`deploy` giữ nguyên self-hosted môi trường) |
 | `DEV_DEPLOY_DIR` | `/opt/fcajdn-page-dev` | Thư mục triển khai Dev trên VM |
 | `DEV_DEPLOY_BASE_URL` | `https://dev-page.awsfcaj.tech` | URL `Origin`/proxy để `smoke.sh` kiểm tra Dev (kèm `--connect-to` về `127.0.0.1:18443`) |
 | `DEV_SMOKE_CURL_OPTS` | `-k --connect-to dev-page.awsfcaj.tech:443:127.0.0.1:18443` | Tham số `curl` giúp kiểm tra HTTPS cục bộ giữ nguyên `Origin` hợp lệ cho CSRF |

@@ -55,7 +55,7 @@ env:
 jobs:
   warm-rust-tests:
     name: Warm rust-tests cache
-    runs-on: ["self-hosted", "linux", "ci"]
+    runs-on: ${{ vars.CI_RUNNER_MODE == 'github-hosted' && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -94,7 +94,7 @@ jobs:
 
   warm-clippy:
     name: Warm clippy cache
-    runs-on: ["self-hosted", "linux", "ci"]
+    runs-on: ${{ vars.CI_RUNNER_MODE == 'github-hosted' && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
     timeout-minutes: 30
     permissions:
       contents: read

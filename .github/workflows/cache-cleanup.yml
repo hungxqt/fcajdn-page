@@ -25,7 +25,7 @@ concurrency:
 jobs:
   cleanup:
     name: Delete pull request caches
-    runs-on: ["self-hosted", "linux", "ci"]
+    runs-on: ${{ vars.CI_RUNNER_MODE == 'github-hosted' && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "ci"]') }}
     timeout-minutes: 5
     steps:
       - name: Delete caches of this pull request

@@ -46,7 +46,7 @@ jobs:
     with:
       environment: dev
       runner_labels: '["self-hosted", "linux", "dev"]'
-      build_runner_labels: '["self-hosted", "linux", "ci"]'
+      build_runner_labels: ${{ vars.CI_RUNNER_MODE == 'github-hosted' && '["ubuntu-latest"]' || '["self-hosted", "linux", "ci"]' }}
       target_branch: develop
       compose_project: event-platform-dev
       deployment_directory: ${{ vars.DEV_DEPLOY_DIR || '/opt/fcajdn-page-dev' }}

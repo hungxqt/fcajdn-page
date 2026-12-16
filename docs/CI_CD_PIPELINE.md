@@ -55,9 +55,9 @@ flowchart LR
 ### 2.1. Continuous Integration (`.github/workflows/ci.yaml`)
 
 - Chỉ kích hoạt trên `pull_request` (cả PR nhắm vào `develop` và `main`). Không chạy lại trên push trực tiếp đã merge.
-- Định tuyến runner theo độ tin cậy:
-  - PR nội bộ cùng repository (`head.repo.full_name == github.repository` và không phải `dependabot[bot]`) chạy trên **`fcajdn-ci`** (`["self-hosted", "linux", "ci"]` — user `gh-ci` + rootless Docker riêng, `CARGO_BUILD_JOBS="2"`, kiểm tra dung lượng đĩa trước khi build/test).
-  - PR từ fork ngoài hoặc `dependabot[bot]` luôn chạy trên **`ubuntu-latest`** (ephemeral), tuyệt đối không thực thi trên VM Production/Dev.
+- Định tuyến runner theo độ tin cậy và flag `vars.CI_RUNNER_MODE`:
+  - Khi `vars.CI_RUNNER_MODE` khác `github-hosted` (mặc định `self-hosted`), PR nội bộ cùng repository (`head.repo.full_name == github.repository` và không phải `dependabot[bot]`) chạy trên **`fcajdn-ci`** (`["self-hosted", "linux", "ci"]` — user `gh-ci` + rootless Docker riêng, `CARGO_BUILD_JOBS="2"`, kiểm tra dung lượng đĩa trước khi build/test).
+  - PR từ fork ngoài, `dependabot[bot]`, hoặc khi đặt `CI_RUNNER_MODE=github-hosted` chạy trên **`ubuntu-latest`**, tuyệt đối không thực thi mã PR không tin cậy trên VM Production/Dev.
 - Sử dụng [deploy/ci/ci-paths.sh](../deploy/ci/ci-paths.sh) (`deploy/ci/test-ci-paths.sh`) để phân loại thay đổi:
   - PR vào `develop` và `main` cùng chạy đầy đủ: Rust fmt/clippy/deny/audit, `test-requests`, `test-mod-rest`, `test-lib-e2e`, `frontend` lint/test/build, `container-security` (Trivy), và `e2e-browser` (Playwright).
   - PR vào nhánh phụ ngoài `main`/`develop` chạy `unit-tests` nhanh.

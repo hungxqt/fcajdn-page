@@ -445,13 +445,32 @@ Toàn bộ job trong [ci.yaml](../../.github/workflows/ci.yaml), [cache-warm.yml
 
 ---
 
-## 10. Quy trình Rollback Khi Chuyển Đổi Runner Gặp Sự Cố
+## 10. Chuyển đổi Nhanh (`CI_RUNNER_MODE`) & Quy trình Rollback
 
-1. **Tạm ngưng nhận job trên `fcajdn-ci` (không chạm Prod/Dev):**
+### 10.1. Bật/tắt giữa `fcajdn-ci` và GitHub-hosted (`ubuntu-latest`) không cần sửa code
+
+Workflow hỗ trợ GitHub Repository Variable **`CI_RUNNER_MODE`** trên [ci.yaml](../../.github/workflows/ci.yaml), [cache-warm.yml](../../.github/workflows/cache-warm.yml), [cache-cleanup.yml](../../.github/workflows/cache-cleanup.yml), [deploy.yml](../../.github/workflows/deploy.yml) và [deploy-dev.yml](../../.github/workflows/deploy-dev.yml):
+
+* **Chưa đặt biến hoặc `CI_RUNNER_MODE=self-hosted` (mặc định):** Toàn bộ CI/cache và CD `build` / `publish_*` chạy trên `["self-hosted", "linux", "ci"]` (trừ PR từ fork ngoài / `dependabot[bot]` luôn chạy trên `ubuntu-latest`).
+* **`CI_RUNNER_MODE=github-hosted`:** Chuyển toàn bộ các workload CI/cache và CD `build` / `publish_*` sang `ubuntu-latest` ngay từ lần run tiếp theo (`plan` và `deploy` vẫn giữ nguyên trên `fcajdn-dev` / `fcajdn-production`).
+
+```bash
+# Chuyển ngay sang GitHub-hosted runner (cần tài khoản GitHub có phút Actions khả dụng)
+gh variable set CI_RUNNER_MODE --repo hungxqt/fcajdn-page --body github-hosted
+
+# Chuyển lại sang self-hosted fcajdn-ci
+gh variable set CI_RUNNER_MODE --repo hungxqt/fcajdn-page --body self-hosted
+```
+
+*(Hoặc chỉnh trực tiếp tại **Settings -> Secrets and variables -> Actions -> Variables** trên GitHub UI.)*
+
+### 10.2. Quy trình Rollback Khi Chuyển Đổi Runner Gặp Sự Cố
+
+1. **Chuyển nhanh toàn bộ job CI/Build về `ubuntu-latest`:** Đặt `CI_RUNNER_MODE=github-hosted` theo Mục 10.1 (có hiệu lực ngay lập tức mà không cần tạo PR).
+2. **Tạm ngưng nhận job trên `fcajdn-ci` (không chạm Prod/Dev):**
    ```bash
    sudo systemctl stop actions.runner.hungxqt-fcajdn-page.fcajdn-ci.service
    ```
-   *(Lưu ý: khi runner `fcajdn-ci` tắt, các workflow đang trỏ `["self-hosted", "linux", "ci"]` sẽ ở trạng thái queued cho tới khi bạn bật lại runner hoặc rollback workflow.)*
-2. **Rollback cấu hình workflow về `ubuntu-latest` (khi tài khoản GitHub có quota/spending limit):**
-   - Thực hiện `git revert <commit_merge_PR>` qua một PR vào `main` (hoặc sửa `runs-on` / truyền input `build_runner_labels: '["ubuntu-latest"]'` trong `deploy.yml` / `deploy-dev.yml` để rollback riêng CD `build`/`publish_*` mà không cần sửa `reusable-deploy.yml`).
-3. **Production & Dev đang chạy trên VM hoàn toàn không bị ảnh hưởng** trong suốt quá trình dừng/gỡ `fcajdn-ci` vì khác Unix user, khác systemd slice và khác Docker daemon.
+   *(Lưu ý: nếu `CI_RUNNER_MODE` vẫn là `self-hosted` trong khi `fcajdn-ci` dừng, các workflow mới sẽ ở trạng thái queued cho tới khi bật lại runner hoặc đổi `CI_RUNNER_MODE=github-hosted`.)*
+3. **Rollback hoàn toàn cấu hình workflow (nếu cần):** Thực hiện `git revert <commit_merge_PR>` qua một PR vào `main`.
+4. **Production & Dev đang chạy trên VM hoàn toàn không bị ảnh hưởng** trong suốt quá trình chuyển flag hay dừng/gỡ `fcajdn-ci` vì khác Unix user, khác systemd slice và khác Docker daemon.
