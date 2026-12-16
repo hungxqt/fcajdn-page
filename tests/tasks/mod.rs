@@ -8,3 +8,4 @@ pub mod backfill_event_tickets;
 pub mod enqueue_event_reminders;
 
 pub mod enqueue_finalize_reminders;
+mod seed_d01_d02;

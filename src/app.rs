@@ -248,6 +248,7 @@ impl Hooks for App {
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
+        tasks.register(tasks::seed_d01_d02::SeedD01D02);
         tasks.register(tasks::outbox_sweep::OutboxSweep);
         tasks.register(tasks::auth_email_sweep::AuthEmailSweep);
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
