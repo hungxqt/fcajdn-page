@@ -5,8 +5,16 @@ import type { EventSummaryView, ListResponse } from '../../types/api';
 import { EventsDiscoveryPage } from '../../pages/public/EventsDiscoveryPage';
 
 vi.mock('../../components/events/EventsCalendar', () => ({
-  EventsCalendar: ({ cfpOnly, period }: { cfpOnly?: boolean; period: string }) => (
-    <div data-testid="events-calendar" data-cfp-only={String(Boolean(cfpOnly))} data-period={period}>Event schedule</div>
+  EventsCalendar: ({ cfpOnly, period, month, filters, onMonthChange }: {
+    cfpOnly?: boolean;
+    period: string;
+    month: string;
+    filters: { locationType: string; q: string };
+    onMonthChange: (month: string) => void;
+  }) => (
+    <div data-testid="events-calendar" data-cfp-only={String(Boolean(cfpOnly))} data-period={period} data-month={month} data-format={filters.locationType} data-search={filters.q}>
+      <button onClick={() => onMonthChange('2027-01')}>Next month</button>
+    </div>
   ),
 }));
 
@@ -262,6 +270,43 @@ describe('EventsDiscoveryPage', () => {
     await waitFor(() => expect(signal?.aborted).toBe(true));
     expect(await screen.findByTestId('events-calendar')).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Search by name or location…')).not.toBeInTheDocument();
+  });
+
+  it('keeps list-only filters, month and list page in history and resets the active view', async () => {
+    const series = { id: 'series-id', slug: 'cloud', title: 'Cloud series', region: null, is_archived: false };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([makeEvent({ series, topic_tags: ['AWS'] })]));
+    const criteria = 'q=cloud&location_type=in_person&available=1&cfp=1&month=2026-12&series=series-id&tag=AWS&page=2';
+    render(<MemoryRouter initialEntries={[`/events?${criteria}`]}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
+
+    expect(await screen.findByRole('option', { name: 'Cloud series' })).toHaveValue('series-id');
+    fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+    const calendar = await screen.findByTestId('events-calendar');
+    expect(calendar).toHaveAttribute('data-cfp-only', 'true');
+    expect(calendar).toHaveAttribute('data-format', 'in_person');
+    expect(calendar).toHaveAttribute('data-search', '');
+    expect(screen.getByText(/Applied only in List view.*Search, Spots available, Series, Tag/)).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Month' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Series' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent(criteria);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    expect(calendar).toHaveAttribute('data-month', '2027-01');
+    fireEvent.click(screen.getByText('Back'));
+    expect(calendar).toHaveAttribute('data-month', '2026-12');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    expect(calendar).toHaveAttribute('data-format', '');
+    expect(calendar).toHaveAttribute('data-cfp-only', 'false');
+    expect(calendar).toHaveAttribute('data-month', '2026-12');
+    expect(screen.getByTestId('location')).not.toHaveTextContent(/location_type=|cfp=|page=/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    expect(screen.getByRole('searchbox', { name: 'Search events' })).toHaveValue('cloud');
+    expect(screen.getByRole('checkbox', { name: 'Spots available' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Series' })).toHaveValue('series-id');
+    expect(screen.getByRole('button', { name: /Tag: #AWS/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    expect(screen.getByTestId('location')).toHaveTextContent(/^$/);
+    expect(screen.getByRole('button', { name: 'Reset filters' })).toBeDisabled();
   });
 
   it('uses one List | Calendar toggle and passes CFP mode through', async () => {

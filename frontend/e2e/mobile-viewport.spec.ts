@@ -59,7 +59,7 @@ test.describe('Mobile 375x812 viewport zero horizontal overflow', () => {
 
     // Open mobile navigation Sheet drawer and verify zero overflow & English lang
     await publicPage.goto('/events');
-    await publicPage.getByRole('button', { name: 'Open navigation menu' }).click();
+    await publicPage.getByRole('button', { name: 'Site menu' }).click();
     const drawer = publicPage.getByRole('dialog');
     await expect(drawer).toBeVisible();
     await assertNoHorizontalOverflow(publicPage, 'mobile-drawer-open');

@@ -428,9 +428,9 @@ describe('AdminChatopsPage', () => {
     expect(
       await screen.findByText(/ChatOps webhook delivery is disabled/i),
     ).toBeInTheDocument();
-    expect(
-      screen.getAllByRole('button', { name: /Add webhook endpoint/i })[0],
-    ).toBeDisabled();
+    const create = screen.getAllByRole('button', { name: /Add webhook endpoint/i })[0];
+    expect(create).toBeDisabled();
+    expect(create).toHaveAccessibleDescription(/set CHATOPS_ENABLED=true/i);
   });
 
   it('shows Event ChatOps webhooks card on Event notifications tab ONLY for platform admins', async () => {
@@ -541,7 +541,7 @@ describe('AdminChatopsPage', () => {
 
     vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'admin' } as UserView);
     const adminView = render(
-      <MemoryRouter initialEntries={['/admin/events/ev-1']}>
+      <MemoryRouter initialEntries={['/admin/events/ev-1?tab=notifications']}>
         <AdminEventDetailView model={makeModel('admin') as never} />
       </MemoryRouter>,
     );
@@ -556,7 +556,7 @@ describe('AdminChatopsPage', () => {
 
     await act(async () => {
       render(
-        <MemoryRouter initialEntries={['/admin/events/ev-1']}>
+        <MemoryRouter initialEntries={['/admin/events/ev-1?tab=notifications']}>
           <AdminEventDetailView model={makeModel('user') as never} />
         </MemoryRouter>,
       );

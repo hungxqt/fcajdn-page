@@ -31,17 +31,19 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         <div className="border-b border-border-hairline bg-surface-base px-ext-16 py-3 lg:hidden">
           <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
             <SheetTrigger asChild>
-              <Button variant="outline" size="lg" aria-label="Open admin navigation">
+              <Button variant="outline" size="lg">
                 <Menu aria-hidden="true" className="size-ext-16" />
-                Open admin navigation
+                Admin menu
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-(--layout-sidebar-width) px-4 py-6">
-              <SheetHeader>
-                <SheetTitle>Admin</SheetTitle>
+            <SheetContent side="left" className="w-(--layout-sidebar-width) overflow-hidden px-4 py-6">
+              <SheetHeader className="shrink-0">
+                <SheetTitle>Admin menu</SheetTitle>
                 <SheetDescription>Choose an area to manage.</SheetDescription>
               </SheetHeader>
-              <AdminSidebar onNavigate={() => setDrawerOpen(false)} />
+              <div className="min-h-0 overflow-y-auto p-1">
+                <AdminSidebar onNavigate={() => setDrawerOpen(false)} />
+              </div>
             </SheetContent>
           </Sheet>
         </div>

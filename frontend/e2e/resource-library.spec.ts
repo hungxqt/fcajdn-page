@@ -28,7 +28,7 @@ test.describe('Community Resource Library end-to-end flow', () => {
     await loginViaUi(adminPage, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
 
     await adminPage.goto('/admin/resources');
-    await expect(adminPage.getByRole('heading', { name: 'Community Resource Library' })).toBeVisible();
+    await expect(adminPage.getByRole('heading', { name: 'Manage resources' })).toBeVisible();
     await assertNoHorizontalOverflow(adminPage, '/admin/resources (desktop)');
     await assertCleanPage(adminPage, '/admin/resources');
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { clearCsrfToken, setCsrfToken } from '../../../lib/csrf';
 import { CuratedRegistrationControls } from './CuratedRegistrationControls';
 
@@ -51,25 +52,53 @@ describe('CuratedRegistrationControls', () => {
     expect(await screen.findByText('Alex Applicant was added as an attendee.')).toBeInTheDocument();
   });
 
-  it('shows the pending count and explicitly confirms rejection before finalizing', async () => {
-    let finalizeBody: Record<string, unknown> | null = null;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
-      if (init?.method === 'POST') {
-        finalizeBody = JSON.parse(String(init.body)) as Record<string, unknown>;
-        return response({ rejected_count: 3, notified_count: 3, already_finalized: false });
+  it.each([false, true])('previews decision emails and finalizes once with reject pending %s', async (rejectPending) => {
+    const finalized = vi.fn();
+    const user = userEvent.setup();
+    const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/finalize') && init?.method === 'POST') {
+        finalized(JSON.parse(String(init.body)));
+        return response({ rejected_count: rejectPending ? 3 : 0, notified_count: rejectPending ? 4 : 1, already_finalized: false });
       }
-      return response({ pending_count: 3, unnotified_rejected_count: 1, already_finalized: false });
+      if (url.endsWith('/finalize-preview')) {
+        return response({ pending_count: 3, unnotified_rejected_count: 1, already_finalized: false });
+      }
+      return response({});
     });
 
-    render(<CuratedRegistrationControls eventId="event-1" eventStatus="published" onUpdated={async () => undefined} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Finalize selection' }));
-    expect(await screen.findByText((_content, element) =>
-      element?.tagName === 'P' && element.textContent?.includes('3 pending attendee applications') === true,
-    )).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText(/Reject all pending applications now/i));
-    fireEvent.click(screen.getByRole('button', { name: 'Finalize event' }));
+    render(
+      <CuratedRegistrationControls
+        eventId="event-1"
+        eventStatus="published"
+        selectionCounts={{ approved: 8, pending: 3, capacity: rejectPending ? null : 0 }}
+        onUpdated={async () => undefined}
+      />,
+    );
+    const section = screen.getByRole('region', { name: 'Finalize attendee selection' });
+    expect(within(section).getByText('8')).toBeVisible();
+    expect(within(section).getByText('3')).toBeVisible();
+    expect(within(section).getByText(rejectPending ? 'Unavailable' : 'Unlimited')).toBeVisible();
 
-    await waitFor(() => expect(finalizeBody).toEqual({ reject_all_pending: true }));
-    expect(await screen.findByText(/pending applications were rejected and notified/i)).toBeInTheDocument();
+    await user.click(within(section).getByRole('button', { name: 'Finalize selection' }));
+    const preview = await screen.findByRole('dialog', { name: 'Finalize attendee selection' });
+    expect(preview).toHaveTextContent('3 pending attendee applications');
+    expect(preview).toHaveTextContent('Decision emails to send: 1');
+    await waitFor(() => expect(within(preview).getByRole('button', { name: 'Cancel' })).toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(calls.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
+
+    await user.click(within(section).getByRole('button', { name: 'Finalize selection' }));
+    const confirmation = await screen.findByRole('dialog', { name: 'Finalize attendee selection' });
+    const reject = within(confirmation).getByRole('checkbox', { name: /Reject all pending applications now/i });
+    expect(reject).not.toBeChecked();
+    if (rejectPending) await user.click(reject);
+    expect(confirmation).toHaveTextContent('Decision emails to send: ' + (rejectPending ? 4 : 1));
+    const confirm = within(confirmation).getByRole('button', { name: 'Finalize event' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    expect(finalized).toHaveBeenCalledExactlyOnceWith({ reject_all_pending: rejectPending });
   });
 });

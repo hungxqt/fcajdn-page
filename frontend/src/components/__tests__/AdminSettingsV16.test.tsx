@@ -372,6 +372,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
       expect(resetSwitch).toHaveAttribute('aria-checked', 'false');
     });
     expect(resetSwitch).not.toBeDisabled();
+    expect(resetSwitch).toHaveAccessibleDescription(/Updated .* to/i);
     expect(eventSwitch).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByText(/Recent changes/i)).toBeInTheDocument();
     expect(screen.getByText(/Last updated:/i)).toBeInTheDocument();
@@ -438,6 +439,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
 
     const errorAlert = await screen.findByRole('alert');
     expect(errorAlert).toHaveTextContent(/Could not save settings/i);
+    expect(resetSwitch).toHaveAccessibleDescription(/Could not save settings/i);
     expect(resetSwitch).toHaveAttribute('aria-checked', 'true');
     expect(eventSwitch).toHaveAttribute('aria-checked', 'false');
     expect(screen.queryByText(/Updated ".+" to/i)).not.toBeInTheDocument();

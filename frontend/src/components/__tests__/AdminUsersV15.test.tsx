@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
 import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
@@ -302,6 +303,105 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     });
   });
 
+  it('applies search from page two, recovers after reload and restores history', async () => {
+    const person = makeUnverifiedUser();
+    const list = vi.fn((params: URLSearchParams) => {
+      const page = Number(params.get('page'));
+      const data = params.has('q') ? [] : [person];
+      return Response.json({ data, meta: { page, page_size: 20, total_pages: data.length ? 2 : 0, total_items: data.length ? 22 : 0 } });
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v1/me') return Response.json(makeAdminMe());
+      if (url.pathname === '/api/v1/admin/users') return list(url.searchParams);
+      return Response.json({}, { status: 404 });
+    });
+    const router = createMemoryRouter([{
+      path: '/admin/users',
+      element: <AuthProvider><AdminUsersPage /></AuthProvider>,
+    }], { initialEntries: ['/admin/users?page=2'] });
+    const user = userEvent.setup();
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('group', { name: 'Top pagination, page 2 of 2' });
+    const search = screen.getByRole('searchbox', { name: 'Search' });
+    await user.type(search, 'missing{Enter}');
+    expect(await screen.findByText('No matching users.')).toBeVisible();
+    expect(list.mock.lastCall?.[0].get('page')).toBe('1');
+    expect(screen.getByText('1 filter applied')).toBeVisible();
+    await act(() => router.navigate(-1));
+    expect(await screen.findByRole('group', { name: 'Top pagination, page 2 of 2' })).toBeVisible();
+    expect(search).toHaveValue('');
+    list.mockImplementationOnce(() => Response.json({}, { status: 400 }));
+    await user.type(search, 'missing{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No matching users.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await screen.findByRole('group', { name: 'Top pagination, page 1 of 2' });
+    expect(screen.getByText('0 filters applied')).toBeVisible();
+    expect(list.mock.lastCall?.[0].get('q')).toBeNull();
+  });
+
+  it('hides users from the previous page or sort during a failure and retries the active URL', async () => {
+    let fail: (response: Response) => void = () => {};
+    const delayedFailure = new Promise<Response>((resolve) => { fail = resolve; });
+    let failPageTwo = true;
+    let failOldest = true;
+    const list = vi.fn(async (params: URLSearchParams) => {
+      const page = Number(params.get('page'));
+      const sort = params.get('sort');
+      if (page === 2 && failPageTwo) {
+        failPageTwo = false;
+        return delayedFailure;
+      }
+      if (sort === 'created_at' && failOldest) {
+        failOldest = false;
+        return Response.json({}, { status: 400 });
+      }
+      const person = makeUnverifiedUser({ name: sort === 'created_at' ? 'Oldest listing' : 'Newest page ' + page });
+      return Response.json({ data: [person], meta: { page, page_size: 20, total_pages: 2, total_items: 22 } });
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v1/me') return Response.json(makeAdminMe());
+      if (url.pathname === '/api/v1/admin/users') return list(url.searchParams);
+      return Response.json({}, { status: 404 });
+    });
+    const router = createMemoryRouter([{
+      path: '/admin/users',
+      element: <AuthProvider><AdminUsersPage /></AuthProvider>,
+    }], { initialEntries: ['/admin/users?status=active'] });
+    const user = userEvent.setup();
+    render(<RouterProvider router={router} />);
+    await screen.findByRole('link', { name: 'Newest page 1' });
+    const heading = screen.getByRole('heading', { name: 'Manage users' });
+    const pageOne = screen.getByRole('group', { name: 'Top pagination, page 1 of 2' });
+
+    await user.click(within(pageOne).getByRole('button', { name: 'Next' }));
+    expect(heading).toHaveFocus();
+    expect(router.state.location.search).toBe('?status=active&page=2');
+    expect(await screen.findByText('Loading users...')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Newest page 1' })).not.toBeInTheDocument();
+    await act(() => fail(Response.json({}, { status: 400 })));
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByRole('button', { name: 'Verify account' })).not.toBeInTheDocument();
+    await user.click(retry);
+    expect(heading).toHaveFocus();
+    expect(await screen.findByRole('link', { name: 'Newest page 2' })).toBeVisible();
+    expect(list.mock.lastCall?.[0].get('page')).toBe('2');
+
+    await act(() => router.navigate(-1));
+    expect(await screen.findByRole('link', { name: 'Newest page 1' })).toBeVisible();
+    const sort = screen.getByRole('combobox', { name: 'Sort users' });
+    await user.selectOptions(sort, 'created_at');
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(sort).toHaveFocus();
+    expect(screen.queryByRole('link', { name: 'Newest page 1' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('link', { name: 'Oldest listing' })).toBeVisible();
+    expect(list.mock.lastCall?.[0].get('sort')).toBe('created_at');
+    expect(list.mock.lastCall?.[0].get('page')).toBe('1');
+  });
+
   it('opens accessible confirmation dialog with suspended notice, validates reason, verifies in-place, and clamps page', async () => {
     setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
@@ -424,14 +524,19 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     const userTable = screen.getByRole('table');
     expect(top.compareDocumentPosition(userTable) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(userTable.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const topTarget = top.parentElement!;
     const scroll = vi.fn();
-    topTarget.scrollIntoView = scroll;
-    fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
-    await waitFor(() => expect(top).toHaveTextContent('Page 2 of 2'));
-    expect(bottom).toHaveTextContent('Page 2 of 2');
-    expect(topTarget).toHaveFocus();
-    expect(scroll).toHaveBeenCalledWith({ block: 'start' });
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
+      const topTarget = await screen.findByRole('group', { name: 'Top pagination, page 2 of 2' });
+      const [, newBottom] = screen.getAllByRole('navigation', { name: 'Pagination' });
+      expect(newBottom).toHaveTextContent('Page 2 of 2');
+      expect(topTarget).toHaveFocus();
+      expect(scroll).toHaveBeenCalledWith({ block: 'start' });
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScroll;
+    }
 
     const verifyTrigger = screen.getByRole('button', { name: 'Verify account' });
     fireEvent.click(verifyTrigger);
@@ -496,7 +601,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     });
   });
 
-  it('prevents stale in-flight GET from overwriting a newer verify mutation and handles 403/503 cleanly', async () => {
+  it('prevents a stale same-page refresh from overwriting a newer verify mutation', async () => {
     setCsrfToken('csrf-admin');
     const adminMe = makeAdminMe();
     const target = makeUnverifiedUser({ id: 'u-race', name: 'Trần Đua Lệnh' });
@@ -544,6 +649,9 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
           { status: 200 },
         );
       }
+      if (url === '/api/v1/admin/users/u-race/role' && init?.method === 'PATCH') {
+        return Response.json({ ...target, role: 'admin' });
+      }
       if (url === '/api/v1/admin/users/u-race/verify-account' && init?.method === 'POST') {
         return new Response(
           JSON.stringify({
@@ -581,8 +689,8 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     );
 
     await screen.findByText('Trần Đua Lệnh');
-    // Trigger a slow GET via sort change.
-    fireEvent.change(screen.getByLabelText('Sort users'), { target: { value: 'email' } });
+    // A role change refreshes the same page while its rows remain actionable.
+    fireEvent.change(screen.getByLabelText('Role for Trần Đua Lệnh'), { target: { value: 'admin' } });
     await waitFor(() => {
       expect(listCallCount).toBe(2);
     });

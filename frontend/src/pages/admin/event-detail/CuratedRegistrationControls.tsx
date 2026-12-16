@@ -33,11 +33,17 @@ export function CuratedRegistrationControls({
   eventId,
   eventStatus,
   startsAt,
+  selectionCounts,
   onUpdated,
 }: {
   eventId: string;
   eventStatus: string;
   startsAt?: string;
+  selectionCounts?: {
+    approved: number | null;
+    pending: number | null;
+    capacity: number | null;
+  };
   onUpdated: () => Promise<void>;
 }) {
   const user = useSafeAuthUser();
@@ -53,6 +59,11 @@ export function CuratedRegistrationControls({
   const [rejectPending, setRejectPending] = useState(false);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
   const [finalizeBusy, setFinalizeBusy] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const finalizeInFlight = useRef(false);
+  const [finalizeSuccess, setFinalizeSuccess] = useState<string | null>(null);
+  const finalizeHeadingId = useId();
+  const finalizeCancelRef = useRef<HTMLButtonElement | null>(null);
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<PersonMatch[]>([]);
   const [lookupBusy, setLookupBusy] = useState(false);
@@ -69,17 +80,24 @@ export function CuratedRegistrationControls({
   const [success, setSuccess] = useState<string | null>(null);
 
   const previewFinalize = async () => {
+    setPreviewBusy(true);
     setFinalizeError(null);
+    setFinalizeSuccess(null);
+    setRejectPending(false);
     try {
       setFinalizePreview(await apiFetch<FinalizePreview>(
         `/api/v1/admin/events/${encodeURIComponent(eventId)}/finalize-preview`,
       ));
     } catch (error) {
       setFinalizeError(getFriendlyErrorMessage(error));
+    } finally {
+      setPreviewBusy(false);
     }
   };
 
   const submitFinalize = async () => {
+    if (finalizeInFlight.current) return;
+    finalizeInFlight.current = true;
     setFinalizeBusy(true);
     setFinalizeError(null);
     try {
@@ -89,12 +107,13 @@ export function CuratedRegistrationControls({
       });
       await onUpdated();
       setFinalizePreview(null);
-      setSuccess(rejectPending
+      setFinalizeSuccess(rejectPending
         ? 'The event was finalized and pending applications were rejected and notified.'
         : 'The event was finalized. Pending applications remain unchanged.');
     } catch (error) {
       setFinalizeError(getFriendlyErrorMessage(error));
     } finally {
+      finalizeInFlight.current = false;
       setFinalizeBusy(false);
     }
   };
@@ -183,89 +202,118 @@ export function CuratedRegistrationControls({
     }
   };
 
+  const capacity = selectionCounts?.capacity;
+  const capacityLabel = capacity == null ? 'Unavailable' : capacity === 0 ? 'Unlimited' : capacity;
+
   return (
-    <Card compact className="ui-flex ui-flex-col ui-gap-4">
-      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-        <p className="ui-m-0 text-sm text-text-muted">
-          {canAdd ? 'Find people to add as attendees or lift participation restrictions.' : 'Find people with participation restrictions.'}
-        </p>
-        {canFinalize ? <Button variant="outline" onClick={() => void previewFinalize()}>Finalize selection</Button> : null}
-      </div>
+    <div className="grid gap-4">
+      <Card compact className="ui-flex ui-flex-col ui-gap-4">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+          <p className="ui-m-0 text-sm text-text-muted">
+            {canAdd ? 'Find people to add as attendees or lift participation restrictions.' : 'Find people with participation restrictions.'}
+          </p>
+        </div>
 
-      {success ? <Alert tone="success">{success}</Alert> : null}
-      {lookupError ? <Alert tone="destructive">{lookupError}</Alert> : null}
-      {addError ? <Alert tone="destructive">{addError}</Alert> : null}
-      {finalizeError ? <Alert tone="destructive">{finalizeError}</Alert> : null}
+        {success ? <Alert tone="success">{success}</Alert> : null}
+        {lookupError ? <Alert tone="destructive">{lookupError}</Alert> : null}
+        {addError ? <Alert tone="destructive">{addError}</Alert> : null}
 
-      <div className="ui-flex flex-col ui-gap-3 sm:flex-row">
-        <Input
-          aria-label={canAdd ? "Find a person to add as an attendee" : "Find a person with a participation restriction"}
-          placeholder="Search by name or email"
-          maxLength={100}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void searchPeople(); } }}
-        />
-        <Button variant="secondary" loading={lookupBusy} onClick={() => void searchPeople()}>Search people</Button>
-      </div>
+        <div className="ui-flex flex-col ui-gap-3 sm:flex-row">
+          <Input
+            aria-label={canAdd ? "Find a person to add as an attendee" : "Find a person with a participation restriction"}
+            placeholder="Search by name or email"
+            maxLength={100}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void searchPeople(); } }}
+          />
+          <Button variant="secondary" loading={lookupBusy} onClick={() => void searchPeople()}>Search people</Button>
+        </div>
 
-      {matches.length > 0 ? <ul className="ui-m-0 grid max-h-64 list-none gap-2 overflow-y-auto p-1" aria-label="People results" tabIndex={0}>
-        {matches.map((person) => {
-          const isAlreadyRegistered = person.event_status === 'registered';
-          const isApprovedSpeaker = person.event_status === 'speaker_approved';
-          const hasRestriction = Boolean(person.has_active_restriction);
-          return <li key={person.user_id} className="flex flex-col items-start justify-between gap-2 rounded-md border border-solid border-border-hairline p-2.5 sm:flex-row sm:items-center">
-            <div className="min-w-0 flex-1">
-              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                <strong className="min-w-0"><EventPersonName id={person.user_id} name={person.name} /></strong>
-                {hasRestriction ? <Badge tone="destructive">Restricted</Badge> : null}
+        {matches.length > 0 ? <ul className="ui-m-0 grid max-h-64 list-none gap-2 overflow-y-auto p-1" aria-label="People results" tabIndex={0}>
+          {matches.map((person) => {
+            const isAlreadyRegistered = person.event_status === 'registered';
+            const isApprovedSpeaker = person.event_status === 'speaker_approved';
+            const hasRestriction = Boolean(person.has_active_restriction);
+            return <li key={person.user_id} className="flex flex-col items-start justify-between gap-2 rounded-md border border-solid border-border-hairline p-2.5 sm:flex-row sm:items-center">
+              <div className="min-w-0 flex-1">
+                <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                  <strong className="min-w-0"><EventPersonName id={person.user_id} name={person.name} /></strong>
+                  {hasRestriction ? <Badge tone="destructive">Restricted</Badge> : null}
+                </div>
+                <div className="truncate text-sm text-text-muted" title={person.email}>{person.email}</div>
+                <details className="text-xs text-text-muted">
+                  <summary className="min-h-control-sm cursor-pointer py-2">Participation details</summary>
+                  <div className="wrap-anywhere">{[person.occupation_status, person.school_name, person.job_title, person.cloud_experience_band ? `Cloud experience: ${person.cloud_experience_band}` : null].filter(Boolean).join(' | ')}</div>
+                  <div>Current event status: {person.event_status.replaceAll('_', ' ')}</div>
+                </details>
               </div>
-              <div className="truncate text-sm text-text-muted" title={person.email}>{person.email}</div>
-              <details className="text-xs text-text-muted">
-                <summary className="min-h-control-sm cursor-pointer py-2">Participation details</summary>
-                <div className="wrap-anywhere">{[person.occupation_status, person.school_name, person.job_title, person.cloud_experience_band ? `Cloud experience: ${person.cloud_experience_band}` : null].filter(Boolean).join(' | ')}</div>
-                <div>Current event status: {person.event_status.replaceAll('_', ' ')}</div>
-              </details>
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                {hasRestriction && isGlobalAdmin ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setLiftTarget(person);
+                      setLiftReason('');
+                      setLiftReasonError(null);
+                      setLiftSubmitError(null);
+                    }}
+                  >
+                    Lift restriction
+                  </Button>
+                ) : null}
+                {canAdd ? (isAlreadyRegistered
+                  ? <span className="text-xs text-text-muted">Already attending</span>
+                  : isApprovedSpeaker ? <span className="text-xs text-text-muted">Approved speaker</span>
+                  : <Button variant="secondary" size="sm" onClick={() => { setSelected(person); setConfirmOverLimit(false); setAddError(null); }}>Add as attendee</Button>) : null}
+              </div>
+            </li>;
+          })}
+        </ul> : null}
+
+      </Card>
+
+      {canFinalize ? (
+        <Card compact className="ui-flex ui-flex-col ui-gap-3">
+          <section aria-labelledby={finalizeHeadingId} className="grid gap-3">
+            <h3 id={finalizeHeadingId} className="m-0 text-base font-semibold">Finalize attendee selection</h3>
+            <dl className="m-0 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+              <div><dt>Approved</dt><dd className="m-0 font-mono">{selectionCounts?.approved ?? 'Unavailable'}</dd></div>
+              <div><dt>Pending</dt><dd className="m-0 font-mono">{selectionCounts?.pending ?? 'Unavailable'}</dd></div>
+              <div><dt>Capacity</dt><dd className="m-0 font-mono">{capacityLabel}</dd></div>
+            </dl>
+            {finalizeSuccess ? <Alert tone="success">{finalizeSuccess}</Alert> : null}
+            {!finalizePreview && finalizeError ? <Alert tone="destructive">{finalizeError}</Alert> : null}
+            <div>
+              <Button variant="outline" loading={previewBusy} onClick={() => void previewFinalize()}>
+                Finalize selection
+              </Button>
             </div>
-            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-              {hasRestriction && isGlobalAdmin ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setLiftTarget(person);
-                    setLiftReason('');
-                    setLiftReasonError(null);
-                    setLiftSubmitError(null);
-                  }}
-                >
-                  Lift restriction
-                </Button>
-              ) : null}
-              {canAdd ? (isAlreadyRegistered
-                ? <span className="text-xs text-text-muted">Already attending</span>
-                : isApprovedSpeaker ? <span className="text-xs text-text-muted">Approved speaker</span>
-                : <Button variant="secondary" size="sm" onClick={() => { setSelected(person); setConfirmOverLimit(false); setAddError(null); }}>Add as attendee</Button>) : null}
-            </div>
-          </li>;
-        })}
-      </ul> : null}
+          </section>
+        </Card>
+      ) : null}
 
       <Modal
         open={Boolean(finalizePreview)}
         title="Finalize attendee selection"
-        onClose={() => { if (!finalizeBusy) setFinalizePreview(null); }}
+        onClose={() => { if (!finalizeBusy) { setFinalizePreview(null); setFinalizeError(null); } }}
+        initialFocusRef={finalizeCancelRef}
         footer={<>
-          <Button variant="secondary" disabled={finalizeBusy} onClick={() => setFinalizePreview(null)}>Cancel</Button>
+          <Button ref={finalizeCancelRef} variant="secondary" disabled={finalizeBusy} onClick={() => { setFinalizePreview(null); setFinalizeError(null); }}>Cancel</Button>
           <Button loading={finalizeBusy} onClick={() => void submitFinalize()}>{finalizePreview?.already_finalized ? 'Process pending notifications' : 'Finalize event'}</Button>
         </>}
       >
         {finalizePreview ? <div className="ui-flex ui-flex-col ui-gap-4">
+          {finalizeError ? <Alert tone="destructive">{finalizeError}</Alert> : null}
           <p className="ui-m-0">There are <strong>{finalizePreview.pending_count}</strong> pending attendee applications and <strong>{finalizePreview.unnotified_rejected_count}</strong> rejected applications awaiting notification.</p>
           <label className="ui-flex ui-items-start ui-gap-3 text-sm">
-            <input type="checkbox" checked={rejectPending} onChange={(event) => setRejectPending(event.target.checked)} />
+            <input type="checkbox" checked={rejectPending} disabled={finalizeBusy} onChange={(event) => setRejectPending(event.target.checked)} />
             <span>Reject all pending applications now and send the applicants their decision emails.</span>
           </label>
+          <p role="status" className="ui-m-0">
+            Decision emails to send: <strong>{finalizePreview.unnotified_rejected_count + (rejectPending ? finalizePreview.pending_count : 0)}</strong>
+          </p>
           {!rejectPending && finalizePreview.pending_count > 0 ? <Alert tone="info">Pending applications will stay pending. You can review or add attendees and finalize again later.</Alert> : null}
         </div> : null}
       </Modal>
@@ -346,6 +394,6 @@ export function CuratedRegistrationControls({
           </form>
         ) : null}
       </Modal>
-    </Card>
+    </div>
   );
 }

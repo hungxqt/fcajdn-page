@@ -577,6 +577,7 @@ pub async fn list_my_staff_events(
         StaffEventsSort::StartsAtDesc => select
             .order_by_desc(events_entity::Column::StartsAt)
             .order_by_desc(esa_entity::Column::Id),
+        StaffEventsSort::CheckInPriority => events::order_by_check_in_priority(select),
     };
 
     let page_size = page.page_size;

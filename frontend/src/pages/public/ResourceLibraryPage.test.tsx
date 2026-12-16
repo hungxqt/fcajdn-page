@@ -214,6 +214,45 @@ describe('ResourceLibraryPage', () => {
     expect(within(dialog).getByRole('link', { name: 'Sign in to report' })).toBeInTheDocument();
   });
 
+  it('keeps Recordings selected after focus leaves the kind filter', async () => {
+    const recording = makeItem({ resource_kind: 'recording', title: 'Cloud workshop recording' });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/api/v1/resources/facets') {
+        return jsonResponse({ ...FACETS, kinds: [{ kind: 'recording', count: 1 }] });
+      }
+      if (url.pathname === '/api/v1/resources') {
+        return jsonResponse({
+          data: [recording],
+          meta: { page: 1, page_size: 24, total_items: 1, total_pages: 1 },
+        });
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/resources']}>
+        <AuthProvider>
+          <ResourceLibraryPage />
+          <LocationProbe />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const kinds = within(screen.getByRole('group', { name: 'Filter by resource kind' }));
+    const recordings = await kinds.findByRole('button', { name: /^Recordings/ });
+    recordings.focus();
+    fireEvent.click(recordings);
+    const search = screen.getByRole('searchbox', { name: 'Search resources' });
+    search.focus();
+
+    expect(search).toHaveFocus();
+    expect(recordings).toHaveAttribute('aria-pressed', 'true');
+    expect(kinds.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('location-search')).toHaveTextContent('kind=recording');
+    expect(await screen.findByText(recording.title)).toBeInTheDocument();
+  });
+
   it('submits broken-link reports for authenticated users and surfaces 409 duplicate errors cleanly', async () => {
     setCsrfToken('csrf-member-res');
     const curatedItem = makeItem();

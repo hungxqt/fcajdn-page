@@ -355,7 +355,7 @@ export function TopicBankPage() {
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
       <header className="ui-flex ui-flex-wrap ui-items-end ui-justify-between ui-gap-4 border-0 border-b border-solid border-border-hairline pb-6">
-        <div>
+        <div className="min-w-0 flex-1 basis-96">
           <p className="ui-m-0 font-mono text-xs font-medium uppercase tracking-heading text-text-muted">
             Demand-driven CFP
           </p>
@@ -367,6 +367,9 @@ export function TopicBankPage() {
           </p>
         </div>
         <div className="ui-flex ui-flex-wrap ui-gap-2">
+          <Button asChild variant="outline">
+            <Link to="/events">Browse events</Link>
+          </Button>
           {isAdmin ? (
             <Button asChild variant="outline">
               <Link to="/admin/topic-bank">Moderate in admin</Link>

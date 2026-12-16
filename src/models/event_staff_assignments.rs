@@ -415,6 +415,7 @@ pub enum StaffEventsSort {
     StartsAtAsc,
     #[default]
     StartsAtDesc,
+    CheckInPriority,
 }
 
 impl StaffEventsSort {
@@ -422,10 +423,11 @@ impl StaffEventsSort {
         match raw.map(str::trim).filter(|s| !s.is_empty()) {
             None | Some("-starts_at") => Ok(Self::StartsAtDesc),
             Some("starts_at") => Ok(Self::StartsAtAsc),
+            Some("check_in_priority") => Ok(Self::CheckInPriority),
             Some(_) => Err(AppError::validation(
                 "sort",
                 "invalid_sort",
-                "Tham số sort phải là 'starts_at' hoặc '-starts_at'.",
+                "Tham số sort phải là 'starts_at', '-starts_at' hoặc 'check_in_priority'.",
             )),
         }
     }

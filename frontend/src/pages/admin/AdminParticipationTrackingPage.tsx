@@ -12,6 +12,7 @@ import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { displayDayInVietnamTime } from '../../lib/format';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { ListResponse } from '../../types/api';
 
 const PAGE_SIZE = 20;
@@ -86,6 +87,7 @@ function TrackingCount({ value }: { value: number }) {
 }
 
 export function AdminParticipationTrackingPage() {
+  useDocumentTitle('Participation tracking');
   const mobile = useAdminMobileLayout();
   const [result, setResult] = useState<ListResponse<TrackingRow> | null>(null);
   const [query, setQuery] = useState('');

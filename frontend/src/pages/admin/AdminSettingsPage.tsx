@@ -65,6 +65,7 @@ export function AdminSettingsPage() {
   const [savingKey, setSavingKey] = useState<EmailOwnershipPolicyKey | null>(
     null,
   );
+  const [feedbackKey, setFeedbackKey] = useState<EmailOwnershipPolicyKey | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [callerMfaRequired, setCallerMfaRequired] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
@@ -123,6 +124,7 @@ export function AdminSettingsPage() {
     if (!settings || inFlightRef.current) return;
     inFlightRef.current = true;
     setSavingKey(key);
+    setFeedbackKey(key);
     setSaveError(null);
     setCallerMfaRequired(false);
     setSaveSuccess(null);
@@ -223,7 +225,7 @@ export function AdminSettingsPage() {
             selected={enabled}
             aria-checked={enabled}
             aria-labelledby={`${settingId}-label`}
-            aria-describedby={`${settingId}-desc`}
+            aria-describedby={`${settingId}-desc${feedbackKey === key && !saving ? ` ${settingId}-feedback` : ""}`}
             aria-busy={saving || undefined}
             disabled={savingKey !== null}
             onClick={() => void handleToggle(key)}
@@ -238,6 +240,32 @@ export function AdminSettingsPage() {
             </span>
           </Toggle>
         </div>
+        {feedbackKey === key ? (
+          <div id={`${settingId}-feedback`}>
+            {callerMfaRequired ? (
+              <Alert
+                tone="warning"
+                title="Enable 2FA on your account first"
+                action={
+                  <Button asChild size="sm" variant="secondary">
+                    <Link to="/settings/notifications#mfa-security">
+                      Set up 2FA now
+                    </Link>
+                  </Button>
+                }
+              >
+                You must enable two-factor authentication (2FA) on your own admin
+                account before requiring it for all admins.
+              </Alert>
+            ) : null}
+            {saveError ? (
+              <Alert tone="destructive" title="Could not save settings">
+                {saveError}
+              </Alert>
+            ) : null}
+            {saveSuccess ? <Alert tone="success">{saveSuccess}</Alert> : null}
+          </div>
+        ) : null}
         {key === "require_email_ownership_for_password_reset" ? (
           <Alert
             tone={enabled ? "info" : "warning"}
@@ -271,28 +299,6 @@ export function AdminSettingsPage() {
           ) : undefined
         }
       />
-      {callerMfaRequired ? (
-        <Alert
-          tone="warning"
-          title="Enable 2FA on your account first"
-          action={
-            <Button asChild size="sm" variant="secondary">
-              <Link to="/settings/notifications#mfa-security">
-                Set up 2FA now
-              </Link>
-            </Button>
-          }
-        >
-          You must enable two-factor authentication (2FA) on your own admin
-          account before requiring it for all admins.
-        </Alert>
-      ) : null}
-      {saveError ? (
-        <Alert tone="destructive" title="Could not save settings">
-          {saveError}
-        </Alert>
-      ) : null}
-      {saveSuccess ? <Alert tone="success">{saveSuccess}</Alert> : null}
       {renderSetting("require_email_ownership_for_password_reset")}
       {renderSetting("require_email_ownership_for_event_emails")}
       {renderSetting("require_mfa_for_admins")}

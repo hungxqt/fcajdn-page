@@ -81,21 +81,26 @@ export function SeriesDetailPage() {
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
-      <Button asChild variant="outline" size="sm" className="w-fit">
-        <Link to="/series">← All series</Link>
-      </Button>
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+        <Button asChild variant="outline" size="sm">
+          <Link to="/series">← All series</Link>
+        </Button>
+        <Button asChild variant="outline" size="sm">
+          <Link to="/events">Browse events</Link>
+        </Button>
+      </div>
 
       <Card>
         <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
-          <div className="min-w-0">
-            <div className="ui-flex ui-items-center ui-gap-2 mb-2">
+          <div className="min-w-0 flex-1 basis-72">
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 mb-2">
               <Badge tone="outline">
                 <Layers className="size-3" aria-hidden="true" />
                 Series
               </Badge>
               {detail.region ? <Badge tone="neutral">{detail.region}</Badge> : null}
             </div>
-            <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">
+            <h1 className="ui-m-0 wrap-anywhere text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">
               {detail.title}
             </h1>
             {detail.description ? (

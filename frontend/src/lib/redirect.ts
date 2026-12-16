@@ -146,11 +146,7 @@ const AUTH_FLOW_PATHS = new Set([
 /** Pages that are never a return target: the sign-in flow and every page that consumes a token. */
 const NON_RETURN_PATHS = new Set([...AUTH_FLOW_PATHS, '/me/email-change', '/me/email-ownership']);
 
-/**
- * Allowed return targets, kept from main's former `LoginPage` sanitizer (PR #60). The backend
- * (`validate_safe_redirect_path`, `src/settings/oauth.rs`) allows a subset of these for the Google
- * OAuth `redirect_after`, so a target outside the backend list falls back to `/events` there.
- */
+// Keep these routes in sync with validate_safe_redirect_path in src/settings/oauth.rs.
 const ALLOWED_RETURN_EXACT = new Set([
   '/',
   '/events',
@@ -167,8 +163,12 @@ const ALLOWED_RETURN_EXACT = new Set([
   LEGACY_ACCOUNT_PATH,
   '/privacy',
   '/terms',
+  '/admin',
+  '/series',
+  '/topic-bank',
 ]);
-const ALLOWED_RETURN_PREFIXES = ['/events/', '/me/', '/admin', '/my/'];
+const ALLOWED_RETURN_PREFIXES = ['/events/', '/me/', '/admin/', '/my/'];
+const RETURN_DETAIL_ROOTS = new Set(['series', 'topic-bank', 'speakers', 'certificates']);
 
 /** Query keys that carry secrets or auth state; stripped from every return path (any case). */
 const SECRET_QUERY_KEYS = new Set(['token', 'code', 'state', 'mfa_challenge_token', 'oauth_error']);
@@ -204,28 +204,46 @@ export function safeInternalPath(raw: unknown): string | null {
 
 /**
  * `raw` as a return target. On top of [`safeInternalPath`]:
- * - at most 256 characters (before and after cleaning), no `#`, `@` or `://`;
+ * - at most 256 UTF-8 bytes (before and after cleaning), no `#`, `@` or `://`;
  * - the path must be on the allow-list (main's rule) and not a sign-in or token page;
  * - query keys `token`, `code`, `state`, `mfa_challenge_token` and `oauth_error` are removed.
  * Returns `null` when the path is refused. Every link and stored value built from a return path
  * goes through this, and so does the Google OAuth `redirect_after`.
  */
 export function safeReturnPath(raw: unknown): string | null {
-  if (typeof raw !== 'string' || raw.length > MAX_RETURN_PATH_LENGTH) return null;
+  const byteLength = (value: string) => new TextEncoder().encode(value).length;
+  if (typeof raw !== 'string' || byteLength(raw) > MAX_RETURN_PATH_LENGTH) return null;
   if (raw.includes('#') || raw.includes('@') || raw.includes('://')) return null;
   const internal = safeInternalPath(raw);
   if (!internal) return null;
-  const url = new URL(internal, 'https://same-origin.invalid');
-  const pathname = url.pathname.replace(/\/+$/, '').toLowerCase() || '/';
-  if (NON_RETURN_PATHS.has(pathname)) return null;
-  if (!ALLOWED_RETURN_EXACT.has(url.pathname) && !ALLOWED_RETURN_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
+  const [path] = internal.split('?', 1);
+  if (path.endsWith(' ')) return null;
+  const segments = path.slice(1).split('/');
+  // Check the original segments before URL can normalize dot segments.
+  const decoded: string[] = [];
+  try {
+    for (const [index, segment] of segments.entries()) {
+      if (!segment && index !== segments.length - 1) return null;
+      const value = decodeURIComponent(segment);
+      if (value === '.' || value === '..' || /[/%\\?#@]/u.test(value) ||
+          [...value].some((character) => character.charCodeAt(0) <= 0x1f || character.charCodeAt(0) === 0x7f)) return null;
+      decoded.push(value);
+    }
+  } catch {
     return null;
   }
+  if (NON_RETURN_PATHS.has(('/' + decoded.join('/')).replace(/\/$/, '').toLowerCase())) return null;
+
+  const detail = RETURN_DETAIL_ROOTS.has(segments[0]) && segments.length === 2 && segments[1] !== '';
+  if (!detail && !ALLOWED_RETURN_EXACT.has(path) && !ALLOWED_RETURN_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    return null;
+  }
+  const url = new URL(internal, 'https://same-origin.invalid');
   for (const key of [...url.searchParams.keys()]) {
     if (SECRET_QUERY_KEYS.has(key.toLowerCase())) url.searchParams.delete(key);
   }
   const cleaned = safeInternalPath(`${url.pathname}${url.search}`);
-  return cleaned && cleaned.length <= MAX_RETURN_PATH_LENGTH ? cleaned : null;
+  return cleaned && byteLength(cleaned) <= MAX_RETURN_PATH_LENGTH ? cleaned : null;
 }
 
 /** The `next` path of `search` (a `?a=b` string or `URLSearchParams`) as a safe return target. */
