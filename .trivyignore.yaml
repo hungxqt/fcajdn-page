@@ -49,3 +49,6 @@ vulnerabilities:
   - id: CVE-2026-124851
     expired_at: 2027-02-16
     statement: "Debian bookworm zstd/libzstd1 1.5.4+dfsg2-5 has no fixed package (Trivy status: affected); libzstd1 ships only as a base-image dependency of apt/dpkg tooling, event_platform-cli links no zstd (no zstd/zstd-sys crate in Cargo.lock) and the runtime never decompresses untrusted zstd input."
+  - id: CVE-2026-91094
+    expired_at: 2027-02-16
+    statement: "Debian bookworm dpkg 1.21.23 marks arbitrary file modification/deletion fix_deferred; dpkg is only a base-image package-manager binary, never invoked at runtime by event_platform-cli, and the container runs as non-root UID 10001 with a read_only rootfs, cap_drop ALL and no-new-privileges, so it cannot install packages or write dpkg-managed paths."
