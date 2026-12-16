@@ -113,7 +113,7 @@ export function FilteredRosterExportDialog({
         <DialogTrigger asChild>
           <Button
             ref={triggerRef}
-            className="self-start min-h-control-lg sm:min-h-control-md"
+            className="self-start min-h-control-lg lg:min-h-control-md lg:pointer-coarse:min-h-control-lg"
             variant="outline"
             disabled={count === null || count === 0 || busy}
             aria-haspopup="dialog"
@@ -171,14 +171,14 @@ export function FilteredRosterExportDialog({
         ) : null}
         <DialogFooter>
           <Button
-            className="min-h-control-lg sm:min-h-control-md"
+            className="min-h-control-lg lg:min-h-control-md lg:pointer-coarse:min-h-control-lg"
             variant="outline"
             onClick={closeDialog}
           >
             Cancel
           </Button>
           <Button
-            className="min-h-control-lg sm:min-h-control-md"
+            className="min-h-control-lg lg:min-h-control-md lg:pointer-coarse:min-h-control-lg"
             disabled={busy}
             loading={busy}
             onClick={() => void confirmDownload()}
