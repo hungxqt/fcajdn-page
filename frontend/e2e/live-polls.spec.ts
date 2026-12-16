@@ -116,7 +116,7 @@ test.describe('Live Polls & Mini-Quizzes E2E', () => {
       expect(stageText).not.toContain('Minh Voter');
 
       await adminPage.getByRole('button', { name: /Reveal answer/i }).click();
-      await expect(adminPage.getByText('Answer revealed')).toBeVisible();
+      await expect(adminPage.getByText('Answer revealed', { exact: true })).toBeVisible();
       await expect(adminPage.getByText('304 avoids resending identical JSON.')).toBeVisible();
       await assertCleanPage(adminPage, `/admin/events/${eventId}/live-polls/present`);
       await assertNoHorizontalOverflow(adminPage, `/admin/events/${eventId}/live-polls/present`);
