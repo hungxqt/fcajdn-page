@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import App from '../../App';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import type { TopicRequestView } from '../../types/api';
@@ -35,7 +36,7 @@ function response(body: unknown, status = 200) {
   });
 }
 
-function renderTopicBank(role = 'admin') {
+function renderTopicBank(role = 'admin', initialEntry = '/admin/topic-bank') {
   let row = topic;
   const list = vi.fn((params: URLSearchParams) => {
     const page = Number(params.get('page') ?? '1');
@@ -61,7 +62,7 @@ function renderTopicBank(role = 'admin') {
     return response({}, 404);
   });
   render(
-    <MemoryRouter initialEntries={['/admin/topic-bank']}>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <App />
     </MemoryRouter>,
   );
@@ -102,6 +103,24 @@ describe('Admin Topic bank', () => {
     fireEvent.change(screen.getByLabelText('Search topic titles'), { target: { value: 'PostgreSQL' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(list.mock.lastCall?.[0].get('q')).toBe('PostgreSQL'));
+  });
+
+  it('applies Enter from page two, retries the same empty search, and clears the applied count', async () => {
+    const user = userEvent.setup();
+    const { list } = renderTopicBank('admin', '/admin/topic-bank?page=2&status=open');
+    await screen.findByRole('group', { name: 'Top pagination, page 2 of 2' });
+    expect(screen.getByText('1 filter applied')).toBeInTheDocument();
+    list.mockReturnValueOnce(response({ description: 'Catalog unavailable' }, 400));
+    list.mockReturnValueOnce(response({ data: [], meta: { page: 1, page_size: 25, total_items: 0, total_pages: 0 } }));
+    await user.type(screen.getByLabelText('Search topic titles'), 'missing{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No matching topic requests')).toBeInTheDocument();
+    expect(list.mock.lastCall?.[0].toString()).toContain('q=missing');
+    expect(list.mock.lastCall?.[0].get('page')).toBe('1');
+    expect(screen.getByText('2 filters applied')).toBeInTheDocument();
+    await user.click(within(screen.getByLabelText('Search topic titles').closest('form')!).getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('0 filters applied')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: topic.title })).toBeVisible();
   });
 
   it('requires confirmation, shows the backend error, and refreshes after retry', async () => {

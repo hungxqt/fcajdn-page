@@ -1,11 +1,14 @@
+import { useEventStream } from '../../hooks/useEventStream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { AdminEventFormPage } from './AdminEventFormPage';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 import type { AdminEventView } from '../../types/api';
+
+vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
 
 const event: AdminEventView = {
   id: 'edit-event', title: 'Curated cloud day', description: 'Description', status: 'draft',
@@ -50,7 +53,8 @@ describe('AdminEventFormPage edit mode', () => {
   });
 
   it('shows the shared checkbox indicator when proposals are enabled', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(event)));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      Response.json(String(input).includes('/series') ? { data: [] } : event));
     render(<MemoryRouter initialEntries={['/admin/events/edit-event/edit']}><Routes>
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
     </Routes></MemoryRouter>);
@@ -151,6 +155,29 @@ it('reopens a collapsed registration window and focuses its invalid time', async
   await waitFor(() => expect(time).toHaveFocus());
 });
 
+it('reopens both participation sections and focuses an invalid RSVP cutoff', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+    ...event, rsvp_reconfirmation_enabled: true, rsvp_reconfirmation_lead_hours: 48,
+  }));
+  renderForm('edit');
+  await screen.findByDisplayValue(event.title);
+  const participation = section('Participation options');
+  fireEvent.click(participation.querySelector('summary')!);
+  const advanced = section('Opt-in auto-release (advanced, optional)');
+  fireEvent.click(advanced.querySelector('summary')!);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Automatically release unconfirmed seats after deadline' }));
+  const cutoff = screen.getByRole('spinbutton', { name: /Auto-release cutoff/ });
+  fireEvent.change(cutoff, { target: { value: '45' } });
+  advanced.open = false;
+  participation.open = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+  expect(await screen.findByText(/cutoff must leave at least 12 hours/i)).toBeVisible();
+  expect(participation.open && advanced.open).toBe(true);
+  await waitFor(() => expect(cutoff).toHaveFocus());
+  expect(fetch.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
+});
+
 it('opens a previously empty section and focuses the field named by the API error', async () => {
   setCsrfToken('test-csrf');
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) =>
@@ -222,7 +249,7 @@ it('hides speaker settings when CFP is off and saves without hidden invalid limi
   });
 });
 
-it.each(['create', 'edit'] as const)('submits all six 12-hour fields as the same UTC instants in %s mode', async (mode) => {
+it.each(['create', 'edit'] as const)('submits all six schedule fields as the same UTC instants in %s mode', async (mode) => {
   setCsrfToken('test-csrf');
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(event));
   const user = userEvent.setup();
@@ -253,6 +280,10 @@ it.each(['create', 'edit'] as const)('submits all six 12-hour fields as the same
   ] as const) {
     changeDateTime24(screen.getByLabelText(label), value);
   }
+  expect(screen.getByRole('status', { name: 'Schedule summary' })).toHaveTextContent('00:15 to 23:45');
+  expect(section('Registration window')).toHaveTextContent('13:45');
+  expect(section('Speaker settings')).toHaveTextContent('11:45');
+  expect(section('Speaker settings')).toHaveTextContent('18:30');
 
   await user.click(screen.getByRole('button', { name: mode === 'create' ? 'Create event draft' : 'Save changes' }));
   const method = mode === 'create' ? 'POST' : 'PATCH';
@@ -291,7 +322,7 @@ describe('Round 7 event form', () => {
     await waitFor(() => expect(screen.queryByText('Loading series…')).not.toBeInTheDocument());
     setTime(/Start time/, '2027-03-20T23:30');
     setTime(/End time/, '2027-03-21T01:00');
-    expect(schedulePreview()).toHaveTextContent('Mar 20, 2027, 11:30 PM to Mar 21, 2027, 1:00 AM (GMT+7)');
+    expect(schedulePreview()).toHaveTextContent('Mar 20, 2027, 23:30 to Mar 21, 2027, 01:00 (GMT+7)');
     expect(schedulePreview()).toHaveTextContent('1 hour and 30 minutes');
 
     setTime(/Start time/, '2027-03-20T12:00');
@@ -339,7 +370,7 @@ describe('Round 7 event form', () => {
     expect(dateTime24Value(end)).toBe('2027-11-07T02:30');
     fireEvent.click(screen.getByRole('button', { name: '2 h' }));
     expect(dateTime24Value(end)).toBe('2027-11-07T01:30');
-    expect(schedulePreview()).toHaveTextContent('12:30 AM (GMT-7) to 1:30 AM (GMT-8)');
+    expect(schedulePreview()).toHaveTextContent('00:30 (GMT-7) to 01:30 (GMT-8)');
     expect(schedulePreview()).toHaveTextContent('2 hours');
     fireEvent.click(custom);
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -443,12 +474,12 @@ describe('Round 7 event form', () => {
       .toHaveTextContent(/11:00 AM.*→.*11:30 AM/);
   });
 
-  it('shows saved schedule times to the minute and preserves their precision on save', async () => {
+  it('shows saved schedule times across a time-zone date change and preserves their precision on save', async () => {
     const fixture = {
       ...emptyOptionalEvent,
       status: 'published',
-      starts_at: '2090-10-20T05:00:44Z',
-      ends_at: '2090-10-20T08:30:49Z',
+      starts_at: '2090-10-20T16:00:44Z',
+      ends_at: '2090-10-20T19:30:49Z',
     };
     setCsrfToken('test-csrf');
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
@@ -456,19 +487,18 @@ describe('Round 7 event form', () => {
     renderForm('edit');
     await screen.findByLabelText(/Event name/);
 
-    expect(timeFor('ev-starts-at')).toHaveValue('12:00');
-    expect(timeFor('ev-starts-at')).toHaveAccessibleDescription('12 PM = noon (12:00)');
+    expect(timeFor('ev-starts-at')).toHaveValue('11:00');
     expect(schedulePreview()).toHaveTextContent(
-      'The event runs Oct 20, 2090, 12:00 PM to 3:30 PM (GMT+7) for 3 hours and 30 minutes.',
+      'The event runs Oct 20, 2090, 23:00 to Oct 21, 2090, 02:30 (GMT+7) for 3 hours and 30 minutes.',
     );
 
     fireEvent.change(screen.getByLabelText('Event time zone'), { target: { value: 'Asia/Tokyo' } });
     expect(screen.getByText(notice)).toBeVisible();
     expect(screen.getByText('Start time', { selector: 'dt' }).nextElementSibling)
-      .toHaveTextContent(/12:00 PM \(GMT\+7\).*→.*2:00 PM \(GMT\+9\)/);
+      .toHaveTextContent(/11:00 PM \(GMT\+7\).*→.*1:00 AM \(GMT\+9\)/);
     expect(screen.getByText('End time', { selector: 'dt' }).nextElementSibling)
-      .toHaveTextContent(/3:30 PM \(GMT\+7\).*→.*5:30 PM \(GMT\+9\)/);
-    expect(schedulePreview()).toHaveTextContent('2:00 PM to 5:30 PM (GMT+9) for 3 hours and 30 minutes.');
+      .toHaveTextContent(/2:30 AM \(GMT\+7\).*→.*4:30 AM \(GMT\+9\)/);
+    expect(schedulePreview()).toHaveTextContent('Oct 21, 2090, 01:00 to 04:30 (GMT+9) for 3 hours and 30 minutes.');
 
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await screen.findByRole('heading', { name: 'Event details' });
@@ -538,4 +568,65 @@ describe('Round 7 event form', () => {
       expect(await screen.findByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
     }
   });
+});
+
+
+
+
+it('keeps a draft started while a delayed event reload is pending', async () => {
+  const replies: Array<(response: Response) => void> = [];
+  let loaded = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('/series')) return Response.json({ data: [] });
+    if (loaded) return new Promise<Response>((resolve) => replies.push(resolve));
+    loaded = true;
+    return Response.json(event);
+  });
+  renderForm('edit');
+  const title = await screen.findByLabelText(/Event name/);
+  const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+    options.topics.includes('event:edit-event:detail')).pop()![0];
+
+  await act(async () => stream.onEvent?.([]));
+  expect(replies).toHaveLength(1);
+  fireEvent.change(title, { target: { value: 'Unsaved title' } });
+  changeDateTime24(screen.getByLabelText(/Start time/), '2026-12-20T09:15');
+  await act(async () => replies[0](Response.json({ ...event, title: 'Remote title' })));
+
+  expect(title).toHaveValue('Unsaved title');
+  expect(dateTime24Value(screen.getByLabelText(/Start time/))).toBe('2026-12-20T09:15');
+  expect(screen.getByRole('button', { name: 'Sync latest' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sync latest' }));
+  expect(replies).toHaveLength(2);
+  fireEvent.change(title, { target: { value: 'Edited during manual sync' } });
+  await act(async () => replies[1](Response.json({ ...event, title: 'Synced title' })));
+  expect(title).toHaveValue('Edited during manual sync');
+  expect(screen.getByRole('button', { name: 'Sync latest' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sync latest' }));
+  await act(async () => replies[2](Response.json({ ...event, title: 'Synced title' })));
+  expect(title).toHaveValue('Synced title');
+  expect(screen.queryByRole('button', { name: 'Sync latest' })).not.toBeInTheDocument();
+});
+
+it('applies only the latest event reload when stream responses arrive in reverse order', async () => {
+  const replies: Array<(response: Response) => void> = [];
+  let loaded = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('/series')) return Response.json({ data: [] });
+    if (loaded) return new Promise<Response>((resolve) => replies.push(resolve));
+    loaded = true;
+    return Response.json(event);
+  });
+  renderForm('edit');
+  const title = await screen.findByLabelText(/Event name/);
+  const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+    options.topics.includes('event:edit-event:detail')).pop()![0];
+  await act(async () => stream.onEvent?.([]));
+  await act(async () => stream.onResync?.({ reason: 'reconnected' }));
+  expect(replies).toHaveLength(2);
+  await act(async () => replies[1](Response.json({ ...event, title: 'New event title' })));
+  await act(async () => replies[0](Response.json({ ...event, title: 'Stale event title' })));
+  expect(title).toHaveValue('New event title');
 });

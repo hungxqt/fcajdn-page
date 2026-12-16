@@ -9,7 +9,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('puts the series list first and bounds fifty results across pages', async () => {
+it('puts the series list first by default and bounds fifty results across pages', async () => {
   const series: EventSeriesView[] = Array.from({ length: 50 }, (_, index) => ({
     id: String(index + 1),
     slug: 'track-' + (index + 1),
@@ -51,10 +51,11 @@ it('puts the series list first and bounds fifty results across pages', async () 
   expect(scroll).toHaveBeenCalledTimes(1);
   expect(bottom).toHaveTextContent('Page 1 of 5');
 
-  const create = screen.getByText('Create event series');
-  expect(create.closest('details')).toBeInTheDocument();
-  expect(create.closest('details')).not.toHaveAttribute('open');
+  const create = screen.getByRole('button', { name: 'Create event series' });
+  expect(create).toHaveClass('bg-action-primary');
+  expect(create).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('textbox', { name: 'Series title' })).toBeNull();
   fireEvent.click(create);
-  expect(create.closest('details')).toHaveAttribute('open');
-  expect(screen.getByRole('textbox', { name: /Series title/i })).toBeInTheDocument();
+  expect(create).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('textbox', { name: 'Series title' })).toHaveFocus();
 });

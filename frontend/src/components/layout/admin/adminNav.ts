@@ -105,7 +105,7 @@ export const adminNavGroups: AdminNavGroup[] = [
         match: matchesSection('users'),
       },
       {
-        label: 'Notifications',
+        label: 'Email log',
         path: '/admin/notifications',
         icon: Mail,
         match: matchesSection('notifications'),
@@ -117,7 +117,7 @@ export const adminNavGroups: AdminNavGroup[] = [
         match: matchesSection('sponsors'),
       },
       {
-        label: 'Resources',
+        label: 'Manage resources',
         path: '/admin/resources',
         icon: BookOpen,
         match: matchesSection('resources'),
@@ -180,7 +180,11 @@ export function getEventIdFromLocation(pathname: string, search: string): string
     }
   }
 
-  return new URLSearchParams(search).get('event_id');
+  const params = new URLSearchParams(search);
+  if (pathname.replace(/\/$/, '') === '/admin/check-in') {
+    return params.get('event_id')?.trim() || params.get('event')?.trim() || null;
+  }
+  return params.get('event_id');
 }
 
 export function getEventSubNavKey(pathname: string): EventSubNavKey | null {

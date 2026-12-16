@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Check, CheckCheck, ExternalLink } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useEventStream } from '../../hooks/useEventStream';
 import { emitNotificationsChanged } from '../../lib/notificationEvents';
 import { AccountFrame } from '../../components/me/AccountFrame';
@@ -32,85 +32,110 @@ function safeTargetPath(path: string | null | undefined): string | null {
 export function NotificationsPage() {
   useDocumentTitle('Notifications');
 
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [page, setPage] = useState(1);
-  const [result, setResult] = useState<UserNotificationListResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const unreadOnly = searchParams.get('tab') === 'unread';
+  const parsedPage = Number(searchParams.get('page'));
+  const page = Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+
+  function selectUnread(nextUnread: boolean) {
+    if (nextUnread === unreadOnly) return;
+    const next = new URLSearchParams(searchParams);
+    if (nextUnread) next.set('tab', 'unread');
+    else next.delete('tab');
+    next.delete('page');
+    setSearchParams(next);
+  }
+
+  const selectPage = useCallback((nextPage: number, replace = false) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (nextPage > 1) next.set('page', String(nextPage));
+      else next.delete('page');
+      return next;
+    }, { replace });
+  }, [setSearchParams]);
+
+  const [result, setResult] = useState<{
+    requestKey: string;
+    unreadOnly: boolean;
+    response: UserNotificationListResponse;
+  } | null>(null);
+  const [loadError, setLoadError] = useState<{ requestKey: string; message: string } | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [busyAll, setBusyAll] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
-  const resultRef = useRef(result);
-  useEffect(() => {
-    resultRef.current = result;
-  }, [result]);
+  const [revision, setRevision] = useState(0);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
+  const requestKey = `${unreadOnly}:${page}:${revision}`;
 
-  const load = useCallback(
-    async (signal?: AbortSignal, silent = false) => {
-      const skipSpinner = silent && resultRef.current !== null;
-      if (!skipSpinner) {
-        setLoading(true);
-        setError(null);
-      }
+  const updateUnreadCount = useCallback((count: number) => {
+    setUnreadCount(count);
+    emitNotificationsChanged(count);
+  }, []);
+
+  function refresh(count?: number) {
+    activeRequest.current?.abort();
+    if (count !== undefined) updateUnreadCount(count);
+    setRevision((current) => current + 1);
+  }
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const silent = loadedRequest.current === requestKey;
+    if (!silent) loadedRequest.current = null;
+
+    async function load() {
+      if (controller.signal.aborted) return;
+      if (!silent) setLoadError(null);
       try {
-        const res = await listMyNotifications({
+        const response = await listMyNotifications({
           unread_only: unreadOnly,
           page,
           page_size: 20,
-          signal,
+          signal: controller.signal,
         });
-        if (!signal?.aborted) {
-          setResult(res);
-          setError(null);
-          emitNotificationsChanged(res.unread_count);
+        if (controller.signal.aborted) return;
+
+        updateUnreadCount(response.unread_count);
+        const lastPage = Math.max(1, response.meta.total_pages);
+        if (page > lastPage) {
+          selectPage(lastPage, true);
+          return;
         }
+        loadedRequest.current = requestKey;
+        setResult({ requestKey, unreadOnly, response });
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!signal?.aborted && !skipSpinner) {
-          setError(getFriendlyErrorMessage(err));
-        }
-      } finally {
-        if (!signal?.aborted && !skipSpinner) {
-          setLoading(false);
+        if (!controller.signal.aborted && !silent) {
+          setLoadError({ requestKey, message: getFriendlyErrorMessage(err) });
         }
       }
-    },
-    [page, unreadOnly],
-  );
+    }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void load(controller.signal);
-      }
-    });
+    void Promise.resolve().then(load);
     return () => controller.abort();
-  }, [load]);
+  }, [page, requestKey, selectPage, streamRevision, unreadOnly, updateUnreadCount]);
 
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
   useEventStream({
     module: 'realtime.announcements',
     topics: ['me:notifications'],
-    onEvent: () => void load(undefined, true),
-    onResync: () => void load(undefined, true),
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
   });
 
   const handleMarkRead = async (item: UserNotificationView) => {
     if (item.read) return;
     setMarkingId(item.id);
+    setMutationError(null);
     try {
       const res = await markNotificationRead(item.id);
-      setResult((prev) =>
-        prev
-          ? {
-              ...prev,
-              unread_count: res.unread_count,
-              data: prev.data.map((row) => (row.id === item.id ? res.notification : row)),
-            }
-          : prev,
-      );
-      emitNotificationsChanged(res.unread_count);
+      refresh(res.unread_count);
     } catch (err) {
-      setError(getFriendlyErrorMessage(err));
+      setMutationError(getFriendlyErrorMessage(err));
     } finally {
       setMarkingId(null);
     }
@@ -118,18 +143,20 @@ export function NotificationsPage() {
 
   const handleMarkAllRead = async () => {
     setBusyAll(true);
+    setMutationError(null);
     try {
       const res = await markAllNotificationsRead();
-      emitNotificationsChanged(res.unread_count);
-      await load();
+      refresh(res.unread_count);
     } catch (err) {
-      setError(getFriendlyErrorMessage(err));
+      setMutationError(getFriendlyErrorMessage(err));
     } finally {
       setBusyAll(false);
     }
   };
 
-  const unreadCount = result?.unread_count ?? 0;
+  const current = result?.requestKey === requestKey ? result.response : null;
+  const error = loadError?.requestKey === requestKey ? loadError.message : null;
+  const paginationMeta = result?.unreadOnly === unreadOnly ? result.response.meta : undefined;
 
   return (
     <AccountFrame>
@@ -163,10 +190,7 @@ export function NotificationsPage() {
               variant="tab"
               selected={!unreadOnly}
               aria-selected={!unreadOnly}
-              onClick={() => {
-                setUnreadOnly(false);
-                setPage(1);
-              }}
+              onClick={() => selectUnread(false)}
             >
               All
             </Toggle>
@@ -175,10 +199,7 @@ export function NotificationsPage() {
               variant="tab"
               selected={unreadOnly}
               aria-selected={unreadOnly}
-              onClick={() => {
-                setUnreadOnly(true);
-                setPage(1);
-              }}
+              onClick={() => selectUnread(true)}
             >
               Unread ({unreadCount})
             </Toggle>
@@ -188,84 +209,95 @@ export function NotificationsPage() {
           </Button>
         </div>
 
-        {loading && !result ? (
-          <LoadingState label="Loading notifications..." />
-        ) : error ? (
+        {mutationError ? (
+          <Alert tone="destructive" title="Could not update notifications">{mutationError}</Alert>
+        ) : null}
+
+        {error ? (
           <Alert
             tone="destructive"
             title="Could not load notifications"
             action={
-              <Button size="sm" variant="secondary" onClick={() => void load()}>
+              <Button size="sm" variant="secondary" onClick={() => refresh()}>
                 Try again
               </Button>
             }
           >
             {error}
           </Alert>
-        ) : !result || result.data.length === 0 ? (
+        ) : current?.data.length === 0 ? (
           <EmptyState
-            title={unreadOnly ? 'All caught up' : 'No notifications yet'}
+            title={unreadOnly ? 'No unread notifications' : 'No notifications yet'}
             description={
               unreadOnly
-                ? 'You have read all of your notifications.'
+                ? 'Switch to All to see earlier notifications.'
                 : 'Updates about your event registrations and speaker proposals appear here.'
             }
+            action={unreadOnly ? (
+              <Button type="button" variant="outline" size="sm" onClick={() => selectUnread(false)}>Show all notifications</Button>
+            ) : (
+              <Button asChild variant="outline" size="sm"><Link to="/events">Browse events</Link></Button>
+            )}
           />
         ) : (
-          <PaginatedList meta={result.meta} onPageChange={setPage}>
-            <ul role="list" aria-label="Notifications" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
-              {result.data.map((item) => {
-                const target = safeTargetPath(item.target_path);
-                return (
-                  <li key={item.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-4 py-3 last:border-b-0">
-                    <div className="ui-flex ui-flex-col ui-gap-2 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="min-w-0 ui-flex-1">
-                        <div className="ui-flex ui-flex-wrap ui-items-baseline ui-gap-2">
-                          <h2 className="ui-m-0 min-w-0 wrap-anywhere text-base font-semibold text-text-strong">
-                            {item.title}
-                          </h2>
-                          {!item.read ? <Badge tone="ink">Unread</Badge> : null}
-                          <time dateTime={item.created_at} className="text-xs text-text-subtle tabular-nums">
-                            {formatEventDateTime(item.created_at)}
-                          </time>
+          <PaginatedList meta={paginationMeta} onPageChange={(nextPage) => {
+            if (nextPage !== page) selectPage(nextPage);
+          }}>
+            {current ? (
+              <ul role="list" aria-label="Notifications" className="ui-m-0 list-none rounded-md border border-solid border-border-hairline bg-surface-base p-0">
+                {current.data.map((item) => {
+                  const target = safeTargetPath(item.target_path);
+                  return (
+                    <li key={item.id} className="border-x-0 border-t-0 border-b border-solid border-border-hairline px-4 py-3 last:border-b-0">
+                      <div className="ui-flex ui-flex-col ui-gap-2 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 ui-flex-1">
+                          <div className="ui-flex ui-flex-wrap ui-items-baseline ui-gap-2">
+                            <h2 className="ui-m-0 min-w-0 wrap-anywhere text-base font-semibold text-text-strong">
+                              {item.title}
+                            </h2>
+                            {!item.read ? <Badge tone="ink">Unread</Badge> : null}
+                            <time dateTime={item.created_at} className="text-xs text-text-subtle tabular-nums">
+                              {formatEventDateTime(item.created_at)}
+                            </time>
+                          </div>
+                          <p className="ui-m-0 pt-1 wrap-anywhere text-sm text-text-default">{item.body}</p>
                         </div>
-                        <p className="ui-m-0 pt-1 wrap-anywhere text-sm text-text-default">{item.body}</p>
+                        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                          {!item.read ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              loading={markingId === item.id}
+                              onClick={() => void handleMarkRead(item)}
+                            >
+                              <Check className="size-4" aria-hidden="true" />
+                              Mark read
+                            </Button>
+                          ) : null}
+                          {target ? (
+                            <Button
+                              asChild
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                if (!item.read) {
+                                  void handleMarkRead(item);
+                                }
+                              }}
+                            >
+                              <Link to={target}>
+                                Open
+                                <ExternalLink className="size-3.5" aria-hidden="true" />
+                              </Link>
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-                        {!item.read ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            loading={markingId === item.id}
-                            onClick={() => void handleMarkRead(item)}
-                          >
-                            <Check className="size-4" aria-hidden="true" />
-                            Mark read
-                          </Button>
-                        ) : null}
-                        {target ? (
-                          <Button
-                            asChild
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              if (!item.read) {
-                                void handleMarkRead(item);
-                              }
-                            }}
-                          >
-                            <Link to={target}>
-                              Open
-                              <ExternalLink className="size-3.5" aria-hidden="true" />
-                            </Link>
-                          </Button>
-                        ) : null}
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <LoadingState label="Loading notifications..." />}
           </PaginatedList>
         )}
       </div>

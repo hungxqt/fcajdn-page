@@ -1,10 +1,51 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { AdminNotificationsPage } from '../../pages/admin/AdminNotificationsPage';
+
+function notificationRow(index: number, read = false) {
+  return {
+    id: `notice-${index}`,
+    title: `Event update ${index}`,
+    body: 'Registration update',
+    read,
+    created_at: '2026-11-10T09:00:00Z',
+  };
+}
+
+function listNotifications(rows: ReturnType<typeof notificationRow>[], unreadOnly: boolean, page: number) {
+  const unread = rows.filter((row) => !row.read);
+  const filtered = unreadOnly ? unread : rows;
+  return Response.json({
+    data: filtered.slice((page - 1) * 20, page * 20),
+    unread_count: unread.length,
+    meta: { page, page_size: 20, total_pages: Math.ceil(filtered.length / 20), total_items: filtered.length },
+  });
+}
+
+function mockMember() {
+  return Response.json({ id: 'u-1', name: 'Member', role: 'user', status: 'active', email_verified: true });
+}
+
+function NotificationHistory() {
+  const navigate = useNavigate();
+  const { search } = useLocation();
+  const navigationType = useNavigationType();
+  return <>
+    <output aria-label="Query">{search}</output>
+    <output aria-label="Navigation type">{navigationType}</output>
+    <button onClick={() => navigate(-1)}>Back</button>
+  </>;
+}
+
+function renderNotifications(search: string) {
+  render(<MemoryRouter initialEntries={[`/me/notifications${search}`]}>
+    <AuthProvider><AppRoutes /><NotificationHistory /></AuthProvider>
+  </MemoryRouter>);
+}
 
 describe('Finding 24 (Suppressions) & Finding 25 (In-app Notifications UI)', () => {
   beforeEach(() => {
@@ -110,6 +151,175 @@ describe('Finding 24 (Suppressions) & Finding 25 (In-app Notifications UI)', () 
     await waitFor(() =>
       expect(screen.getByLabelText(/^Notifications$/i)).toBeInTheDocument(),
     );
+  });
+
+  it('distinguishes zero notifications from a filtered zero and restores the tab on Back', async () => {
+    setCsrfToken('csrf-user');
+    const rows = Array.from({ length: 21 }, (_, index) => notificationRow(index + 1, true));
+    let hasHistory = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'https://example.test');
+      if (url.pathname === '/api/v1/me') {
+        return Response.json({ id: 'u-1', name: 'Member', role: 'user', status: 'active', email_verified: true });
+      }
+      if (url.pathname === '/api/v1/me/notifications') {
+        const unreadOnly = url.searchParams.get('unread_only') === 'true';
+        const page = Number(url.searchParams.get('page') ?? '1');
+        return listNotifications(hasHistory ? rows : [], unreadOnly, page);
+      }
+      return new Response('{}', { status: 404 });
+    });
+    renderNotifications('?fixture=1&page=2');
+
+    expect(await screen.findByRole('heading', { name: 'Event update 21' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Unread (0)' }));
+    expect(await screen.findByText('No unread notifications', { exact: true })).toBeInTheDocument();
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1&tab=unread');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('heading', { name: 'Event update 21' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1&page=2');
+    fireEvent.click(screen.getByRole('tab', { name: 'Unread (0)' }));
+    expect(await screen.findByText('No unread notifications', { exact: true })).toBeInTheDocument();
+    hasHistory = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Show all notifications' }));
+    expect(await screen.findByText('No notifications yet', { exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse events' })).toHaveAttribute('href', '/events');
+  });
+
+  it('refreshes the selected tab after Mark all read and ignores a stale response after Back', async () => {
+    setCsrfToken('csrf-user');
+    let rows = [notificationRow(1)];
+    let finishMutation!: (response: Response) => void;
+    let finishAllRefresh!: (response: Response) => void;
+    const mutation = new Promise<Response>((resolve) => { finishMutation = resolve; });
+    const allRefresh = new Promise<Response>((resolve) => { finishAllRefresh = resolve; });
+    let mutationStarted = false;
+    let allRefreshSignal: AbortSignal | null | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'https://example.test');
+      if (url.pathname === '/api/v1/me') return mockMember();
+      if (url.pathname === '/api/v1/me/notifications/read-all' && init?.method === 'POST') {
+        mutationStarted = true;
+        return mutation;
+      }
+      if (url.pathname === '/api/v1/me/notifications') {
+        const unreadOnly = url.searchParams.get('unread_only') === 'true';
+        if (!unreadOnly && rows[0].read) {
+          allRefreshSignal = init?.signal;
+          return allRefresh;
+        }
+        return listNotifications(rows, unreadOnly, 1);
+      }
+      return new Response('{}', { status: 404 });
+    });
+    renderNotifications('?fixture=1&tab=unread');
+
+    expect(await screen.findByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark all read' }));
+    await waitFor(() => expect(mutationStarted).toBe(true));
+    fireEvent.click(screen.getByRole('tab', { name: 'All' }));
+    expect(await screen.findByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    await act(async () => {
+      rows = [notificationRow(1, true)];
+      finishMutation(Response.json({ unread_count: 0 }));
+    });
+    await waitFor(() => expect(allRefreshSignal).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByText('No unread notifications', { exact: true })).toBeVisible();
+    expect(allRefreshSignal?.aborted).toBe(true);
+    await act(async () => {
+      finishAllRefresh(listNotifications([notificationRow(99)], false, 1));
+    });
+
+    expect(screen.getByRole('tab', { name: 'Unread (0)', selected: true })).toBeVisible();
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1&tab=unread');
+    expect(screen.getByText('No unread notifications', { exact: true })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Event update 99' })).toBeNull();
+  });
+
+  it('cancels Try again when Back selects another page in the same tab', async () => {
+    const rows = Array.from({ length: 21 }, (_, index) => notificationRow(index + 1));
+    let pageTwoCalls = 0;
+    let retrySignal: AbortSignal | null | undefined;
+    let finishRetry!: (response: Response) => void;
+    const retry = new Promise<Response>((resolve) => { finishRetry = resolve; });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'https://example.test');
+      if (url.pathname === '/api/v1/me') return mockMember();
+      if (url.pathname === '/api/v1/me/notifications') {
+        const page = Number(url.searchParams.get('page') ?? '1');
+        if (page === 2) {
+          pageTwoCalls += 1;
+          if (pageTwoCalls === 1) return Response.json({}, { status: 500 });
+          retrySignal = init?.signal;
+          return retry;
+        }
+        return listNotifications(rows, true, page);
+      }
+      return new Response('{}', { status: 404 });
+    });
+    renderNotifications('?fixture=1&tab=unread');
+
+    expect(await screen.findByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    const [top] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    fireEvent.click(within(top).getByRole('button', { name: 'Next' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(retrySignal).toBeDefined());
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    expect(retrySignal?.aborted).toBe(true);
+    await act(async () => {
+      finishRetry(listNotifications(rows, true, 2));
+    });
+
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1&tab=unread');
+    expect(screen.getByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Event update 21' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Unread (21)', selected: true })).toBeVisible();
+  });
+
+  it('replaces an out-of-range unread page after marking its last item read', async () => {
+    setCsrfToken('csrf-user');
+    let rows = Array.from({ length: 21 }, (_, index) => notificationRow(index + 1));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input), 'https://example.test');
+      if (url.pathname === '/api/v1/me') return mockMember();
+      if (url.pathname === '/api/v1/me/notifications') {
+        const unreadOnly = url.searchParams.get('unread_only') === 'true';
+        const page = Number(url.searchParams.get('page') ?? '1');
+        return listNotifications(rows, unreadOnly, page);
+      }
+      if (url.pathname === '/api/v1/me/notifications/notice-21/read' && init?.method === 'POST') {
+        const notification = notificationRow(21, true);
+        rows = [...rows.slice(0, -1), notification];
+        return Response.json({ notification, unread_count: 20 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    renderNotifications('?fixture=1');
+
+    expect(await screen.findByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Unread (21)' }));
+    expect(await screen.findByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    const [top] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    fireEvent.click(within(top).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('heading', { name: 'Event update 21' })).toBeVisible();
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1&tab=unread&page=2');
+    fireEvent.click(screen.getByRole('button', { name: 'Mark read' }));
+
+    expect(await screen.findByRole('heading', { name: 'Event update 1' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Unread (20)', selected: true })).toBeVisible();
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1&tab=unread');
+    expect(screen.getByLabelText('Query')).not.toHaveTextContent('page=');
+    expect(screen.getByLabelText('Navigation type')).toHaveTextContent('REPLACE');
+    expect(screen.getAllByRole('listitem')).toHaveLength(20);
+    expect(screen.queryByRole('navigation', { name: 'Pagination' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1&tab=unread');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('tab', { name: 'All', selected: true })).toBeVisible();
+    expect(screen.getByLabelText('Query')).toHaveTextContent('?fixture=1');
+    expect(screen.getByLabelText('Query')).not.toHaveTextContent('tab=');
   });
 
   it('paginates the admin email delivery log from either end', async () => {

@@ -1256,3 +1256,152 @@ async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn perf_06_counter_records_transaction_queries_and_only_the_attached_context() {
+    use crate::support::ux5_sql_counter::SqlCounter;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
+
+    let boot = boot_test::<App>().await.unwrap();
+    let mut measured = boot.app_context.clone();
+    let counter = SqlCounter::attach(&mut measured.db);
+    let select = |sql: &str| Statement::from_string(DbBackend::Postgres, sql);
+    measured
+        .db
+        .query_one_raw(select("SELECT 1 AS before_capture"))
+        .await
+        .unwrap();
+
+    counter.start();
+    boot.app_context
+        .db
+        .query_one_raw(select("SELECT 2 AS other_context"))
+        .await
+        .unwrap();
+    measured
+        .db
+        .query_one_raw(select("SELECT 3 AS attached_context"))
+        .await
+        .unwrap();
+    let transaction = measured.db.begin().await.unwrap();
+    transaction
+        .query_one_raw(select("SELECT 4 AS inside_transaction"))
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    let recorded = counter.stop();
+
+    assert_eq!(
+        recorded
+            .iter()
+            .map(|statement| statement.sql.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "SELECT 3 AS attached_context",
+            "SELECT 4 AS inside_transaction"
+        ]
+    );
+    assert!(recorded.iter().all(|statement| !statement.failed));
+}
+
+async fn measure_review_transition(
+    action: &str,
+    initial: &str,
+    expected: &str,
+    max_statements: usize,
+    max_selects: usize,
+) {
+    use crate::support::{mock_server, ux5_sql_counter::SqlCounter};
+    use loco_rs::boot::{run_app, StartMode};
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let setup = mock_server(&boot);
+    let (owner, admin_session) = admin(&setup, ctx, "perf-admin@example.test").await;
+    let (_, applicant) = user(&setup, ctx, "perf-applicant@example.test").await;
+    let event = insert_event(ctx, owner, "published", &[]).await;
+    let pid = apply(&setup, &applicant, &event).await;
+    if initial == "registered" {
+        assert_eq!(
+            approve(&setup, Some(&admin_session), &pid, None)
+                .await
+                .status,
+            200
+        );
+    }
+    assert_eq!(reg_by_pid(ctx, &pid).await.status, initial);
+
+    let mut measured = ctx.clone();
+    let counter = SqlCounter::attach(&mut measured.db);
+    let measured_app = run_app::<App>(&StartMode::ServerOnly, measured)
+        .await
+        .unwrap();
+    let request = mock_server(&measured_app);
+    let body = json!({"review_note": "Independent review measurement"});
+    let call = request
+        .post(&format!("{BASE}/{pid}/{action}"))
+        .with_session(&admin_session)
+        .json(&body);
+
+    counter.start();
+    let response = call.await;
+    let recorded = counter.stop();
+
+    assert_eq!(response.status_code(), 200, "{}", response.text());
+    let participation = reg_by_pid(ctx, &pid).await;
+    assert_eq!(participation.status, expected);
+    let application = app_for(ctx, participation.id).await.unwrap();
+    assert_eq!(application.reviewed_by, Some(owner));
+    assert_eq!(
+        row(ctx, &event).await.registered_count,
+        i32::from(expected == "registered")
+    );
+    assert_invariant(ctx).await;
+
+    let selects = recorded
+        .iter()
+        .filter(|s| s.sql.starts_with("SELECT"))
+        .count();
+    let review_selects = recorded
+        .iter()
+        .filter(|s| s.sql.starts_with("SELECT") && s.sql.contains("FROM \"attendee_applications\""))
+        .count();
+    eprintln!(
+        "PERF-06 {action}: {} statements, {selects} SELECTs, {review_selects} application SELECTs",
+        recorded.len()
+    );
+    assert!(recorded.iter().all(|s| !s.failed), "{recorded:#?}");
+    assert_eq!(
+        review_selects, 1,
+        "expected one application read: {recorded:#?}"
+    );
+    assert!(
+        recorded.len() <= max_statements,
+        "{action} exceeded the {max_statements}-statement budget: {recorded:#?}"
+    );
+    assert!(
+        selects <= max_selects,
+        "{action} exceeded the {max_selects}-SELECT budget: {recorded:#?}"
+    );
+}
+
+// #89 adds one SELECT per transition to find user_notifications recipients
+// for SSE invalidation after outbox dispatch.
+#[tokio::test]
+#[serial]
+async fn perf_06_approve_pending_sql_budget() {
+    measure_review_transition("approve", "pending", "registered", 35, 20).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn perf_06_reject_pending_sql_budget() {
+    measure_review_transition("reject", "pending", "rejected", 32, 17).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn perf_06_revoke_approved_sql_budget() {
+    measure_review_transition("revoke", "registered", "revoked", 39, 21).await;
+}

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
 import { useEventStream } from '../../../hooks/useEventStream';
 import { ApiError, apiFetch } from '../../../lib/api';
@@ -11,16 +12,66 @@ import type { AdminUserDetailView, AdminUserView, AdminVerificationFilter,
 export type UserSortValue = '-created_at' | 'created_at' | 'email';
 export function useAdminUsers() {
   const { user: currentUser, refreshUser } = useAuth();
-  const [qInput, setQInput] = useState('');
-  const [qParam, setQParam] = useState('');
-  const [role, setRole] = useState<UserRole | 'all'>('all');
-  const [status, setStatus] = useState<UserStatus | 'all'>('all');
-  const [verification, setVerification] = useState<AdminVerificationFilter>('all');
-  const [sort, setSort] = useState<UserSortValue>('-created_at');
-  const [page, setPage] = useState(1);
-  const [result, setResult] = useState<ListResponse<AdminUserView> | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadErrorMsg, setLoadErrorMsg] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawQuery = searchParams.get('q')?.trim() ?? '';
+  const qParam = hasMinSearchTermLength(rawQuery) ? rawQuery : '';
+  const roleParam = searchParams.get('role');
+  const role = roleParam === 'admin' || roleParam === 'user' ? roleParam : 'all';
+  const statusParam = searchParams.get('status');
+  const status = statusParam === 'active' || statusParam === 'suspended' || statusParam === 'deactivated'
+    ? statusParam : 'all';
+  const verificationParam = searchParams.get('verification');
+  const verification = verificationParam === 'verified' || verificationParam === 'unverified'
+    ? verificationParam : 'all';
+  const sortParam = searchParams.get('sort');
+  const sort = sortParam === 'created_at' || sortParam === 'email' ? sortParam : '-created_at';
+  const rawPage = Number(searchParams.get('page'));
+  const page = Number.isSafeInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const filterCount = Number(Boolean(qParam)) + Number(role !== 'all') +
+    Number(status !== 'all') + Number(verification !== 'all') + Number(sort !== '-created_at');
+  const requestKey = JSON.stringify([qParam, role, status, verification, sort, page]);
+  const [draftQuery, setDraftQuery] = useState({ source: qParam, value: qParam });
+  if (draftQuery.source !== qParam) setDraftQuery({ source: qParam, value: qParam });
+  const qInput = draftQuery.source === qParam ? draftQuery.value : qParam;
+  const setQInput = (value: string) => setDraftQuery({ source: qParam, value });
+
+  const pageToFocus = useRef<number | null>(null);
+  const updateParam = useCallback((key: string, value: string, replace = false) => {
+    const next = new URLSearchParams(searchParams);
+    if (key !== 'page') {
+      pageToFocus.current = null;
+      next.delete('page');
+    }
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace });
+  }, [searchParams, setSearchParams]);
+  const setRole = (value: UserRole | 'all') => updateParam('role', value === 'all' ? '' : value);
+  const setStatus = (value: UserStatus | 'all') => updateParam('status', value === 'all' ? '' : value);
+  const setVerification = (value: AdminVerificationFilter) => updateParam('verification', value === 'all' ? '' : value);
+  const setSort = (value: UserSortValue) => updateParam('sort', value === '-created_at' ? '' : value);
+  const searchTerm = qInput.trim();
+  const appliedSearch = hasMinSearchTermLength(searchTerm) ? searchTerm : '';
+  const applySearch = () => {
+    if (appliedSearch !== qParam) updateParam('q', appliedSearch);
+  };
+  const clearFilters = () => {
+    pageToFocus.current = null;
+    setQInput('');
+    const next = new URLSearchParams(searchParams);
+    for (const key of ['q', 'role', 'status', 'verification', 'sort', 'page']) next.delete(key);
+    setSearchParams(next);
+  };
+
+  const [storedResult, setResult] = useState<ListResponse<AdminUserView> | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const result = loadedKey === requestKey ? storedResult : null;
+  const [loadingCurrent, setLoading] = useState(true);
+  const [loadFailure, setLoadFailure] = useState<{ key: string; message: string } | null>(null);
+  const loadErrorMsg = loadFailure?.key === requestKey ? loadFailure.message : null;
+  const loading = loadingCurrent || (loadedKey !== requestKey && !loadErrorMsg);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const retryUsers = () => setRefreshKey((value) => value + 1);
   const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
   const [roleBusyUserId, setRoleBusyUserId] = useState<string | null>(null);
@@ -34,41 +85,54 @@ export function useAdminUsers() {
   const [verifyReasonErr, setVerifyReasonErr] = useState<string | null>(null);
   const [verifySubmitErr, setVerifySubmitErr] = useState<string | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
-  const reqSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const setPage = (value: number) => {
+    pageToFocus.current = value;
+    headingRef.current?.focus({ preventScroll: true });
+    updateParam('page', value > 1 ? String(value) : '');
+  };
+  useLayoutEffect(() => {
+    if (pageToFocus.current !== page || loadErrorMsg) {
+      pageToFocus.current = null;
+      return;
+    }
+    if (!result?.data.length) return;
+    pageToFocus.current = null;
+    if (document.activeElement !== headingRef.current) return;
+    const pagination = headingRef.current?.closest('[data-slot="admin-page"]')
+      ?.querySelector<HTMLElement>('[aria-label^="Top pagination, page "]');
+    pagination?.focus({ preventScroll: true });
+    pagination?.scrollIntoView?.({ block: 'start' });
+  }, [loadErrorMsg, page, result]);
   const verifyTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const resultRef = useRef(result);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([requestKey, refreshKey]);
+
   useEffect(() => {
-    resultRef.current = result;
-  }, [result]);
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const nextQ = qInput.trim();
-      setQParam((prev) => {
-        if (prev !== nextQ) {
-          setPage(1);
-        }
-        return nextQ;
-      });
-    }, 300);
+    if (appliedSearch === qParam) return;
+    const timer = window.setTimeout(() => updateParam('q', appliedSearch), 300);
     return () => window.clearTimeout(timer);
-  }, [qInput]);
-  const loadUsers = useCallback(
-    async (signal?: AbortSignal, silent = false) => {
-      const reqId = ++reqSeqRef.current;
+  }, [appliedSearch, qParam, updateParam]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
       const mutationAtStart = mutationSeqRef.current;
-      await Promise.resolve();
-      if (signal?.aborted || reqId !== reqSeqRef.current) return;
-      const skipSpinner = silent && resultRef.current !== null;
-      if (!skipSpinner) {
+      if (!silent) {
         setLoading(true);
-        setLoadErrorMsg(null);
+        setLoadFailure(null);
       }
       try {
         const res = await apiFetch<ListResponse<AdminUserView>>('/api/v1/admin/users', {
           query: {
-            q: hasMinSearchTermLength(qParam) ? qParam : undefined,
+            q: qParam || undefined,
             role: role === 'all' ? undefined : role,
             status: status === 'all' ? undefined : status,
             verification: verification === 'all' ? undefined : verification,
@@ -78,58 +142,39 @@ export function useAdminUsers() {
           },
           signal,
         });
-        if (
-          signal?.aborted ||
-          reqId !== reqSeqRef.current ||
-          mutationAtStart !== mutationSeqRef.current
-        ) {
-          return;
-        }
+        if (signal.aborted || mutationAtStart !== mutationSeqRef.current) return;
         if (res.data.length === 0 && page > 1) {
           const clampedPage = Math.max(1, res.meta.total_pages);
           if (clampedPage < page) {
-            setPage(clampedPage);
+            updateParam('page', clampedPage > 1 ? String(clampedPage) : '', true);
             return;
           }
         }
+        loadedRequest.current = loadKey;
+        setLoadedKey(requestKey);
         setResult(res);
-        setLoadErrorMsg(null);
+        setLoadFailure(null);
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (
-          signal?.aborted ||
-          reqId !== reqSeqRef.current ||
-          mutationAtStart !== mutationSeqRef.current
-        ) {
-          return;
+        if (!signal.aborted && !silent && mutationAtStart === mutationSeqRef.current &&
+            !(err instanceof DOMException && err.name === 'AbortError')) {
+          setLoadFailure({ key: requestKey, message: getFriendlyErrorMessage(err) });
         }
-        if (!skipSpinner) setLoadErrorMsg(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted && reqId === reqSeqRef.current && !skipSpinner) {
-          setLoading(false);
-        }
-      }
-    },
-    [qParam, role, status, verification, sort, page],
-  );
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void loadUsers(controller.signal);
+        if (!signal.aborted && !silent) setLoading(false);
       }
     });
-    return () => {
-      controller.abort();
-    };
-  }, [loadUsers]);
 
+    return () => controller.abort();
+  }, [qParam, role, status, verification, sort, page, requestKey, updateParam, loadKey, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
   useEventStream({
     module: 'realtime.admin_dashboard',
     topics: ['admin:users'],
-    onEvent: () => void loadUsers(undefined, true),
-    onResync: () => void loadUsers(undefined, true),
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
   });
+
   const openUserDetail = async (userId: string) => {
     setDetailLoadingId(userId);
     setSuspendReason('');
@@ -172,7 +217,7 @@ export function useAdminUsers() {
           : prev,
       );
       setSelectedUser(null);
-      await loadUsers();
+      retryUsers();
     } catch (err) {
       setSuspendErr(getFriendlyErrorMessage(err));
     } finally {
@@ -199,7 +244,7 @@ export function useAdminUsers() {
           : prev,
       );
       setSelectedUser(null);
-      await loadUsers();
+      retryUsers();
     } catch (err) {
       setSuspendErr(getFriendlyErrorMessage(err));
     } finally {
@@ -234,7 +279,7 @@ export function useAdminUsers() {
       if (selectedUser?.id === updated.id) {
         setSelectedUser({ ...selectedUser, ...updated });
       }
-      await loadUsers();
+      retryUsers();
     } catch (err) {
       setActionErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -320,13 +365,13 @@ export function useAdminUsers() {
           headingRef.current?.focus();
         }
       }, 0);
-      await loadUsers();
+      retryUsers();
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setVerifyTarget(null);
         setActionErrorMsg(getFriendlyErrorMessage(err));
         await refreshUser?.().catch(() => {});
-        void loadUsers();
+        retryUsers();
         window.setTimeout(() => {
           headingRef.current?.focus();
         }, 0);
@@ -345,6 +390,7 @@ export function useAdminUsers() {
   return {
     currentUser, qInput, setQInput, role, setRole, status, setStatus, verification,
     setVerification, sort, setSort, page, setPage, result, loading, loadErrorMsg,
+    filterCount, applySearch, clearFilters, retryUsers,
     actionErrorMsg, actionSuccessMsg, roleBusyUserId, selectedUser, setSelectedUser,
     detailLoadingId, suspendReason, setSuspendReason, suspendErr, actionBusy,
     verifyTarget, verifyReason, setVerifyReason, verifyReasonErr, setVerifyReasonErr,

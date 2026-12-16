@@ -776,6 +776,13 @@ fn ensure_google_enabled(settings: &AppSettings) -> Result<(), AppError> {
     Ok(())
 }
 
+fn default_redirect_after(operation: &str) -> &'static str {
+    match operation {
+        tx_model::OP_LINK | tx_model::OP_STEP_UP => "/settings/notifications",
+        _ => "/events",
+    }
+}
+
 /// Start a Google OAuth / OIDC authorization flow (`login`, `register`, `link`, or `step_up`).
 ///
 /// # Errors
@@ -796,11 +803,8 @@ pub async fn start_google_authorization(
     ensure_google_enabled(&settings)?;
     let oauth_cfg = &settings.google_oauth;
 
-    let default_after = match operation {
-        tx_model::OP_LINK | tx_model::OP_STEP_UP => "/settings/notifications",
-        _ => "/events",
-    };
-    let redirect_after = validate_safe_redirect_path(redirect_after_raw, default_after);
+    let redirect_after =
+        validate_safe_redirect_path(redirect_after_raw, default_redirect_after(operation));
 
     let runtime = GoogleOidcRuntime::get_or_init(ctx)?;
     let doc = runtime
@@ -1150,14 +1154,7 @@ pub async fn handle_google_callback(
 
     let redirect_after = validate_safe_redirect_path(
         Some(&tx_row.redirect_after),
-        if matches!(
-            tx_row.operation.as_str(),
-            tx_model::OP_LINK | tx_model::OP_STEP_UP
-        ) {
-            "/settings/notifications"
-        } else {
-            "/events"
-        },
+        default_redirect_after(&tx_row.operation),
     );
 
     match tx_row.operation.as_str() {
@@ -1867,4 +1864,29 @@ pub async fn finish_passkey_step_up(
         resource_hash,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{default_redirect_after, tx_model, validate_safe_redirect_path};
+
+    #[test]
+    fn rejected_google_destination_keeps_the_operation_fallback() {
+        for (operation, fallback) in [
+            ("login", "/events"),
+            ("register", "/events"),
+            (tx_model::OP_LINK, "/settings/notifications"),
+            (tx_model::OP_STEP_UP, "/settings/notifications"),
+        ] {
+            let default = default_redirect_after(operation);
+            assert_eq!(
+                validate_safe_redirect_path(Some("/topic-bank/%2e%2e"), default),
+                fallback
+            );
+            assert_eq!(
+                validate_safe_redirect_path(Some("/series/abc?view=events"), default),
+                "/series/abc?view=events"
+            );
+        }
+    }
 }

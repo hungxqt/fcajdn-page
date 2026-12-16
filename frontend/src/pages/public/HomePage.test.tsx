@@ -31,7 +31,7 @@ function list(data: EventSummaryView[], totalItems: number): ListResponse<EventS
 afterEach(() => vi.restoreAllMocks());
 
 describe('HomePage', () => {
-  it('features the next meeting and shows the following three as cards with View all', async () => {
+  it('features the next meeting and shows the following three as cards with Browse events', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (String(input).includes('/api/v1/community-partners')) {
         return new Response(JSON.stringify({ data: [] }), { status: 200 });
@@ -49,7 +49,7 @@ describe('HomePage', () => {
     const cards = container.querySelectorAll('[data-slot="event-grid-card"]');
     expect(cards).toHaveLength(3);
     expect(cards[0]).toHaveTextContent('Cloud Day 2');
-    expect(screen.getByRole('link', { name: /View all/ })).toHaveAttribute('href', '/events');
+    expect(screen.getByRole('link', { name: 'Browse events' })).toHaveAttribute('href', '/events');
     expect(screen.getByText('Call for talks open')).toBeInTheDocument();
     expect(container.querySelector('[data-slot="become-speaker"] [data-active="true"]')).toHaveTextContent('Stage time');
     expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeNull();

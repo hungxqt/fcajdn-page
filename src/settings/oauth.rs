@@ -368,52 +368,117 @@ impl StepUpSettings {
     }
 }
 
+/// Decode a path segment for validation without giving URL parsing a chance to normalize it.
+fn decode_redirect_segment(segment: &str) -> Option<String> {
+    let mut bytes = segment.bytes();
+    let mut decoded = Vec::with_capacity(segment.len());
+    while let Some(byte) = bytes.next() {
+        if byte == b'%' {
+            let mut value = [0];
+            hex::decode_to_slice([bytes.next()?, bytes.next()?], &mut value).ok()?;
+            decoded.push(value[0]);
+        } else {
+            decoded.push(byte);
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
 /// Sanitize and strictly validate post-authentication SPA redirect targets.
-/// Rejects protocol-relative URLs, backslashes, external schemes, fragments, and query tokens.
+/// Rejects protocol-relative URLs, unsafe path segments, fragments, and query tokens.
 #[must_use]
 pub fn validate_safe_redirect_path(raw: Option<&str>, default_path: &str) -> String {
-    let Some(candidate) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return default_path.to_string();
+    let fallback = || default_path.to_owned();
+    let Some(candidate) = raw else {
+        return fallback();
     };
     if candidate.len() > 256
         || candidate.bytes().any(|b| b.is_ascii_control())
         || !candidate.starts_with('/')
         || candidate.starts_with("//")
-        || candidate.contains('\\')
+        || candidate.contains(['\\', '@', '#'])
         || candidate.contains("://")
-        || candidate.contains('@')
-        || candidate.contains('#')
     {
-        return default_path.to_string();
+        return fallback();
     }
-    let path_only = candidate.split('?').next().unwrap_or("");
-    let allowed_prefix = path_only == "/"
-        || path_only == "/events"
-        || path_only.starts_with("/events/")
-        || path_only == "/resources"
-        || path_only == "/privacy"
-        || path_only == "/terms"
-        || path_only == "/me"
-        || path_only.starts_with("/me/")
-        || path_only == "/settings/notifications"
-        || path_only == "/admin"
-        || path_only.starts_with("/admin/");
-    if !allowed_prefix {
-        return default_path.to_string();
+
+    let (path, query) = candidate.split_once('?').unwrap_or((candidate, ""));
+    if path.ends_with(' ') {
+        return fallback();
     }
-    // Never pass auth/oauth error or token query keys back through user-controlled redirects.
-    if let Some((_, query)) = candidate.split_once('?') {
-        for pair in query.split('&') {
-            let key = pair.split('=').next().unwrap_or("").to_ascii_lowercase();
-            if matches!(
-                key.as_str(),
+    let mut segments = path[1..].split('/').peekable();
+    let mut decoded_path = String::with_capacity(path.len());
+    while let Some(segment) = segments.next() {
+        let Some(decoded) = decode_redirect_segment(segment) else {
+            return fallback();
+        };
+        if (decoded.is_empty() && segments.peek().is_some())
+            || matches!(decoded.as_str(), "." | "..")
+            || decoded.contains(['/', '%', '\\', '?', '#', '@'])
+            || decoded.bytes().any(|b| b.is_ascii_control())
+        {
+            return fallback();
+        }
+        decoded_path.push('/');
+        decoded_path.push_str(&decoded);
+    }
+    if matches!(
+        decoded_path
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+            .as_str(),
+        "/me/email-change" | "/me/email-ownership"
+    ) {
+        return fallback();
+    }
+
+    // Keep this allowlist in sync with safeReturnPath in frontend/src/lib/redirect.ts.
+    let exact = matches!(
+        path,
+        "/" | "/events"
+            | "/calendar"
+            | "/resources"
+            | "/topics"
+            | "/speaker-apply"
+            | "/my/events"
+            | "/my/registrations"
+            | "/my/submissions"
+            | "/my/engagement"
+            | "/me"
+            | "/notifications"
+            | "/settings/notifications"
+            | "/privacy"
+            | "/terms"
+            | "/admin"
+            | "/series"
+            | "/topic-bank"
+    );
+    let legacy_prefix = ["/events/", "/me/", "/admin/", "/my/"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix));
+    let detail = path[1..].split_once('/').is_some_and(|(root, id)| {
+        matches!(root, "series" | "topic-bank" | "speakers" | "certificates")
+            && !id.is_empty()
+            && !id.contains('/')
+    });
+    if !(exact || legacy_prefix || detail) {
+        return fallback();
+    }
+
+    // URL query_pairs decodes keys with the same form rules as URLSearchParams in the browser.
+    if !query.is_empty() {
+        let mut url = Url::parse("https://same-origin.invalid").expect("constant origin");
+        url.set_query(Some(query));
+        if url.query_pairs().any(|(key, _)| {
+            matches!(
+                key.to_ascii_lowercase().as_str(),
                 "token" | "code" | "state" | "oauth_error" | "mfa_challenge_token"
-            ) {
-                return default_path.to_string();
-            }
+            )
+        }) {
+            return fallback();
         }
     }
-    candidate.to_string()
+    candidate.to_owned()
 }
 
 /// Determine whether a verified Google OIDC claim set is authoritative for local mailbox ownership.
@@ -477,6 +542,74 @@ mod tests {
             validate_safe_redirect_path(Some("/login"), "/events"),
             "/events"
         );
+    }
+
+    #[test]
+    fn ux5_redirect_routes_match_the_login_return_allowlist() {
+        let fallback = "/settings/notifications";
+        for valid in [
+            "/series",
+            "/series/abc?view=events",
+            "/topic-bank",
+            "/topic-bank/topic-1?view=all",
+            "/speakers/speaker-1",
+            "/certificates/cert-1",
+            "/me/participations/p-1/certificate",
+            "/events/event-1?apply=1",
+        ] {
+            assert_eq!(validate_safe_redirect_path(Some(valid), fallback), valid);
+        }
+
+        for invalid in [
+            "https://outside.test/series",
+            "//outside.test/series",
+            "/\\outside.test",
+            "/series/a\nb",
+            "/series//abc",
+            "/series/abc/extra",
+            "/series-fake/abc",
+            "/topic-bank-fake",
+            "/speakers",
+            "/certificates",
+            "/adminish",
+            "/series/..",
+            "/series/%2e%2E",
+            "/series/abc/../xyz",
+            "/events/%2Fabc",
+            "/series/abc%5Cdef",
+            "/series/abc%252fdef",
+            "/series/%00abc",
+            "/series/%FF",
+            "/me/%65mail-change",
+            "/me/email-change ",
+            "/topic-bank#fragment",
+        ] {
+            assert_eq!(
+                validate_safe_redirect_path(Some(invalid), fallback),
+                fallback,
+                "{invalid:?}"
+            );
+        }
+
+        for key in [
+            "token",
+            "code",
+            "state",
+            "oauth_error",
+            "mfa_challenge_token",
+            "%74oken",
+            "%63ode",
+            "%73tate",
+            "oauth%5ferror",
+            "%6Dfa_challenge_token",
+        ] {
+            let path = format!("/topic-bank/topic-1?view=all&{key}=secret");
+            assert_eq!(
+                validate_safe_redirect_path(Some(&path), fallback),
+                fallback,
+                "{key}"
+            );
+        }
     }
 
     #[test]

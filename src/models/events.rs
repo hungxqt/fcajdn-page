@@ -254,6 +254,7 @@ pub use super::_entities::events::{self, ActiveModel, Column, Entity, Model};
 use crate::{
     errors::AppError,
     extractors::listing::{invalid_sort, PageParams},
+    models::event_tickets::CHECK_IN_EARLY_HOURS,
     services::fetch_page,
 };
 
@@ -524,7 +525,7 @@ impl EventDateMode {
     }
 }
 
-/// `sort` of the event lists. `id` is always the tiebreak, in the same direction.
+/// `sort` of the event lists. `id` is always the tiebreak.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EventSort {
     #[default]
@@ -532,6 +533,7 @@ pub enum EventSort {
     StartsAtDesc,
     PublishedAtAsc,
     PublishedAtDesc,
+    CheckInPriority,
 }
 
 impl EventSort {
@@ -548,6 +550,24 @@ impl EventSort {
             Some(_) => Err(invalid_sort()),
         }
     }
+}
+
+/// Apply the check-in desk's ordering before pagination, including on queries joined to events.
+pub(crate) fn order_by_check_in_priority<Q: QueryOrder>(query: Q) -> Q {
+    let opens_at = format!(r#""events"."starts_at" - interval '{CHECK_IN_EARLY_HOURS} hours'"#);
+    let eligible = format!(
+        r#""events"."status" = 'published' AND "events"."ends_at" > {opens_at} AND "events"."ends_at" > CURRENT_TIMESTAMP"#
+    );
+    // In PostgreSQL CURRENT_TIMESTAMP is a single instant throughout the transaction.
+    query
+        .order_by_asc(Expr::cust(format!(
+            "CASE WHEN {eligible} THEN CASE WHEN {opens_at} <= CURRENT_TIMESTAMP THEN 0 ELSE 1 END ELSE 2 END"
+        )))
+        .order_by_asc(Expr::cust(format!(
+            "CASE WHEN {eligible} THEN {opens_at} END"
+        )))
+        .order_by_desc(Column::StartsAt)
+        .order_by_desc(Column::Id)
 }
 
 /// Validate and normalize up to 10 lowercase event topic tags (`ck_events_topic_tags`).
@@ -760,7 +780,10 @@ impl EventFilter {
             location_type,
             q,
             folded_pattern,
-            sort: EventSort::parse(raw.sort.as_deref())?,
+            sort: match (scope, raw.sort.as_deref()) {
+                (ListScope::Own, Some("check_in_priority")) => EventSort::CheckInPriority,
+                (_, sort) => EventSort::parse(sort)?,
+            },
             series,
             tag,
         })
@@ -1416,6 +1439,9 @@ impl Model {
         let mut select = Entity::find();
         match scope {
             ListScope::Public => {
+                if filter.sort == EventSort::CheckInPriority {
+                    return Err(invalid_sort());
+                }
                 match filter.status {
                     EventStatusSelection::AnyInternal
                     | EventStatusSelection::Exact(EventStatus::Draft) => {
@@ -1515,6 +1541,7 @@ impl Model {
             EventSort::PublishedAtDesc => select
                 .order_by_with_nulls(Column::PublishedAt, Order::Desc, NullOrdering::Last)
                 .order_by_desc(Column::Id),
+            EventSort::CheckInPriority => order_by_check_in_priority(select),
         };
         fetch_page(db, select, page).await
     }

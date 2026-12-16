@@ -2,11 +2,13 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
   type FormEvent,
 } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Archive,
   ExternalLink,
@@ -67,9 +69,6 @@ import type {
 
 const PAGE_SIZE = 12;
 
-type StatusFilter = 'all' | 'active' | 'archived';
-type PartnerFilter = 'all' | 'partners' | 'event_only';
-
 interface SponsorFormState {
   name: string;
   description: string;
@@ -114,15 +113,60 @@ export function AdminSponsorsPage() {
   const modalFormId = useId();
   const logoFileId = useId();
   const logoFileInputRef = useRef<HTMLInputElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
 
-  const [queryText, setQueryText] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [partnerFilter, setPartnerFilter] = useState<PartnerFilter>('all');
-  const [page, setPage] = useState(1);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = searchParams.get('q')?.trim() ?? '';
+  const rawStatus = searchParams.get('status');
+  const statusFilter = rawStatus === 'active' || rawStatus === 'archived' ? rawStatus : 'all';
+  const rawPartner = searchParams.get('partner');
+  const partnerFilter = rawPartner === 'partners' || rawPartner === 'event_only' ? rawPartner : 'all';
+  const rawPage = Number(searchParams.get('page'));
+  const page = Number.isSafeInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const filterCount = Number(Boolean(query)) + Number(statusFilter !== 'all') + Number(partnerFilter !== 'all');
+  const filterKey = JSON.stringify([query, statusFilter, partnerFilter]);
+  const requestKey = JSON.stringify([filterKey, page]);
 
-  const [catalog, setCatalog] = useState<ListResponse<AdminSponsorView> | null>(null);
+  const [draft, setDraft] = useState({ source: query, value: query });
+  if (draft.source !== query) setDraft({ source: query, value: query });
+  const queryText = draft.source === query ? draft.value : query;
+  const setQueryText = (value: string) => setDraft({ source: query, value });
+
+  const updateParam = useCallback((key: string, value: string, replace = false) => {
+    const next = new URLSearchParams(searchParams);
+    if (key !== 'page') next.delete('page');
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace });
+  }, [searchParams, setSearchParams]);
+  const setPage = (value: number) => updateParam('page', value > 1 ? String(value) : '');
+  const searchTerm = queryText.trim();
+  const applySearch = () => {
+    if (searchTerm !== query) updateParam('q', searchTerm);
+  };
+  const clearFilters = () => {
+    setQueryText('');
+    const next = new URLSearchParams(searchParams);
+    for (const key of ['q', 'status', 'partner', 'page']) next.delete(key);
+    setSearchParams(next);
+  };
+  useEffect(() => {
+    if (searchTerm === query) return;
+    const timer = window.setTimeout(() => updateParam('q', searchTerm), 300);
+    return () => window.clearTimeout(timer);
+  }, [query, searchTerm, updateParam]);
+
+  const [storedCatalog, setCatalog] = useState<ListResponse<AdminSponsorView> | null>(null);
+  const [loadedKeys, setLoadedKeys] = useState<{ requestKey: string; filterKey: string } | null>(null);
+  const catalog = loadedKeys?.requestKey === requestKey ? storedCatalog : null;
+  const paginationMeta = catalog?.meta ?? (
+    storedCatalog && loadedKeys?.filterKey === filterKey ? { ...storedCatalog.meta, page } : undefined
+  );
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const loadError = failure?.key === requestKey ? failure.message : null;
+  const [refreshKey, setRefreshKey] = useState(0);
+  const retryCatalog = () => setRefreshKey((key) => key + 1);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -147,21 +191,28 @@ export function AdminSponsorsPage() {
   const [archiveTarget, setArchiveTarget] = useState<AdminSponsorView | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
 
-  const hasLoadedRef = useRef(false);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const activeCatalogRequest = useRef<AbortController | null>(null);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([requestKey, refreshKey]);
 
-  const loadCatalog = useCallback(
-    async (signal?: AbortSignal, silent = false) => {
-      await Promise.resolve();
-      if (signal?.aborted) return;
-      const skipSpinner = silent && hasLoadedRef.current;
-      if (!skipSpinner) {
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    activeCatalogRequest.current = controller;
+    const { signal } = controller;
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      if (!silent) {
         setLoading(true);
-        setLoadError(null);
+        setFailure(null);
       }
       try {
         const res = await listAdminSponsors(
           {
-            q: queryText.trim() || undefined,
+            q: query || undefined,
             status: statusFilter,
             community_partner:
               partnerFilter === 'all'
@@ -172,42 +223,45 @@ export function AdminSponsorsPage() {
           },
           signal,
         );
-        if (!signal?.aborted) {
-          setCatalog(res);
-          setLoadError(null);
-          hasLoadedRef.current = true;
+        if (signal.aborted) return;
+        const lastPage = Math.max(1, res.meta.total_pages);
+        if (page > lastPage && res.data.length === 0) {
+          updateParam('page', lastPage > 1 ? String(lastPage) : '', true);
+          return;
         }
+        loadedRequest.current = loadKey;
+        setLoadedKeys({ requestKey, filterKey });
+        setCatalog(res);
+        setFailure(null);
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError') && !signal?.aborted && !skipSpinner) {
-          setLoadError(getSponsorFriendlyErrorMessage(err));
+        if (!signal.aborted && !silent && !(err instanceof DOMException && err.name === 'AbortError')) {
+          setFailure({ key: requestKey, message: getSponsorFriendlyErrorMessage(err) });
         }
       } finally {
-        if (!signal?.aborted && !skipSpinner) {
-          setLoading(false);
-        }
-      }
-    },
-    [queryText, statusFilter, partnerFilter, page],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void loadCatalog(controller.signal);
+        if (!signal.aborted && !silent) setLoading(false);
+        if (activeCatalogRequest.current === controller) activeCatalogRequest.current = null;
       }
     });
-    return () => controller.abort();
-  }, [loadCatalog]);
 
+    return () => {
+      controller.abort();
+      if (activeCatalogRequest.current === controller) activeCatalogRequest.current = null;
+    };
+  }, [query, statusFilter, partnerFilter, page, requestKey, filterKey, updateParam, loadKey, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
   useEventStream({
     module: 'realtime.community',
     topics: ['public:sponsors'],
-    onEvent: () => void loadCatalog(undefined, true),
-    onResync: () => void loadCatalog(undefined, true),
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
   });
 
   const upsertCatalogItem = (updated: AdminSponsorView) => {
+    if (activeCatalogRequest.current) {
+      activeCatalogRequest.current.abort();
+      reloadFromStream();
+    }
     setCatalog((prev) => {
       if (!prev) return prev;
       const exists = prev.data.some((item) => item.id === updated.id);
@@ -330,7 +384,7 @@ export function AdminSponsorsPage() {
         upsertCatalogItem(updated);
         setActionSuccess(`Updated sponsor "${updated.name}".`);
         setFormOpen(false);
-        void loadCatalog();
+        retryCatalog();
       } else {
         const payload: CreateSponsorRequest = {
           name: trimmedName,
@@ -348,7 +402,7 @@ export function AdminSponsorsPage() {
         setActionSuccess(`Added sponsor "${created.name}".`);
         setFormOpen(false);
         setPage(1);
-        void loadCatalog();
+        retryCatalog();
       }
     } catch (err) {
       const apiFields = extractFieldErrors(err);
@@ -461,7 +515,7 @@ export function AdminSponsorsPage() {
           : `Restored "${updated.name}" to active catalog status.`,
       );
       setArchiveTarget(null);
-      void loadCatalog();
+      retryCatalog();
     } catch (err) {
       setActionError(getSponsorFriendlyErrorMessage(err));
     } finally {
@@ -470,11 +524,13 @@ export function AdminSponsorsPage() {
   };
 
   const sponsors = catalog?.data ?? [];
+  const descriptionLength = countChars(formState.description.trim());
 
   return (
     <AdminPage>
       <AdminPageHeader
         title="Sponsors & Partners"
+        titleRef={headingRef}
         description="Manage the reusable sponsor and partner catalog, transparent logos, promotional links, and homepage community partners."
         actions={
           <Button type="button" onClick={openCreateModal}>
@@ -512,14 +568,29 @@ export function AdminSponsorsPage() {
         <Alert tone="destructive">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
             <span>{loadError}</span>
-            <Button type="button" size="sm" variant="outline" onClick={() => void loadCatalog()}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                headingRef.current?.focus({ preventScroll: true });
+                retryCatalog();
+              }}
+            >
               Retry
             </Button>
           </div>
         </Alert>
       ) : null}
 
-      <div role="search">
+      <form
+        role="search"
+        aria-label="Filter sponsors"
+        onSubmit={(event) => {
+          event.preventDefault();
+          applySearch();
+        }}
+      >
         <AdminFilterBar>
           <AdminFilterField label="Search sponsors" htmlFor={searchInputId}>
             <Input
@@ -527,20 +598,14 @@ export function AdminSponsorsPage() {
               type="search"
               value={queryText}
               placeholder="Search by sponsor name or promo..."
-              onChange={(e) => {
-                setQueryText(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => setQueryText(e.target.value)}
             />
           </AdminFilterField>
           <AdminFilterField label="Catalog status" htmlFor={statusSelectId}>
             <NativeSelect
               id={statusSelectId}
               value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as StatusFilter);
-                setPage(1);
-              }}
+              onChange={(e) => updateParam('status', e.target.value === 'all' ? '' : e.target.value)}
               className="w-full"
             >
               <option value="all">All statuses</option>
@@ -552,10 +617,7 @@ export function AdminSponsorsPage() {
             <NativeSelect
               id={partnerSelectId}
               value={partnerFilter}
-              onChange={(e) => {
-                setPartnerFilter(e.target.value as PartnerFilter);
-                setPage(1);
-              }}
+              onChange={(e) => updateParam('partner', e.target.value === 'all' ? '' : e.target.value)}
               className="w-full"
             >
               <option value="all">All catalog entries</option>
@@ -564,23 +626,32 @@ export function AdminSponsorsPage() {
             </NativeSelect>
           </AdminFilterField>
         </AdminFilterBar>
-      </div>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 pt-2">
+          <Button type="submit" variant="outline" size="sm">Search</Button>
+          {filterCount > 0 || queryText ? (
+            <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>
+          ) : null}
+          <span role="status" className="text-sm text-text-muted">{filterCount} {filterCount === 1 ? "filter" : "filters"} applied</span>
+        </div>
+      </form>
 
-      {loading && !catalog ? (
-        <LoadingState label="Loading sponsor catalog..." />
-      ) : sponsors.length === 0 ? (
-        <EmptyState
-          title="No sponsors match your filters"
-          description="Create a sponsor entry with a transparent logo and website URL to attach across events or spotlight on the homepage."
-          action={
-            <Button type="button" onClick={openCreateModal}>
-              <Plus size={16} aria-hidden="true" />
-              Add first sponsor
-            </Button>
-          }
-        />
-      ) : (
-        <PaginatedList meta={catalog?.meta} onPageChange={setPage}>
+      <PaginatedList meta={paginationMeta} onPageChange={setPage}>
+        {loadError && !catalog ? null : (loading || loadedKeys?.requestKey !== requestKey) && !catalog ? (
+          <LoadingState label="Loading sponsor catalog..." />
+        ) : sponsors.length === 0 ? (
+          <EmptyState
+            title={filterCount ? "No sponsors match your filters" : "No sponsors yet"}
+            description={filterCount
+              ? "Try another search or clear the filters."
+              : "Create a sponsor to attach across events or spotlight on the homepage."}
+            action={
+              !filterCount ? <Button type="button" onClick={openCreateModal}>
+                <Plus size={16} aria-hidden="true" />
+                Add first sponsor
+              </Button> : undefined
+            }
+          />
+        ) : (
           <ul className="ui-m-0 grid list-none grid-cols-1 ui-gap-4 p-0 lg:grid-cols-2">
             {sponsors.map((sponsor) => {
               const safeWebsite = toSafeHttpsHref(sponsor.website_url);
@@ -702,8 +773,8 @@ export function AdminSponsorsPage() {
               );
             })}
           </ul>
-        </PaginatedList>
-      )}
+        )}
+      </PaginatedList>
 
       {/* Create / Edit catalog sponsor modal */}
       <Modal
@@ -751,11 +822,11 @@ export function AdminSponsorsPage() {
             id={`${modalFormId}-description`}
             name="description"
             label="Short summary (optional)"
-            maxLength={600}
             rows={3}
             value={formState.description}
-            error={fieldErrors.description}
-            hint="Brief description shown alongside the logo on event and partner pages (up to 600 characters)."
+            error={fieldErrors.description ?? (descriptionLength > 600 ? 'Description must be no more than 600 characters.' : undefined)}
+            hint={descriptionLength + ' / 600 characters'}
+            persistentHint
             onChange={(e) => {
               setFormState((prev) => ({ ...prev, description: e.target.value }));
               if (fieldErrors.description) setFieldErrors((prev) => ({ ...prev, description: '' }));
@@ -771,7 +842,11 @@ export function AdminSponsorsPage() {
             maxLength={500}
             value={formState.website_url}
             error={fieldErrors.website_url}
-            hint="Must start with https://."
+            hint="Example: https://example.com"
+            onBlur={(event) => setFieldErrors((prev) => ({
+              ...prev,
+              website_url: validateOptionalHttpsUrl(event.target.value, 'Website URL', 500) ?? '',
+            }))}
             onChange={(e) => {
               setFormState((prev) => ({ ...prev, website_url: e.target.value }));
               if (fieldErrors.website_url) setFieldErrors((prev) => ({ ...prev, website_url: '' }));
@@ -801,6 +876,11 @@ export function AdminSponsorsPage() {
               maxLength={500}
               value={formState.promo_url}
               error={fieldErrors.promo_url}
+              hint="Example: https://example.com/offer"
+              onBlur={(event) => setFieldErrors((prev) => ({
+                ...prev,
+                promo_url: validateOptionalHttpsUrl(event.target.value, 'Promo URL', 500) ?? '',
+              }))}
               onChange={(e) => {
                 setFormState((prev) => ({ ...prev, promo_url: e.target.value }));
                 if (fieldErrors.promo_url) setFieldErrors((prev) => ({ ...prev, promo_url: '' }));

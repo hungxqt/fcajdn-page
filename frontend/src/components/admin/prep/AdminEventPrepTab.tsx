@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useEventStream } from '../../../hooks/useEventStream';
 import {
@@ -90,7 +90,11 @@ export interface AdminEventPrepTabProps {
   onSummaryChange?: (summary: PrepChecklistSummaryView) => void;
 }
 
-export function AdminEventPrepTab({
+export function AdminEventPrepTab(props: AdminEventPrepTabProps) {
+  return <EventPrepChecklist key={props.eventId} {...props} />;
+}
+
+function EventPrepChecklist({
   eventId,
   eventStartsAt,
   eventTimezone,
@@ -125,13 +129,27 @@ export function AdminEventPrepTab({
   const [deleting, setDeleting] = useState(false);
 
   const isReadOnly = eventStatus === 'cancelled';
-  const dataRef = useRef(data);
-  useEffect(() => {
-    dataRef.current = data;
-  }, [data]);
+  const dataRef = useRef<EventPrepChecklistResponse | null>(null);
+  const checklistLoad = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const summaryListener = useRef(onSummaryChange);
+  useLayoutEffect(() => {
+    summaryListener.current = onSummaryChange;
+  }, [onSummaryChange]);
+
+  const applyChecklist = useCallback((next: EventPrepChecklistResponse) => {
+    dataRef.current = next;
+    setData(next);
+    summaryListener.current?.(next.summary);
+  }, []);
 
   const loadChecklist = useCallback(
-    async (signal?: AbortSignal, silent = false) => {
+    async (silent = false) => {
+      if (!active.current) return;
+      checklistLoad.current?.abort();
+      const controller = new AbortController();
+      checklistLoad.current = controller;
+      const { signal } = controller;
       const skipSpinner = silent && dataRef.current !== null;
       if (!skipSpinner) {
         setLoading(true);
@@ -139,55 +157,79 @@ export function AdminEventPrepTab({
       }
       try {
         const res = await getAdminEventPrepChecklist(eventId, signal);
-        if (signal?.aborted) return;
-        setData(res);
+        if (signal.aborted) return;
+        applyChecklist(res);
         setLoadError(null);
-        onSummaryChange?.(res.summary);
       } catch (err) {
-        if (signal?.aborted) return;
-        if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
+        if (!signal.aborted && !skipSpinner) setLoadError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted && !skipSpinner) {
+        if (!signal.aborted) {
+          checklistLoad.current = null;
           setLoading(false);
         }
       }
     },
-    [eventId, onSummaryChange],
+    [applyChecklist, eventId],
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void loadChecklist(controller.signal);
-      }
+  useLayoutEffect(() => {
+    active.current = true;
+    const mount = new AbortController();
+    void Promise.resolve().then(() => {
+      if (!mount.signal.aborted && !checklistLoad.current) void loadChecklist();
     });
-    return () => controller.abort();
+    return () => {
+      active.current = false;
+      mount.abort();
+      checklistLoad.current?.abort();
+      checklistLoad.current = null;
+    };
   }, [loadChecklist]);
 
   useEventStream({
     module: 'realtime.admin_dashboard',
-    topics: [`event:${eventId}:prep`],
-    onEvent: () => void loadChecklist(undefined, true),
-    onResync: () => void loadChecklist(undefined, true),
+    topics: ['event:' + eventId + ':prep'],
+    onEvent: () => void loadChecklist(true),
+    onResync: () => void loadChecklist(true),
   });
 
-  const applyTaskPatchToState = useCallback(
-    (updatedTask: PrepTaskView) => {
-      setData((prev) => {
-        if (!prev) return prev;
-        const nextTasks = prev.tasks.map((t) => (t.id === updatedTask.id ? updatedTask : t));
-        const nextSummary = buildSummaryFromTasks(nextTasks, prev.summary.applied_template_ids);
-        onSummaryChange?.(nextSummary);
-        return {
-          ...prev,
-          summary: nextSummary,
-          tasks: nextTasks,
-        };
-      });
-    },
-    [onSummaryChange],
-  );
+  const applyMutationResult = (
+    snapshotBeforeWrite: EventPrepChecklistResponse | null,
+    update: (current: EventPrepChecklistResponse) => EventPrepChecklistResponse,
+  ) => {
+    if (!active.current || !dataRef.current) return;
+    const current = dataRef.current;
+    const snapshotChanged = current !== snapshotBeforeWrite;
+    const refreshPending = checklistLoad.current !== null;
+    if (!snapshotChanged) {
+      const next = update(current);
+      if (next !== current) applyChecklist(next);
+    }
+    // A GET can see this write before its response arrives. Read again after
+    // the write to reconcile any changes that an overlapping request missed.
+    if (snapshotChanged || refreshPending) void loadChecklist(true);
+  };
+
+  const updateTasks = (
+    snapshotBeforeWrite: EventPrepChecklistResponse | null,
+    update: (tasks: PrepTaskView[]) => PrepTaskView[],
+  ) => {
+    applyMutationResult(snapshotBeforeWrite, (current) => {
+      const tasks = update(current.tasks);
+      if (tasks === current.tasks) return current;
+      const summary = buildSummaryFromTasks(tasks, current.summary.applied_template_ids);
+      return { ...current, tasks, summary };
+    });
+  };
+
+  const applyTaskPatchToState = (
+    snapshotBeforeWrite: EventPrepChecklistResponse | null,
+    updatedTask: PrepTaskView,
+  ) => {
+    updateTasks(snapshotBeforeWrite, (tasks) =>
+      tasks.map((task) => task.id === updatedTask.id ? updatedTask : task),
+    );
+  };
 
   const handleToggleDone = async (task: PrepTaskView) => {
     if (isReadOnly || mutatingIds.has(task.id)) return;
@@ -196,7 +238,7 @@ export function AdminEventPrepTab({
     setMutatingIds((prev) => new Set(prev).add(task.id));
     try {
       const updated = await updateAdminEventPrepTask(eventId, task.id, { status: nextStatus });
-      applyTaskPatchToState(updated);
+      applyTaskPatchToState(data, updated);
       setAnnouncement(`Task ${task.title} marked as ${PREP_STATUS_LABELS[nextStatus]}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -215,7 +257,7 @@ export function AdminEventPrepTab({
     setMutatingIds((prev) => new Set(prev).add(task.id));
     try {
       const updated = await updateAdminEventPrepTask(eventId, task.id, { status: nextStatus });
-      applyTaskPatchToState(updated);
+      applyTaskPatchToState(data, updated);
       setAnnouncement(`Task ${task.title} status updated to ${PREP_STATUS_LABELS[nextStatus]}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -236,7 +278,7 @@ export function AdminEventPrepTab({
       const updated = await updateAdminEventPrepTask(eventId, task.id, {
         assignee_user_id: nextAssigneeId || null,
       });
-      applyTaskPatchToState(updated);
+      applyTaskPatchToState(data, updated);
       setAnnouncement(
         updated.assignee
           ? `Assigned ${task.title} to ${updated.assignee.display_name}.`
@@ -284,8 +326,7 @@ export function AdminEventPrepTab({
       const next = await reorderAdminEventPrepTasks(eventId, {
         task_ids: allTasks.map((t) => t.id),
       });
-      setData(next);
-      onSummaryChange?.(next.summary);
+      applyMutationResult(data, () => next);
       setAnnouncement('Prep tasks reordered.');
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -302,17 +343,7 @@ export function AdminEventPrepTab({
       await deleteAdminEventPrepTask(eventId, deleteTarget.id);
       const removed = deleteTarget;
       setDeleteTarget(null);
-      setData((prev) => {
-        if (!prev) return prev;
-        const nextTasks = prev.tasks.filter((t) => t.id !== removed.id);
-        const nextSummary = buildSummaryFromTasks(nextTasks, prev.summary.applied_template_ids);
-        onSummaryChange?.(nextSummary);
-        return {
-          ...prev,
-          summary: nextSummary,
-          tasks: nextTasks,
-        };
-      });
+      updateTasks(data, (tasks) => tasks.filter((task) => task.id !== removed.id));
       setAnnouncement(`Deleted task ${removed.title}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -563,6 +594,18 @@ export function AdminEventPrepTab({
     );
   };
 
+  const checklistHeading = (
+    <h2 className="m-0 text-lg font-semibold text-text-strong">
+      Internal Event Prep Checklist
+    </h2>
+  );
+
+  const manageTemplatesLink = canManageTemplates ? (
+    <Button asChild variant="outline" size="sm">
+      <Link to="/admin/events/prep-templates">Manage templates</Link>
+    </Button>
+  ) : null;
+
   return (
     <div className="ui-flex-col ui-gap-4 min-w-0">
       <div role="status" aria-live="polite" className="sr-only">
@@ -578,114 +621,117 @@ export function AdminEventPrepTab({
 
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
 
-      <Card>
-        <div className="ui-flex-col ui-gap-4">
-          <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 flex-wrap">
-            <div className="ui-flex-col ui-gap-1">
-              <h2 className="m-0 text-lg font-semibold text-text-strong">
-                Internal Event Prep Checklist
-              </h2>
-              <p className="m-0 text-sm text-text-muted">
-                Organizer-only operational tasks (visible to global admins and assigned
-                co-organizers).
-              </p>
-            </div>
+      {data.tasks.length > 0 ? (
+        <Card>
+          <div className="ui-flex-col ui-gap-4">
+            <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 flex-wrap">
+              <div className="ui-flex-col ui-gap-1">
+                {checklistHeading}
+                <p className="m-0 text-sm text-text-muted">
+                  Organizer-only operational tasks (visible to global admins and assigned
+                  co-organizers).
+                </p>
+              </div>
 
-            <div className="ui-flex ui-items-center ui-gap-2 flex-wrap">
-              {canManageTemplates ? (
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/admin/events/prep-templates">Manage templates</Link>
-                </Button>
-              ) : null}
-              {!isReadOnly ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setApplyModalOpen(true)}
-                  >
-                    <FolderKanban size={14} aria-hidden="true" />
-                    Apply template
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setTaskModalState({ open: true, mode: 'create' })}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    Add task
-                  </Button>
-                </>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="ui-flex-col ui-gap-2">
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-2 flex-wrap">
-              <span className="text-sm font-medium text-text-strong">
-                {summary.done_count} of {summary.actionable_tasks} done ({summary.completion_pct}%)
-                {summary.skipped_count > 0 ? ` · ${summary.skipped_count} skipped` : ''}
-              </span>
-              {summary.overdue_count > 0 ? (
-                <Badge tone="destructive">
-                  <AlertTriangle size={12} aria-hidden="true" />
-                  <span>{summary.overdue_count} overdue</span>
-                </Badge>
-              ) : null}
-            </div>
-
-            <progress
-              className="prep-progress-bar"
-              value={summary.done_count}
-              max={maxProgress}
-              data-complete={isComplete ? 'true' : 'false'}
-              aria-label="Event prep completion"
-            />
-          </div>
-
-          <div className="prep-kpi-grid">
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Done</div>
-              <div className="text-lg font-semibold text-text-strong">{summary.done_count}</div>
-            </div>
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Open</div>
-              <div className="text-lg font-semibold text-text-strong">
-                {summary.todo_count + summary.in_progress_count}
+              <div className="ui-flex ui-items-center ui-gap-2 flex-wrap">
+                {manageTemplatesLink}
+                {!isReadOnly ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setApplyModalOpen(true)}
+                    >
+                      <FolderKanban size={14} aria-hidden="true" />
+                      Apply template
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setTaskModalState({ open: true, mode: 'create' })}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      Add task
+                    </Button>
+                  </>
+                ) : null}
               </div>
             </div>
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Overdue</div>
-              <div className="text-lg font-semibold text-text-strong">{summary.overdue_count}</div>
+
+            <div className="ui-flex-col ui-gap-2">
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-2 flex-wrap">
+                <span className="text-sm font-medium text-text-strong">
+                  {summary.done_count} of {summary.actionable_tasks} done ({summary.completion_pct}%)
+                  {summary.skipped_count > 0 ? ` · ${summary.skipped_count} skipped` : ''}
+                </span>
+                {summary.overdue_count > 0 ? (
+                  <Badge tone="destructive">
+                    <AlertTriangle size={12} aria-hidden="true" />
+                    <span>{summary.overdue_count} overdue</span>
+                  </Badge>
+                ) : null}
+              </div>
+
+              <progress
+                className="prep-progress-bar"
+                value={summary.done_count}
+                max={maxProgress}
+                data-complete={isComplete ? 'true' : 'false'}
+                aria-label="Event prep completion"
+              />
             </div>
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Skipped</div>
-              <div className="text-lg font-semibold text-text-strong">{summary.skipped_count}</div>
+
+            <div className="prep-kpi-grid">
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Done</div>
+                <div className="text-lg font-semibold text-text-strong">{summary.done_count}</div>
+              </div>
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Open</div>
+                <div className="text-lg font-semibold text-text-strong">
+                  {summary.todo_count + summary.in_progress_count}
+                </div>
+              </div>
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Overdue</div>
+                <div className="text-lg font-semibold text-text-strong">{summary.overdue_count}</div>
+              </div>
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Skipped</div>
+                <div className="text-lg font-semibold text-text-strong">{summary.skipped_count}</div>
+              </div>
             </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      ) : checklistHeading}
 
       {data.tasks.length === 0 ? (
         <EmptyState
           title="No prep tasks yet"
-          description="Start quickly by applying the Standard In-Person AWS Meetup template or add a custom operational task."
+          description={isReadOnly
+            ? 'No prep tasks were created for this event.'
+            : 'Apply the Standard In-Person AWS Meetup template or add a custom task.'}
           action={
-            !isReadOnly ? (
+            !isReadOnly || manageTemplatesLink ? (
               <div className="ui-flex ui-items-center ui-justify-center ui-gap-2 flex-wrap">
-                <Button type="button" onClick={() => setApplyModalOpen(true)}>
-                  <FolderKanban size={14} aria-hidden="true" />
-                  Apply Standard AWS Meetup Template
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setTaskModalState({ open: true, mode: 'create' })}
-                >
-                  <Plus size={14} aria-hidden="true" />
-                  Add custom task
-                </Button>
+                {!isReadOnly ? (
+                  <>
+                    <Button type="button" onClick={() => setApplyModalOpen(true)}>
+                      <FolderKanban size={14} aria-hidden="true" />
+                      Apply Standard AWS Meetup Template
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setTaskModalState({ open: true, mode: 'create' })}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      Add custom task
+                    </Button>
+                  </>
+                ) : null}
+                {manageTemplatesLink}
               </div>
             ) : undefined
           }
@@ -840,8 +886,7 @@ export function AdminEventPrepTab({
         eventTimezone={eventTimezone}
         appliedTemplateIds={summary.applied_template_ids}
         onApplied={(next, tplName) => {
-          setData(next);
-          onSummaryChange?.(next.summary);
+          applyMutationResult(data, () => next);
           setAnnouncement(`Applied template ${tplName}.`);
         }}
         onClose={() => setApplyModalOpen(false)}
@@ -856,19 +901,12 @@ export function AdminEventPrepTab({
         eligibleAssignees={eligible_assignees}
         onSaved={(saved) => {
           if (taskModalState.open && taskModalState.mode === 'edit') {
-            applyTaskPatchToState(saved);
+            applyTaskPatchToState(data, saved);
             setAnnouncement(`Updated task ${saved.title}.`);
           } else {
-            setData((prev) => {
-              if (!prev) return prev;
-              const nextTasks = [...prev.tasks, saved];
-              const nextSummary = buildSummaryFromTasks(
-                nextTasks,
-                prev.summary.applied_template_ids,
-              );
-              onSummaryChange?.(nextSummary);
-              return { ...prev, summary: nextSummary, tasks: nextTasks };
-            });
+            updateTasks(data, (tasks) =>
+              tasks.some((task) => task.id === saved.id) ? tasks : [...tasks, saved],
+            );
             setAnnouncement(`Added task ${saved.title}.`);
           }
         }}

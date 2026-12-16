@@ -56,6 +56,8 @@ export function CommunityImpactPage() {
   }, [data]);
 
   const heroHeadingId = useId();
+  const periodLabelId = useId();
+  const granularityLabelId = useId();
   const trendHeadingId = useId();
   const pillarsHeadingId = useId();
   const seriesHeadingId = useId();
@@ -143,41 +145,49 @@ export function CommunityImpactPage() {
             {data ? (
               <div className="analytics-pill-row mt-4">
                 <span className="analytics-meta-pill">Timezone: {data.timezone}</span>
-                <span className="analytics-meta-pill">
-                  Updated {formatGeneratedAt(data.generated_at)}
-                </span>
               </div>
+            ) : null}
+            {data ? (
+              <p className="ui-m-0 mt-2 text-xs text-text-muted">
+                Updated <time dateTime={data.generated_at}>{formatGeneratedAt(data.generated_at)}</time>
+              </p>
             ) : null}
           </div>
 
-          <div className="ui-flex ui-flex-col ui-gap-3 sm:items-end">
-            <div role="group" aria-label="Reporting window" className="analytics-segmented-group">
-              {WINDOW_OPTIONS.map((opt) => (
-                <Button
-                  key={opt.value}
-                  variant={windowFilter === opt.value ? 'primary' : 'outline'}
-                  size="sm"
-                  className="analytics-control-minh"
-                  aria-pressed={windowFilter === opt.value}
-                  onClick={() => setWindowFilter(opt.value)}
-                >
-                  {opt.label}
-                </Button>
-              ))}
+          <div className="ui-flex min-w-0 flex-col ui-gap-3">
+            <div>
+              <p id={periodLabelId} className="ui-m-0 mb-1 text-sm font-medium text-text-strong">Period</p>
+              <div role="group" aria-labelledby={periodLabelId} className="analytics-segmented-group">
+                {WINDOW_OPTIONS.map((opt) => (
+                  <Button
+                    key={opt.value}
+                    variant={windowFilter === opt.value ? 'primary' : 'outline'}
+                    size="sm"
+                    className="analytics-control-minh"
+                    aria-pressed={windowFilter === opt.value}
+                    onClick={() => setWindowFilter(opt.value)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
             </div>
-            <div role="group" aria-label="Time granularity" className="analytics-segmented-group">
-              {GRANULARITY_OPTIONS.map((opt) => (
-                <Button
-                  key={opt.value}
-                  variant={granularity === opt.value ? 'primary' : 'outline'}
-                  size="sm"
-                  className="analytics-control-minh"
-                  aria-pressed={granularity === opt.value}
-                  onClick={() => setGranularity(opt.value)}
-                >
-                  {opt.label}
-                </Button>
-              ))}
+            <div>
+              <p id={granularityLabelId} className="ui-m-0 mb-1 text-sm font-medium text-text-strong">Group by</p>
+              <div role="group" aria-labelledby={granularityLabelId} className="analytics-segmented-group">
+                {GRANULARITY_OPTIONS.map((opt) => (
+                  <Button
+                    key={opt.value}
+                    variant={granularity === opt.value ? 'primary' : 'outline'}
+                    size="sm"
+                    className="analytics-control-minh"
+                    aria-pressed={granularity === opt.value}
+                    onClick={() => setGranularity(opt.value)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
             </div>
           </div>
         </div>

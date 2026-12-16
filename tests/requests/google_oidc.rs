@@ -1573,3 +1573,90 @@ async fn unified_step_up_passkey_uv_google_auth_time_and_proof_isolation() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn ux5_google_preserves_safe_destination_and_rechecks_the_stored_path() {
+    request::<App, _, _>(|request, ctx| async move {
+        use crate::support::execute;
+        use event_platform::services::tokens;
+
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        let target = "/topic-bank/abc?view=all";
+        let identity = MockIdTokenClaimsSpec {
+            sub: "ux5-google-return".to_string(),
+            email: Some("ux5-google-return@gmail.com".to_string()),
+            ..Default::default()
+        };
+        let success = run_google_login_flow(&request, &oidc, "register", target, identity).await;
+        assert_eq!(success.status_code(), 303, "{}", success.text());
+        assert_eq!(
+            success.headers()["location"],
+            format!("{TEST_ORIGIN}{target}")
+        );
+        assert!(extract_cookie_value(&all_set_cookies(&success), "eh_session").is_some());
+
+        let (cancel, binding) = start_google_guest(&request, "login", target).await;
+        let cancelled = request
+            .get("/api/v1/auth/oauth/google/callback")
+            .add_query_param("error", "access_denied")
+            .add_query_param("state", cancel.state)
+            .add_header("cookie", format!("eh_oauth_bind={binding}"))
+            .await;
+        assert_eq!(cancelled.status_code(), 303);
+        assert_eq!(
+            cancelled.headers()["location"],
+            format!("{TEST_ORIGIN}/login?oauth_error=cancelled")
+        );
+        assert!(extract_cookie_value(&all_set_cookies(&cancelled), "eh_session").is_none());
+
+        let (auth, binding) =
+            start_google_guest(&request, "login", "/series/%2e%2e?%63ode=secret").await;
+        let state_hash = tokens::hash(&auth.state);
+        let row = ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT redirect_after FROM oauth_transactions WHERE state_hash = $1",
+                [state_hash.clone().into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<String>("", "redirect_after").unwrap(),
+            "/events"
+        );
+
+        execute(
+            &ctx,
+            "UPDATE oauth_transactions SET redirect_after = $1 WHERE state_hash = $2",
+            vec!["//outside.test/series".into(), state_hash.into()],
+        )
+        .await;
+        let code = oidc.issue_code(
+            Some(&auth.code_challenge),
+            Some(&auth.redirect_uri),
+            MockIdTokenClaimsSpec {
+                sub: "ux5-google-return".to_string(),
+                email: Some("ux5-google-return@gmail.com".to_string()),
+                nonce: Some(auth.nonce),
+                ..Default::default()
+            },
+        );
+        let rechecked = request
+            .get("/api/v1/auth/oauth/google/callback")
+            .add_query_param("code", code)
+            .add_query_param("state", auth.state)
+            .add_header("cookie", format!("eh_oauth_bind={binding}"))
+            .await;
+        assert_eq!(rechecked.status_code(), 303, "{}", rechecked.text());
+        assert_eq!(
+            rechecked.headers()["location"],
+            format!("{TEST_ORIGIN}/events")
+        );
+        assert!(extract_cookie_value(&all_set_cookies(&rechecked), "eh_session").is_some());
+    })
+    .await;
+}

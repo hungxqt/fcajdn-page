@@ -103,7 +103,7 @@ describe('rebase on main (#60/#61) · one sanitizer, at least as strict as main'
     for (const ok of ['/', '/events', '/events/ev-1?tab=a', '/me', '/me/events/ev-1', '/settings/notifications', '/admin', '/admin/events', '/privacy', '/terms', '/my/events']) {
       expect(safeReturnPath(ok)).toBe(ok);
     }
-    for (const refused of ['/series', '/topic-bank', '/speakers/s-1', '/certificates/c-1', '/unknown']) {
+    for (const refused of ['/speakers', '/certificates', '/unknown']) {
       expect(safeReturnPath(refused)).toBeNull();
     }
   });
@@ -112,5 +112,63 @@ describe('rebase on main (#60/#61) · one sanitizer, at least as strict as main'
     expect(safeReturnPath('/events/ev-1?code=x&state=y&Mfa_Challenge_Token=z&oauth_error=q&TOKEN=t&tab=a')).toBe('/events/ev-1?tab=a');
     expect(readNextParam('?next=%2Fevents%2Fev-1%3Fcode%3Dabc')).toBe('/events/ev-1');
     expect(withNextParam('/register', '/me?state=abc')).toBe('/register?next=%2Fme');
+  });
+});
+
+describe('UX5 login return destinations', () => {
+  it.each([
+    "/series",
+    "/series/abc?view=events",
+    "/topic-bank",
+    "/topic-bank/topic-1?view=all",
+    "/speakers/speaker-1",
+    "/certificates/cert-1",
+    "/me/participations/p-1/certificate",
+    "/events/event-1?apply=1",
+  ])('preserves %s', (path) => {
+    expect(safeReturnPath(path)).toBe(path);
+  });
+
+  it.each([
+    "https://outside.test/series",
+    "//outside.test/series",
+    "/\\outside.test",
+    "/series/a\nb",
+    "/series//abc",
+    "/series/abc/extra",
+    "/series-fake/abc",
+    "/topic-bank-fake",
+    "/speakers",
+    "/certificates",
+    "/adminish",
+    "/series/..",
+    "/series/%2e%2E",
+    "/series/abc/../xyz",
+    "/events/%2Fabc",
+    "/series/abc%5Cdef",
+    "/series/abc%252fdef",
+    "/series/%00abc",
+    "/series/%FF",
+    "/me/%65mail-change",
+    "/me/email-change ",
+    "/topic-bank#fragment",
+  ])('rejects %s', (path) => {
+    expect(safeReturnPath(path)).toBeNull();
+  });
+
+  it.each([
+    "token",
+    "code",
+    "state",
+    "oauth_error",
+    "mfa_challenge_token",
+    "%74oken",
+    "%63ode",
+    "%73tate",
+    "oauth%5ferror",
+    "%6Dfa_challenge_token",
+  ])('scrubs the auth query key %s', (key) => {
+    const path = '/topic-bank/topic-1?view=all';
+    expect(safeReturnPath(`${path}&${key}=secret`)).toBe(path);
   });
 });

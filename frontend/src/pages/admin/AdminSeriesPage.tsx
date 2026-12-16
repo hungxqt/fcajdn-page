@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Archive, Layers } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { Archive, Layers, Plus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useEventStream } from '../../hooks/useEventStream';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
@@ -27,48 +27,68 @@ export function AdminSeriesPage() {
   const [region, setRegion] = useState('');
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
-  const hasLoadedRef = useRef(false);
-
-  const load = useCallback(async (signal?: AbortSignal, silent = false) => {
-    await Promise.resolve();
-    if (signal?.aborted) return;
-    const skipSpinner = silent && hasLoadedRef.current;
-    if (!skipSpinner) {
-      setLoading(true);
-      setError(null);
-    }
-    try {
-      const res = await listAdminSeries(signal);
-      if (!signal?.aborted) {
-        setSeries(Array.isArray(res?.data) ? res.data : []);
-        setError(null);
-        hasLoadedRef.current = true;
-      }
-    } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
-        setError(getFriendlyErrorMessage(err));
-      }
-    } finally {
-      if (!skipSpinner) setLoading(false);
-    }
-  }, []);
+  const [createOpen, setCreateOpen] = useState(false);
+  const createForm = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
+    if (createOpen) createForm.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus();
+  }, [createOpen]);
+
+  const [streamRevision, setStreamRevision] = useState(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const hasLoaded = useRef(false);
+
+  useLayoutEffect(() => {
     const controller = new AbortController();
-    void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void load(controller.signal);
+    activeRequest.current = controller;
+    const { signal } = controller;
+    const silent = hasLoaded.current;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const res = await listAdminSeries(signal);
+        if (signal.aborted) return;
+        const items = Array.isArray(res?.data) ? res.data : [];
+        hasLoaded.current = true;
+        setSeries(items);
+        setPage((current) => Math.min(current, Math.max(1, Math.ceil(items.length / PAGE_SIZE))));
+        if (!silent) setError(null);
+      } catch (err) {
+        if (!signal.aborted && !silent && !(err instanceof DOMException && err.name === 'AbortError')) {
+          setError(getFriendlyErrorMessage(err));
+        }
+      } finally {
+        if (!signal.aborted && !silent) setLoading(false);
+        if (activeRequest.current === controller) activeRequest.current = null;
       }
     });
-    return () => controller.abort();
-  }, [load]);
 
+    return () => {
+      controller.abort();
+      if (activeRequest.current === controller) activeRequest.current = null;
+    };
+  }, [streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
   useEventStream({
     module: 'realtime.public_events',
     topics: ['public:series'],
-    onEvent: () => void load(undefined, true),
-    onResync: () => void load(undefined, true),
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
   });
+
+  const applyLocalUpdate = (update: (items: EventSeriesView[]) => EventSeriesView[]) => {
+    if (activeRequest.current) {
+      activeRequest.current.abort();
+      reloadFromStream();
+    }
+    setSeries(update);
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -82,7 +102,7 @@ export function AdminSeriesPage() {
         region: region.trim() || null,
         description: description.trim() || null,
       });
-      setSeries((prev) => [created, ...prev]);
+      applyLocalUpdate((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
       setPage(1);
       setSlug('');
       setTitle('');
@@ -98,7 +118,7 @@ export function AdminSeriesPage() {
   const handleToggleArchive = async (item: EventSeriesView) => {
     try {
       const updated = await updateAdminSeries(item.id, { is_archived: !item.is_archived });
-      setSeries((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      applyLocalUpdate((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
     } catch (err) {
       setError(getFriendlyErrorMessage(err));
     }
@@ -110,23 +130,22 @@ export function AdminSeriesPage() {
         title="Event series & chapters"
         description="Organize recurring community tracks and enable series-level email subscriptions and .ics feeds."
         actions={
-          <Button asChild variant="outline">
-            <Link to="/admin/topic-bank">Moderate topic bank</Link>
+          <Button type="button" aria-expanded={createOpen} aria-controls="admin-series-create" onClick={() => setCreateOpen((open) => !open)}>
+            <Plus className="size-ext-16" aria-hidden="true" />
+            Create event series
           </Button>
         }
       />
 
       {error ? <Alert tone="destructive">{error}</Alert> : null}
 
-      <Card compact>
-        <details>
-          <summary className="min-h-7 cursor-pointer font-semibold text-text-strong outline-none focus-visible:shadow-focus">
-            Create event series
-          </summary>
-          <form className="form-stack pt-3" onSubmit={handleCreate} noValidate>
+      <div id="admin-series-create" hidden={!createOpen}>
+        <Card compact>
+          <form ref={createForm} className="form-stack" onSubmit={handleCreate} noValidate>
             <div className="grid grid-cols-1 ui-gap-4 sm:grid-cols-3">
               <TextInput
                 id="admin-series-title"
+                name="title"
                 label="Series title"
                 required
                 placeholder="e.g. AWS User Group Da Nang"
@@ -160,13 +179,17 @@ export function AdminSeriesPage() {
               <Button type="submit" loading={saving}>Create series</Button>
             </div>
           </form>
-        </details>
-      </Card>
+        </Card>
+      </div>
+
+      <Button asChild variant="outline" size="sm" className="self-start">
+        <Link to="/admin/topic-bank">Moderate topic bank</Link>
+      </Button>
 
       {loading ? (
         <LoadingState label="Loading event series..." />
       ) : series.length === 0 ? (
-        <EmptyState title="No event series" />
+        <EmptyState title="No event series" description="Use Create event series to set up a recurring community track." />
       ) : (
         <div className="ui-flex ui-flex-col ui-gap-3">
           <PaginatedList
@@ -175,13 +198,13 @@ export function AdminSeriesPage() {
           >
             {series.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((item) => (
               <Card compact key={item.id} className="ui-flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <div className="min-w-0 flex-1 basis-72">
                   <div className="ui-flex flex-wrap items-center gap-2">
                     <Layers className="size-ext-16" aria-hidden="true" />
-                    <Link to={`/series/${encodeURIComponent(item.slug)}`} className="font-semibold text-text-strong underline">
+                    <Link to={`/series/${encodeURIComponent(item.slug)}`} className="min-w-0 wrap-anywhere font-semibold text-text-strong underline">
                       {item.title}
                     </Link>
-                    <Badge tone="outline">/{item.slug}</Badge>
+                    <Badge tone="outline" className="min-w-0 wrap-anywhere whitespace-normal">/{item.slug}</Badge>
                     {item.is_archived ? <Badge tone="destructive">Archived</Badge> : null}
                   </div>
                   <p className="ui-m-0 mt-1 text-xs text-text-muted tabular-nums">

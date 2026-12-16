@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useEventStream } from '@/hooks/useEventStream';
 import { apiFetch } from '@/lib/api';
@@ -11,7 +11,7 @@ export function EventSubNav({ eventId }: { eventId: string }) {
   const currentKey = getEventSubNavKey(pathname);
   if (currentKey === 'event-details') return null;
 
-  return <EventPageLinks eventId={eventId} currentKey={currentKey} search={search} />;
+  return <EventPageLinks key={eventId} eventId={eventId} currentKey={currentKey} search={search} />;
 }
 
 function EventPageLinks({ eventId, currentKey, search }: {
@@ -22,35 +22,41 @@ function EventPageLinks({ eventId, currentKey, search }: {
   const [title, setTitle] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
 
-  const loadTitle = useCallback(
-    (signal?: AbortSignal) => {
-      apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
-        signal,
-      })
-        .then((event) => {
-          if (!signal?.aborted) {
-            setTitle(event.title);
-            setLoadError(false);
-          }
-        })
-        .catch(() => {
-          if (!signal?.aborted) setLoadError(true);
-        });
-    },
-    [eventId],
-  );
+  const titleLoad = useRef<AbortController | null>(null);
+  const active = useRef(false);
 
-  useEffect(() => {
+  const loadTitle = useCallback(() => {
+    if (!active.current) return;
+    titleLoad.current?.abort();
     const controller = new AbortController();
-    loadTitle(controller.signal);
-    return () => controller.abort();
+    titleLoad.current = controller;
+    const { signal } = controller;
+
+    apiFetch<EventView>('/api/v1/events/' + encodeURIComponent(eventId), { signal })
+      .then((event) => {
+        if (signal.aborted) return;
+        setTitle(event.title);
+        setLoadError(false);
+      })
+      .catch(() => {
+        if (!signal.aborted) setLoadError(true);
+      });
+  }, [eventId]);
+
+  useLayoutEffect(() => {
+    active.current = true;
+    loadTitle();
+    return () => {
+      active.current = false;
+      titleLoad.current?.abort();
+    };
   }, [loadTitle]);
 
   useEventStream({
     module: 'realtime.event_details',
-    topics: [`event:${eventId}:detail`],
-    onEvent: () => loadTitle(),
-    onResync: () => loadTitle(),
+    topics: ['event:' + eventId + ':detail'],
+    onEvent: loadTitle,
+    onResync: loadTitle,
   });
 
   const items = [
@@ -58,7 +64,7 @@ function EventPageLinks({ eventId, currentKey, search }: {
     { key: 'registrations', label: 'Registration review queue', path: '/admin/registrations' },
     { key: 'check-in', label: 'Check-in', path: '/admin/check-in' },
     { key: 'proposal-review', label: 'Speaker review queue', path: '/admin/review' },
-    { key: 'email-log', label: 'Email delivery log', path: '/admin/notifications' },
+    { key: 'email-log', label: 'Email log', path: '/admin/notifications' },
   ] satisfies { key: EventSubNavKey; label: string; path: string }[];
 
   return (
@@ -77,14 +83,14 @@ function EventPageLinks({ eventId, currentKey, search }: {
         <ul className="ui-m-0 ui-flex ui-flex-wrap list-none ui-gap-1 p-0">
           {items.map((item) => {
             const isCurrent = currentKey === item.key;
-            const params = new URLSearchParams(isCurrent ? search : undefined);
-            params.set('event_id', eventId);
-            if (item.key === 'registrations' && !isCurrent) params.set('status', 'pending');
+            const params = new URLSearchParams({ event_id: eventId });
+            if (item.key === 'registrations') params.set('status', 'pending');
+            const scopedSearch = isCurrent ? search : `?${params}`;
 
             return (
               <li key={item.key}>
                 <Link
-                  to={item.key === 'event-details' ? item.path : `${item.path}?${params}`}
+                  to={item.key === 'event-details' ? item.path : `${item.path}${scopedSearch}`}
                   aria-current={isCurrent ? 'page' : undefined}
                   className={cn(
                     'ui-flex min-h-11 box-border ui-items-center rounded-lg border border-transparent px-3 py-2 font-sans text-sm font-medium text-text-muted no-underline outline-hidden transition-colors duration-150 hover:bg-surface-hover hover:text-text-strong focus-visible:shadow-focus active:bg-action-secondary-hover active:text-text-strong motion-reduce:transition-none',

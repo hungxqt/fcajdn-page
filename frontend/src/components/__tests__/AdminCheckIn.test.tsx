@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
@@ -715,5 +715,69 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     expect(await screen.findByText('Check-in successful')).toBeInTheDocument();
     expect((await screen.findAllByText('Người Của Alpha')).length).toBeGreaterThanOrEqual(1);
     expect(ev1HistoryCalls).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('UX5 selected event in AppShell', () => {
+  it.each([
+    ['admin', 'event_id'],
+    ['admin', 'event'],
+    ['user', 'event_id'],
+    ['user', 'event'],
+  ])('keeps one role-appropriate event link for %s via %s', async (role, param) => {
+    const user = { ...makeAdminUser(), role, mfa_enabled: true };
+    const event = { ...makeEvent(), description: 'Gate check', viewer: null, staff_role: 'check_in_staff' };
+    const chooserRequests: URL[] = [];
+    setCsrfToken('csrf-check-in');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input), 'https://example.test');
+      if (url.pathname === '/api/v1/me') return Response.json(user);
+      if (url.pathname === '/api/v1/auth/bootstrap') {
+        return Response.json({ authenticated: true, user, csrf_token: 'csrf-check-in' });
+      }
+      if (url.pathname === '/api/v1/admin/events' || url.pathname === '/api/v1/me/staff-events') {
+        if (url.searchParams.has('sort')) chooserRequests.push(url);
+        return Response.json({
+          data: [event],
+          meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+        });
+      }
+      if (url.pathname === '/api/v1/events/ev-1') return Response.json(event);
+      if (url.pathname.endsWith('/check-ins/progress')) {
+        return Response.json({
+          checked_in_attendees: 0, confirmed_attendees: 0, checked_in_speakers: 0, approved_speakers: 0,
+        });
+      }
+      if (url.pathname.endsWith('/check-ins')) return Response.json(emptyHistory());
+      return Response.json({}, { status: 404 });
+    });
+    const rendered = render(
+      <MemoryRouter initialEntries={[`/admin/check-in?${param}=ev-1`]}>
+        <AuthProvider><AppRoutes /></AuthProvider>
+      </MemoryRouter>,
+    );
+    try {
+      expect(await screen.findByRole('heading', { name: event.title })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /scan qr with camera/i })).toBeEnabled();
+      await waitFor(() => expect(chooserRequests.some((url) =>
+        url.pathname === (role === 'admin' ? '/api/v1/admin/events' : '/api/v1/me/staff-events')
+        && url.searchParams.get('sort') === 'check_in_priority')).toBe(true));
+      if (role === 'admin') {
+        expect(screen.getAllByRole('link', { name: 'Event details' })).toHaveLength(1);
+        expect(screen.getByRole('link', { name: 'Event details' })).toHaveAttribute('href', '/admin/events/ev-1');
+        const eventPages = screen.getByRole('navigation', { name: 'Event pages' });
+        expect(within(eventPages).getByRole('link', { name: 'Check-in', current: 'page' }))
+          .toHaveAttribute('href', `/admin/check-in?${param}=ev-1`);
+      } else {
+        expect(screen.getByRole('link', { name: 'Public page' })).toHaveAttribute('href', '/events/ev-1');
+        expect(screen.queryByRole('link', { name: 'Event details' })).not.toBeInTheDocument();
+      }
+    } finally {
+      rendered.unmount();
+      vi.restoreAllMocks();
+      clearCsrfToken();
+      localStorage.clear();
+      sessionStorage.clear();
+    }
   });
 });
