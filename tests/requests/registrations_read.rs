@@ -1399,8 +1399,15 @@ async fn registrations_csv_matches_all_attendee_pages_and_filter_defaults() {
                 ("reconfirmation_status", reconfirmation.as_str()),
                 ("registered_at", at),
             ];
-            if status == "cancelled" {
+            if matches!(status, "cancelled" | "revoked") {
                 overrides.push(("cancelled_at", "now()"));
+            }
+            if status == "revoked" {
+                overrides.extend([
+                    ("cancelled_from_status", "'registered'"),
+                    ("cancelled_by", "'admin'"),
+                    ("cancel_reason", "'Revoked for this fixture'"),
+                ]);
             }
             execute(&ctx, &registration_insert_sql(event_id, user.id, &overrides), vec![]).await;
         }
@@ -1409,6 +1416,7 @@ async fn registrations_csv_matches_all_attendee_pages_and_filter_defaults() {
             (other_id, "'attendee'", "'registered'"),
             (event_id, "'speaker'", "'pending'"),
             (event_id, "'co_speaker'", "'approved'"),
+            (event_id, "'co_speaker'", "'revoked'"),
         ] {
             execute(
                 &ctx,
