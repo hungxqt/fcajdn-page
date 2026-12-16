@@ -61,7 +61,7 @@ Mở [sự kiện D01 trong Admin](https://dev-page.awsfcaj.tech/admin/events/44
 
 - Mở [Nguyễn Minh Lịch](https://dev-page.awsfcaj.tech/admin/users/44303144-3032-4f00-a000-000000010065) với `d02-history@example.test`. Gọi `GET /api/v1/admin/users/{id}/registrations?page=1&page_size=20` trên phiên bản có D02. Trang 1 có 20 dòng, trang 2 có 6 dòng, tổng cộng 26 lượt trên 24 sự kiện.
 - Đối chiếu 9 `registered`, 5 `pending`, 6 `rejected`, 3 `cancelled` và 3 `revoked`. Hai sự kiện có hai lượt cùng thành viên, lần lượt là `cancelled` → `registered` và `rejected` → `registered`.
-- Lý do ứng tuyển lấy từ application, gồm lý do dài có dấu tiếng Việt và một trường hợp manual-add. Sự kiện lịch sử 24 có lượt legacy trước mốc migration, với lý do `null` và cờ có application là `false`. UUID và đường dẫn của lượt legacy xuất hiện theo thứ tự phân trang do API D02 trả về.
+- Lý do ứng tuyển lấy từ application, gồm lý do dài có dấu tiếng Việt và một trường hợp manual-add. Sự kiện lịch sử 24 có lượt legacy trước mốc migration, với lý do `null` và cờ có application là `false`. Dùng thứ tự thời gian trong kết quả API để đối chiếu lượt legacy với các lượt mới hơn.
 - Mở [Nguyễn Chưa Đăng Ký](https://dev-page.awsfcaj.tech/admin/users/44303144-3032-4f00-a000-000000010066) với `d02-empty@example.test`. Lịch sử trả 0 lượt và UI hiển thị trạng thái trống.
 
 ## Chạy lại và xử lý lỗi

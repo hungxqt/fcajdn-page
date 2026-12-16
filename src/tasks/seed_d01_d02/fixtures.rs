@@ -39,7 +39,12 @@ pub(super) async fn inspect_or_install(tx: &DatabaseTransaction, mode: Mode) -> 
     .await?
     .map(|row| get::<DateTime<Utc>>(&row, "created_at"))
     .transpose()?;
-    let now = required_query(tx, "SELECT date_trunc('second', now()) AS clock", []).await?;
+    let now = required_query(
+        tx,
+        "SELECT date_trunc('second', clock_timestamp()) AS clock",
+        [],
+    )
+    .await?;
     let now: DateTime<Utc> = get(&now, "clock")?;
     let cutover = required_query(
         tx,
@@ -300,7 +305,7 @@ impl Import<'_> {
                 "description": format!("{PREFIX} Sự kiện giả lập để kiểm thử đăng ký trên Dev."),
                 "starts_at": starts, "ends_at": ends, "timezone": "Asia/Ho_Chi_Minh",
                 "location_type": "online", "online_url": "https://workshop.example.test/qa",
-                "capacity": 100, "registered_count": registered, "created_by": organizer,
+                "capacity": 100, "venue_capacity_limit": 100, "registered_count": registered, "created_by": organizer,
                 "status": if completed { "completed" } else { "published" }, "published_at": published,
                 "created_at": published, "updated_at": if completed { ends } else { baseline },
                 "registration_opens_at": published, "registration_closes_at": completed.then_some(starts),
