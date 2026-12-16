@@ -17,10 +17,10 @@ export function ProfileIncompleteNotice({
       title="Complete your applicant profile first"
       action={<Button type="button" onClick={onUpdateProfile}>Update application profile</Button>}
     >
-      Your applicant profile must be completed before {actionLabel}.
+      Add or fix the required information in your applicant profile before {actionLabel}.
       {missingItems.length > 0 ? (
         <>
-          {' '}Missing:
+          {' '}Fields to update
           <ul className="ui-m-0 ui-mt-2 list-disc pl-5">
             {missingItems.map((item) => <li key={item}>{item}</li>)}
           </ul>

@@ -7,6 +7,7 @@ import { Card } from '../ui/Card';
 import { SelectField, TextInput } from '../ui/FormFields';
 import { useAuth } from '../../context/AuthContext';
 import { getSpeakerPortfolio } from '../../lib/api';
+import { normalizeProfileLink, profileLinkErrors } from '../../lib/profileLinks';
 import { safeInternalPath } from '../../lib/redirect';
 import { useProfileErrorFocus } from './accountFocus';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -36,7 +37,7 @@ const initialProfile = (user: UserView | null): ProfileForm => ({
   cloud_experience_band: asCloudExperienceBand(user?.profile?.cloud_experience_band),
   job_title: user?.profile?.job_title ?? '',
   company_name: user?.profile?.company_name ?? '',
-  linkedin_url: user?.profile?.linkedin_url ?? user?.linkedin_url ?? '',
+  linkedin_url: (user?.profile ? user.profile.linkedin_url : user?.linkedin_url) ?? '',
   facebook_url: user?.profile?.facebook_url ?? '',
 });
 
@@ -46,10 +47,12 @@ function validate(values: ProfileForm): Record<string, string> {
   if (!values.cloud_experience_band) errors.cloud_experience_band = 'Choose your cloud experience.';
   if (values.occupation_status === 'student' && !values.school_name.trim()) errors.school_name = 'Enter your school.';
   if (values.occupation_status === 'working' && !values.job_title.trim()) errors.job_title = 'Enter your job title.';
-  for (const key of ['linkedin_url', 'facebook_url'] as const) {
-    const value = values[key].trim();
-    if (!value) errors[key] = 'Enter a profile link.';
-    else if (value.length > 512 || !/^https:\/\/[^\s/?#][^\s]*$/i.test(value)) errors[key] = 'Enter a valid HTTPS link (up to 512 characters).';
+  for (const platform of ['linkedin', 'facebook'] as const) {
+    const field = `${platform}_url` as const;
+    const { error } = normalizeProfileLink(platform, values[field]);
+    if (error === 'required') errors[field] = 'Enter your profile link.';
+    if (error === 'invalid_url') errors[field] = profileLinkErrors[platform];
+    if (error === 'too_long') errors[field] = 'Use no more than 512 characters.';
   }
   for (const key of ['school_name', 'job_title', 'company_name'] as const) {
     if (values[key].trim().length > 200) errors[key] = 'Use no more than 200 characters.';
@@ -65,8 +68,8 @@ function toPayload(values: ProfileForm): ProfileUpdatePayload {
     cloud_experience_band: values.cloud_experience_band || null,
     job_title: student ? '' : values.job_title.trim(),
     company_name: student ? '' : values.company_name.trim(),
-    linkedin_url: values.linkedin_url.trim(),
-    facebook_url: values.facebook_url.trim(),
+    linkedin_url: values.linkedin_url,
+    facebook_url: values.facebook_url,
   };
 }
 
@@ -137,6 +140,16 @@ export function ApplicantProfileSection({
     setFormError(null);
   };
 
+  const validateLinkOnBlur = (field: 'linkedin_url' | 'facebook_url') => {
+    const message = validate(values)[field];
+    setErrors((current) => {
+      const updated = { ...current };
+      if (message) updated[field] = message;
+      else delete updated[field];
+      return updated;
+    });
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (saveBlocked) return;
@@ -177,7 +190,7 @@ export function ApplicantProfileSection({
       </p>
       {incomplete ? (
         <Alert tone="warning" title="Complete your profile">
-          Complete the required fields before applying. You will return to your application after saving.
+          Add or fix the required information before applying. You will return to your application after saving.
         </Alert>
       ) : null}
       <form ref={formRef} onSubmit={submit} noValidate>
@@ -243,12 +256,16 @@ export function ApplicantProfileSection({
               label={<span className="inline-flex items-center gap-3"><LinkedInIcon />LinkedIn URL</span>}
               type="url"
               required
-              aria-describedby="profile-linkedin-visibility"
+              aria-describedby="profile-linkedin-example profile-linkedin-visibility"
               placeholder="https://www.linkedin.com/in/..."
               value={values.linkedin_url}
               error={errors.linkedin_url}
               onChange={(event) => update('linkedin_url', event.target.value)}
+              onBlur={() => validateLinkOnBlur('linkedin_url')}
             />
+            <p id="profile-linkedin-example" className="m-0 mt-1.5 text-xs text-text-muted">
+              Use your personal profile URL, for example https://www.linkedin.com/in/your-name.
+            </p>
             <p id="profile-linkedin-visibility" className="m-0 mt-1.5 text-xs leading-body-sm text-text-subtle">
               Your LinkedIn link appears on your public speaker profile once you have an approved talk at a published or completed event.
             </p>
@@ -256,16 +273,23 @@ export function ApplicantProfileSection({
               <Link className="account-inline-link" to={`/speakers/${encodeURIComponent(user.id)}`}>View my public profile</Link>
             ) : null}
           </div>
-          <TextInput
-            id="profile-facebook"
-            label={<span className="inline-flex items-center gap-3"><FacebookIcon />Facebook URL</span>}
-            type="url"
-            required
-            placeholder="https://www.facebook.com/..."
-            value={values.facebook_url}
-            error={errors.facebook_url}
-            onChange={(event) => update('facebook_url', event.target.value)}
-          />
+          <div>
+            <TextInput
+              id="profile-facebook"
+              label={<span className="inline-flex items-center gap-3"><FacebookIcon />Facebook URL</span>}
+              type="url"
+              aria-describedby="profile-facebook-example"
+              required
+              placeholder="https://www.facebook.com/..."
+              value={values.facebook_url}
+              error={errors.facebook_url}
+              onChange={(event) => update('facebook_url', event.target.value)}
+              onBlur={() => validateLinkOnBlur('facebook_url')}
+            />
+            <p id="profile-facebook-example" className="m-0 mt-1.5 text-xs text-text-muted">
+              Use your personal profile URL, for example https://www.facebook.com/your.name or https://www.facebook.com/profile.php?id=123.
+            </p>
+          </div>
           {formError ? <Alert tone="destructive">{formError}</Alert> : null}
           {saved ? <Alert tone="success">Applicant profile saved.</Alert> : null}
           <div className="flex flex-wrap items-center justify-between gap-3">

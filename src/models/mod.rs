@@ -58,6 +58,7 @@ pub mod lab_checklists;
 pub mod notification_preferences;
 pub mod oauth_transactions;
 pub mod outbox_events;
+pub mod profile_links;
 pub mod referral_codes;
 pub mod resource_access_counters;
 pub mod smtp_rate_limits;

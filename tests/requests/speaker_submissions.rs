@@ -762,7 +762,10 @@ async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_a
         assert_eq!(applicant["headline"], "Systems Architect");
         assert_eq!(applicant["bio"], "Built parsers for 10 years.");
         assert_eq!(applicant["github_url"], "https://github.com/sysarch");
-        assert_eq!(applicant["linkedin_url"], "https://linkedin.com/in/sysarch");
+        assert_eq!(
+            applicant["linkedin_url"],
+            "https://www.linkedin.com/in/sysarch"
+        );
         assert_eq!(applicant["website_url"], "https://sysarch.dev");
 
         let admin_detail = request

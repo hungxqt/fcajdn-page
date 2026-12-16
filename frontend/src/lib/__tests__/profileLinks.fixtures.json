@@ -1,0 +1,412 @@
+[
+  {
+    "platform": "linkedin",
+    "input": "https://n/a",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com@other.test/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://other.test@linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://@linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com.example.org/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com./in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://%6cinkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com:8443/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com:/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "http://linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https:///linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://facebook.com/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://au.linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/company/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/--",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice//",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice/../alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/%2e%2e/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/%FF",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/Al%2fice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/Al%252fice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/Al%5cice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/al%2",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/Al\\ice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/\tin/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/al ice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/al%20ice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice?next=other",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice?trk=%FF",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice?trk=x&&fbclid=x",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice?%ZZ=x",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/👋",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "\t",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "linkedin",
+    "input": "   ",
+    "expected": "required"
+  },
+  {
+    "platform": "linkedin",
+    "input": " HTTPS://VN.LINKEDIN.COM:443/in/Alice-9/?UTM_source=test&trk=test#me ",
+    "expected": "https://www.linkedin.com/in/Alice-9"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://sg.linkedin.com/in/%C4%90%C3%A0o-李-１２?",
+    "expected": "https://www.linkedin.com/in/%C4%90%C3%A0o-%E6%9D%8E-%EF%BC%91%EF%BC%92"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://uk.linkedin.com:0443/in/𐐀",
+    "expected": "https://www.linkedin.com/in/%F0%90%90%80"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/%69n/Alice",
+    "expected": "https://www.linkedin.com/in/Alice"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://www.linkedin.com/in/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected": "https://www.linkedin.com/in/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://www.linkedin.com/in/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expected": "too_long"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://www.linkedin.com/in/李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李李",
+    "expected": "too_long"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/a?trk=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+    "expected": "too_long"
+  },
+  {
+    "platform": "linkedin",
+    "input": "https://linkedin.com/in/alice#hello﻿",
+    "expected": "https://www.linkedin.com/in/alice"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://n/a",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://linkedin.com/in/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://fb.me/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://fb.com/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com.evil.test/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://mbasic.facebook.com/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/user/posts/123",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/LOGIN",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/%6de",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/groups",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/share",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/share.php",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/l.php",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/me",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/.alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/alice.",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/al..ice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/álîce",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/Profile.php?id=5",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?id=0",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?id=-3",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?id=١",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?id=5&id=6",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?id=5&%69d=5",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?id=5&sk=wall",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/alice?id=5",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?id=5%26trk=x",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/alice",
+    "expected": "invalid_url"
+  },
+  {
+    "platform": "facebook",
+    "input": "",
+    "expected": "required"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://m.facebook.com/Alice.Name/?fbclid=7&mibextid=x#profile",
+    "expected": "https://www.facebook.com/Alice.Name"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/profile.php?utm_source=x&id=00012345678901234567890&fbclid=6",
+    "expected": "https://www.facebook.com/profile.php?id=00012345678901234567890"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://www.facebook.com:443/profile.php?%69d=%31",
+    "expected": "https://www.facebook.com/profile.php?id=1"
+  },
+  {
+    "platform": "facebook",
+    "input": "https://facebook.com/12345",
+    "expected": "https://www.facebook.com/12345"
+  }
+]

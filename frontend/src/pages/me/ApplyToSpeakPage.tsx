@@ -131,7 +131,8 @@ export function ApplyToSpeakPage() {
   const attendee = event.viewer?.attendee_participation ?? (event.viewer?.participation?.type === 'attendee' ? event.viewer.participation : null);
   const hasActiveAttendee = attendee?.status === 'pending' || attendee?.status === 'registered';
   const profileMissing = missingProfile ?? (user.profile && !user.profile.complete
-    ? missingProfileLabels(user.profile.missing_fields) : null);
+    ? missingProfileLabels(user.profile.missing_fields)
+    : null);
   const isRestricted = Boolean(event.viewer?.self_service_restricted);
   const restriction = event.viewer?.restriction ?? null;
   const activeSpeaker = Boolean(participation && ['pending', 'approved', 'revision_requested'].includes(participation.status));
