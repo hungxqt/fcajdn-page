@@ -176,7 +176,7 @@ Trên GitHub UI: **Repo `hungxqt/fcajdn-page` -> Settings -> Actions -> Runners 
 Dưới user `gh-ci`:
 
 ```bash
-mkdir -p ~/actions-runner-ci && cd ~/actions-runner-ci
+mkdir -p ~/actions-runner && cd ~/actions-runner
 # Tải gói runner cùng phiên bản với fcajdn-dev / fcajdn-production (ví dụ v2.338.2 hoặc bản mới nhất trên UI)
 # Verify SHA256 theo hướng dẫn trên GitHub UI trước khi giải nén
 
@@ -194,7 +194,7 @@ mkdir -p ~/actions-runner-ci && cd ~/actions-runner-ci
 Thoát shell `gh-ci` về tài khoản admin để cài service systemd:
 
 ```bash
-cd /home/gh-ci/actions-runner-ci
+cd /home/gh-ci/actions-runner
 sudo ./svc.sh install gh-ci
 ```
 
@@ -346,7 +346,7 @@ Environment=XDG_RUNTIME_DIR=%t
 Environment=DOCKER_HOST=unix://%t/docker.sock
 ExecStart=/usr/bin/docker builder prune --force --filter "until=168h"
 ExecStart=/usr/bin/docker image prune --force --filter "until=168h"
-ExecStart=/bin/sh -c 'find "%h/actions-runner-ci/_work/_temp" -mindepth 1 -mtime +3 -delete 2>/dev/null || true'
+ExecStart=/bin/sh -c 'find "%h/actions-runner/_work/_temp" -mindepth 1 -mtime +3 -delete 2>/dev/null || true'
 EOF
 
 cat > ~/.config/systemd/user/ci-housekeeping.timer <<'EOF'
@@ -445,14 +445,28 @@ Toàn bộ job trong [ci.yaml](../../.github/workflows/ci.yaml), [cache-warm.yml
 
 ---
 
-## 10. Chuyển đổi Nhanh (`CI_RUNNER_MODE`) & Quy trình Rollback
+## 10. Trạng thái Hiện hành, Chuyển đổi (`CI_RUNNER_MODE`) & Rollback
 
-### 10.1. Bật/tắt giữa `fcajdn-ci` và GitHub-hosted (`ubuntu-latest`) không cần sửa code
+### 10.1. Trạng thái đang vận hành & kết quả thử nghiệm thực tế trên VM `5.8 GiB`
+
+* **Chế độ đang kích hoạt trên repo `hungxqt/fcajdn-page`:** `CI_RUNNER_MODE=github-hosted` (các job CI, cache và CD `build` / `publish_verified` / `publish_latest` đang chạy tạm trên `ubuntu-latest`; `plan` và `deploy` vẫn chạy trên `fcajdn-dev` và `fcajdn-production`).
+* **Runner `fcajdn-ci` đã được cài đặt sẵn sàng trên VM `100.74.1.52`:**
+  * User `gh-ci` (`UID 1004`), thư mục `/home/gh-ci/actions-runner`, Rootless Docker `29.10.1` + Buildx `v0.39.1`, Rust `1.95.0`, `gh 2.107.0`, Playwright OS dependencies.
+  * Slice `/etc/systemd/system/user-1004.slice.d/limits.conf` hiện hiệu chỉnh an toàn theo **5.8 GiB RAM thực đo hiện tại**: `MemoryHigh=2560M`, `MemoryMax=3584M`, `MemorySwapMax=3G`, `CPUWeight=50`, `CPUQuota=200%`, `IOWeight=50`, `TasksMax=4096`.
+* **Kết quả chạy thử PR `#105` (run `49725570341`) ở mức 5.8 GiB RAM:**
+  * **Hoạt động đúng:** `Detect changed areas` pass trong `17s`; Rootless Docker `services:` (`postgres`, `minio`, `mailpit`), MinIO `--network container`, `check-disk-space.sh`, Playwright Chromium không cần `sudo` đều khởi chạy đúng; `oom_kill=0` và cả 7 container Production giữ nguyên trạng thái `healthy`.
+  * **Giới hạn RAM 5.8 GiB:** Dưới trần `MemoryHigh=2560M` / `MemoryMax=3584M`, compile lạnh toàn bộ Rust test targets phải swap (dùng ~2.1 GiB swap) nên `Test (other integration tests)` chạm ngưỡng `30m` và `Browser E2E (Playwright)` fail.
+* **Các bước bật lại `fcajdn-ci` sau khi nâng cấp VM lên `16 GiB RAM`:**
+  1. Nâng RAM VM lên `16 GiB` (giữ `4 GiB` swap).
+  2. Cập nhật `/etc/systemd/system/user-1004.slice.d/limits.conf` lên `MemoryHigh=6G`, `MemoryMax=8G`, `MemorySwapMax=4G` rồi chạy `sudo systemctl daemon-reload`.
+  3. Chuyển flag về `self-hosted` bằng lệnh `gh variable set CI_RUNNER_MODE --repo hungxqt/fcajdn-page --body self-hosted`.
+
+### 10.2. Bật/tắt giữa `fcajdn-ci` và GitHub-hosted (`ubuntu-latest`) không cần sửa code
 
 Workflow hỗ trợ GitHub Repository Variable **`CI_RUNNER_MODE`** trên [ci.yaml](../../.github/workflows/ci.yaml), [cache-warm.yml](../../.github/workflows/cache-warm.yml), [cache-cleanup.yml](../../.github/workflows/cache-cleanup.yml), [deploy.yml](../../.github/workflows/deploy.yml) và [deploy-dev.yml](../../.github/workflows/deploy-dev.yml):
 
-* **Chưa đặt biến hoặc `CI_RUNNER_MODE=self-hosted` (mặc định):** Toàn bộ CI/cache và CD `build` / `publish_*` chạy trên `["self-hosted", "linux", "ci"]` (trừ PR từ fork ngoài / `dependabot[bot]` luôn chạy trên `ubuntu-latest`).
-* **`CI_RUNNER_MODE=github-hosted`:** Chuyển toàn bộ các workload CI/cache và CD `build` / `publish_*` sang `ubuntu-latest` ngay từ lần run tiếp theo (`plan` và `deploy` vẫn giữ nguyên trên `fcajdn-dev` / `fcajdn-production`).
+* **Chưa đặt biến hoặc `CI_RUNNER_MODE=self-hosted` (mặc định trong YAML):** Toàn bộ CI/cache và CD `build` / `publish_*` chạy trên `["self-hosted", "linux", "ci"]` (trừ PR từ fork ngoài / `dependabot[bot]` luôn chạy trên `ubuntu-latest`).
+* **`CI_RUNNER_MODE=github-hosted` (giá trị đang đặt trên repository):** Chuyển toàn bộ các workload CI/cache và CD `build` / `publish_*` sang `ubuntu-latest` ngay từ lần run tiếp theo (`plan` và `deploy` vẫn giữ nguyên trên `fcajdn-dev` / `fcajdn-production`).
 
 ```bash
 # Chuyển ngay sang GitHub-hosted runner (cần tài khoản GitHub có phút Actions khả dụng)
@@ -464,9 +478,9 @@ gh variable set CI_RUNNER_MODE --repo hungxqt/fcajdn-page --body self-hosted
 
 *(Hoặc chỉnh trực tiếp tại **Settings -> Secrets and variables -> Actions -> Variables** trên GitHub UI.)*
 
-### 10.2. Quy trình Rollback Khi Chuyển Đổi Runner Gặp Sự Cố
+### 10.3. Quy trình Rollback Khi Chuyển Đổi Runner Gặp Sự Cố
 
-1. **Chuyển nhanh toàn bộ job CI/Build về `ubuntu-latest`:** Đặt `CI_RUNNER_MODE=github-hosted` theo Mục 10.1 (có hiệu lực ngay lập tức mà không cần tạo PR).
+1. **Chuyển nhanh toàn bộ job CI/Build về `ubuntu-latest`:** Đặt `CI_RUNNER_MODE=github-hosted` theo Mục 10.2 (có hiệu lực ngay lập tức mà không cần tạo PR).
 2. **Tạm ngưng nhận job trên `fcajdn-ci` (không chạm Prod/Dev):**
    ```bash
    sudo systemctl stop actions.runner.hungxqt-fcajdn-page.fcajdn-ci.service
