@@ -1,6 +1,9 @@
 //! Finalize the attendee selection and release deferred rejection notifications.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
@@ -21,7 +24,7 @@ use crate::{
         event_participations,
         events::{self, EventStatus},
     },
-    services::{begin_locking_tx, outbox},
+    services::{analytics::CommunityImpactCache, begin_locking_tx, outbox, realtime},
 };
 
 #[derive(Debug, Serialize)]
@@ -153,6 +156,7 @@ pub async fn finalize(
     let mut rejected_count = 0_i64;
     let mut notified_count = 0_i64;
     let mut outbox_ids = Vec::new();
+    let mut affected_user_ids = Vec::new();
     let apps_by_participation: HashMap<i64, &attendee_applications::Model> =
         apps.iter().map(|app| (app.participation_id, app)).collect();
     let registered_users: HashSet<i64> = parts
@@ -188,12 +192,14 @@ pub async fn finalize(
             app_active.updated_at = Set(now);
             app_active.update(&tx).await?;
             rejected_count += 1;
+            affected_user_ids.push(part.user_id);
         }
         if (newly_rejected || part.status == "rejected") && app.rejection_notified_at.is_none() {
             // A later manual admission supersedes an old rejection.
             if registered_users.contains(&part.user_id) {
                 continue;
             }
+            affected_user_ids.push(part.user_id);
             (**app)
                 .clone()
                 .into_active_model()
@@ -225,6 +231,17 @@ pub async fn finalize(
     tx.commit().await?;
     for id in outbox_ids {
         outbox::enqueue_after_commit(ctx, id).await;
+    }
+    affected_user_ids.sort_unstable();
+    affected_user_ids.dedup();
+    if !already_finalized || rejected_count > 0 || notified_count > 0 {
+        if rejected_count > 0 {
+            if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+                cache.invalidate().await;
+            }
+        }
+        realtime::notify_registration_changed(ctx, event.pid, &affected_user_ids, false, false);
+        realtime::notify_audit_logged(ctx);
     }
     Ok(FinalizeResult {
         rejected_count,

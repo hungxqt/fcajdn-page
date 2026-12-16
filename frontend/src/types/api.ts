@@ -376,6 +376,7 @@ export type AdminAuditAction =
   | 'speaker.revoked'
   | 'participation_restriction.lifted'
   | 'policy.email_ownership_updated'
+  | 'policy.realtime_feature_flags_updated'
   | 'event_series.created'
   | 'event_series.updated'
   | 'topic_request.moderated'

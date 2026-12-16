@@ -7,6 +7,7 @@ import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { Modal } from '../../components/ui/Modal';
+import { RemoteUpdateNotice } from '../../components/ui/RemoteUpdateNotice';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
 import { LoadingState } from '../../components/ui/Feedback';
 import { TextInput } from '../../components/ui/FormFields';
@@ -36,6 +37,7 @@ import {
   toSafeHttpsHref,
   validateOptionalHttpsUrl,
 } from '../../lib/validation';
+import { useRealtimeDirtyNotice } from '../../hooks/useRealtimeDirtyNotice';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import type {
   EventView,
@@ -104,12 +106,24 @@ export function MySubmissionDetailPage() {
     Boolean((editing && formDirty && !savingEdit) || (resourcesDirty && !savingResources)),
   );
 
-  const loadSubmission = useCallback(async () => {
+  const submissionRef = useRef(submission);
+  const coSpeakerDigestRef = useRef(coSpeakerDigest);
+  useEffect(() => {
+    submissionRef.current = submission;
+  }, [submission]);
+  useEffect(() => {
+    coSpeakerDigestRef.current = coSpeakerDigest;
+  }, [coSpeakerDigest]);
+
+  const loadSubmission = useCallback(async (silent = false) => {
     if (!submissionId) return;
     await Promise.resolve();
-    setLoading(true);
-    setLoadError(null);
-    setCoSpeakerDigest(null);
+    const skipSpinner = silent && (submissionRef.current !== null || coSpeakerDigestRef.current !== null);
+    if (!skipSpinner) {
+      setLoading(true);
+      setLoadError(null);
+      setCoSpeakerDigest(null);
+    }
     try {
       const sub = await apiFetch<SpeakerSubmissionView>(
         `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}`,
@@ -119,6 +133,7 @@ export function MySubmissionDetailPage() {
       setRepoUrl(sub.repo_url ?? '');
       setResourceFieldErrors({});
       setResourceError(null);
+      setLoadError(null);
       setNowMs(Date.now());
       // Fetch event details best-effort to show speaker_materials_closes_at.
       apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(sub.event.id)}`)
@@ -138,11 +153,39 @@ export function MySubmissionDetailPage() {
           // Fall through to standard not-found error when neither primary nor accepted co-speaker.
         }
       }
-      setLoadError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) {
+        setLoadError(getFriendlyErrorMessage(err));
+      }
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [submissionId]);
+
+  const dirtyEditing = Boolean(
+    (editing && formDirty && !savingEdit) || (resourcesDirty && !savingResources),
+  );
+
+  const {
+    hasRemoteUpdate: hasRemoteSubmissionUpdate,
+    dismiss: dismissRemoteSubmissionUpdate,
+    syncNow: syncLatestSubmission,
+  } = useRealtimeDirtyNotice({
+    module: 'realtime.speaker_proposals',
+    topics: ['me:submissions'],
+    enabled: Boolean(submissionId),
+    isDirty: dirtyEditing,
+    onCleanUpdate: () => void loadSubmission(true),
+  });
+
+  const subEventId = submission?.event.id ?? coSpeakerDigest?.talk_context.event_id ?? null;
+
+  useRealtimeDirtyNotice({
+    module: 'realtime.event_details',
+    topics: subEventId ? [`event:${subEventId}:detail`, `event:${subEventId}:schedule`] : [],
+    enabled: Boolean(subEventId),
+    isDirty: dirtyEditing,
+    onCleanUpdate: () => void loadSubmission(true),
+  });
 
   useEffect(() => {
     let active = true;
@@ -435,6 +478,12 @@ export function MySubmissionDetailPage() {
 
       {actionMsg ? <Alert tone="success">{actionMsg}</Alert> : null}
       {editError && !editing ? <Alert tone="destructive">{editError}</Alert> : null}
+      <RemoteUpdateNotice
+        visible={hasRemoteSubmissionUpdate}
+        message="This proposal or schedule was updated while you were editing. Your unsaved draft was preserved."
+        onSyncLatest={() => syncLatestSubmission(() => loadSubmission(true))}
+        onDismiss={dismissRemoteSubmissionUpdate}
+      />
 
       {effective === 'event_completed' ? (
         <Alert

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { HandHeart, Info, Undo2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -67,9 +68,13 @@ export function EventVolunteerSection({
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const eventStarted = useEventStarted(eventStartsAt);
+  const loadedRef = useRef(loaded);
+  useEffect(() => {
+    loadedRef.current = loaded;
+  }, [loaded]);
 
   const loadVolunteerRoles = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       try {
         const res = await getPublicEventVolunteerRoles(eventId, signal);
         if (signal?.aborted || !res || !Array.isArray(res.roles)) return;
@@ -77,7 +82,7 @@ export function EventVolunteerSection({
         setMyAssignment(res.my_assignment ?? null);
       } catch {
         // Non-blocking section: hide cleanly when unavailable.
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !(silent && loadedRef.current)) {
           setRoles([]);
           setMyAssignment(null);
         }
@@ -89,6 +94,13 @@ export function EventVolunteerSection({
     },
     [eventId],
   );
+
+  useEventStream({
+    module: 'realtime.volunteers',
+    topics: [`event:${eventId}:volunteers`, ...(signedIn ? ['me:volunteers'] : [])],
+    onEvent: () => void loadVolunteerRoles(undefined, true),
+    onResync: () => void loadVolunteerRoles(undefined, true),
+  });
 
   useEffect(() => {
     const controller = new AbortController();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { DirectoryConsentModal } from '../../components/directory/DirectoryConsentModal';
 import { DirectoryMemberCard } from '../../components/directory/DirectoryMemberCard';
 import { Alert } from '../../components/ui/Alert';
@@ -58,6 +59,10 @@ export function EventDirectoryPage() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const reqCounter = useRef(0);
+  const directoryRef = useRef(directory);
+  useEffect(() => {
+    directoryRef.current = directory;
+  }, [directory]);
 
   useDocumentTitle(event ? `${event.title} · Networking Directory` : 'Networking Directory');
 
@@ -108,14 +113,17 @@ export function EventDirectoryPage() {
     return () => controller.abort();
   }, []);
 
-  const loadDirectory = useCallback(async () => {
+  const loadDirectory = useCallback(async (silent = false) => {
     if (!eventId) return;
     const myReq = ++reqCounter.current;
     const controller = new AbortController();
-    setLoading(true);
-    setErrorCode(null);
-    setErrorMessage(null);
-    setFallbackConsent(null);
+    const skipSpinner = silent && directoryRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setErrorCode(null);
+      setErrorMessage(null);
+      setFallbackConsent(null);
+    }
 
     try {
       const [evRes, dirRes] = await Promise.all([
@@ -139,8 +147,11 @@ export function EventDirectoryPage() {
       if (myReq !== reqCounter.current) return;
       setEvent(evRes);
       setDirectory(dirRes);
+      setErrorCode(null);
+      setErrorMessage(null);
     } catch (err) {
       if (myReq !== reqCounter.current || controller.signal.aborted) return;
+      if (skipSpinner) return;
       if (err instanceof ApiError) {
         setErrorCode(err.code);
         setErrorMessage(getFriendlyErrorMessage(err));
@@ -160,7 +171,7 @@ export function EventDirectoryPage() {
       }
       setDirectory(null);
     } finally {
-      if (myReq === reqCounter.current) setLoading(false);
+      if (myReq === reqCounter.current && !skipSpinner) setLoading(false);
     }
   }, [activeTag, debouncedQ, eventId, experience, occupation, page, role]);
 
@@ -173,6 +184,24 @@ export function EventDirectoryPage() {
       active = false;
     };
   }, [loadDirectory]);
+
+  const resolvedEventId = event?.id ?? eventId ?? '';
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:directory`] : [],
+    enabled: Boolean(resolvedEventId),
+    onEvent: () => void loadDirectory(true),
+    onResync: () => void loadDirectory(true),
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:detail`] : [],
+    enabled: Boolean(resolvedEventId),
+    onEvent: () => void loadDirectory(true),
+    onResync: () => void loadDirectory(true),
+  });
 
   const activeConsent = directory?.my_consent ?? fallbackConsent;
   const hasActiveFilters = Boolean(

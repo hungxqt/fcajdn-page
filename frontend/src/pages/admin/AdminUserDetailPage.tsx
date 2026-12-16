@@ -29,6 +29,7 @@ import { Badge, Card } from "../../components/ui/Card";
 import { EmptyState, LoadingState } from "../../components/ui/Feedback";
 import { UserAvatar } from "../../components/ui/UserAvatar";
 import { useAuth } from "../../context/AuthContext";
+import { useEventStream } from "../../hooks/useEventStream";
 import {
   getVerificationMethod,
   getVerificationTimestamp,
@@ -93,14 +94,21 @@ export function AdminUserDetailPage() {
   const mutationSeqRef = useRef(0);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const verifyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const detailRef = useRef(detail);
+  useEffect(() => {
+    detailRef.current = detail;
+  }, [detail]);
 
   const loadDetail = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       if (!userId) return;
       const reqId = ++reqSeqRef.current;
       const mutationAtStart = mutationSeqRef.current;
-      setLoading(true);
-      setLoadError(null);
+      const skipSpinner = silent && detailRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await apiFetch<AdminUserDetailView>(
           `/api/v1/admin/users/${encodeURIComponent(userId)}`,
@@ -114,6 +122,7 @@ export function AdminUserDetailPage() {
           return;
         }
         setDetail(res);
+        setLoadError(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (
@@ -123,15 +132,30 @@ export function AdminUserDetailPage() {
         ) {
           return;
         }
-        setLoadError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted && reqId === reqSeqRef.current) {
+        if (!signal?.aborted && reqId === reqSeqRef.current && !skipSpinner) {
           setLoading(false);
         }
       }
     },
     [userId],
   );
+
+  const loadPolicy = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await getAdminEmailOwnershipSettings(signal);
+      if (!signal?.aborted) {
+        setPolicySettings(res);
+        setPolicyError(null);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (!signal?.aborted) {
+        setPolicyError(getFriendlyErrorMessage(err));
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -145,23 +169,28 @@ export function AdminUserDetailPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.resolve().then(async () => {
-      if (controller.signal.aborted) return;
-      try {
-        const res = await getAdminEmailOwnershipSettings(controller.signal);
-        if (!controller.signal.aborted) {
-          setPolicySettings(res);
-          setPolicyError(null);
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        if (!controller.signal.aborted) {
-          setPolicyError(getFriendlyErrorMessage(err));
-        }
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadPolicy(controller.signal);
       }
     });
     return () => controller.abort();
-  }, []);
+  }, [loadPolicy]);
+
+  useEventStream({
+    module: "realtime.admin_dashboard",
+    topics: ["admin:users"],
+    enabled: Boolean(userId),
+    onEvent: () => void loadDetail(undefined, true),
+    onResync: () => void loadDetail(undefined, true),
+  });
+
+  useEventStream({
+    module: "realtime.admin_dashboard",
+    topics: ["admin:settings"],
+    onEvent: () => void loadPolicy(),
+    onResync: () => void loadPolicy(),
+  });
 
   const handleRoleChange = async (nextRole: UserRole) => {
     if (!detail || detail.role === nextRole) return;

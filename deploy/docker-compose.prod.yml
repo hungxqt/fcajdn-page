@@ -42,13 +42,13 @@ x-app: &app
 # The proxy has no route to postgres or mailpit.
 x-app-env: &app-env
   LOCO_ENV: production
-  HOST: ${HOST:-}
-  FRONTEND_URL: ${FRONTEND_URL:-}
+  HOST: ${HOST:?set HOST}
+  FRONTEND_URL: ${FRONTEND_URL:?set FRONTEND_URL}
   CONTACT_URL: ${CONTACT_URL:-https://www.facebook.com/groups/1829595901579920}
   LOG_LEVEL: ${LOG_LEVEL:-info}
-  CSRF_SECRET: ${CSRF_SECRET:-}
-  UNSUBSCRIBE_TOKEN_SECRET: ${UNSUBSCRIBE_TOKEN_SECRET:-}
-  MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+  CSRF_SECRET: ${CSRF_SECRET:?set CSRF_SECRET}
+  UNSUBSCRIBE_TOKEN_SECRET: ${UNSUBSCRIBE_TOKEN_SECRET:?set UNSUBSCRIBE_TOKEN_SECRET}
+  MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?set MFA_ENCRYPTION_KEY}
   CHATOPS_ENABLED: ${CHATOPS_ENABLED:-false}
   CHATOPS_ENCRYPTION_KEY: ${CHATOPS_ENCRYPTION_KEY:-}
   GOOGLE_OAUTH_ENABLED: ${GOOGLE_OAUTH_ENABLED:-false}
@@ -59,21 +59,21 @@ x-app-env: &app-env
   CORS_ENABLED: ${CORS_ENABLED:-false}
   CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
   # DATABASE_URL: least-privilege DML role. QUEUE_URL: the queue owner. TLS defaults to `require`.
-  DATABASE_URL: postgres://app_runtime:${APP_RUNTIME_PASSWORD:-}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
-  QUEUE_URL: postgres://app_queue:${APP_QUEUE_PASSWORD:-}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
-  MAILER_HOST: ${MAILER_HOST:-}
+  DATABASE_URL: postgres://app_runtime:${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+  QUEUE_URL: postgres://app_queue:${APP_QUEUE_PASSWORD:?set APP_QUEUE_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+  MAILER_HOST: ${MAILER_HOST:?set MAILER_HOST (your SMTP host)}
   MAILER_PORT: ${MAILER_PORT:-587}
   MAILER_TLS: ${MAILER_TLS:-starttls}
-  MAILER_USER: ${MAILER_USER:-}
-  MAILER_PASSWORD: ${MAILER_PASSWORD:-}
-  MAIL_FROM: ${MAIL_FROM:-}
-  MAIL_DOMAIN: ${MAIL_DOMAIN:-}
-  STORAGE_BUCKET: ${STORAGE_BUCKET:-}
-  STORAGE_REGION: ${STORAGE_REGION:-}
+  MAILER_USER: ${MAILER_USER:?set MAILER_USER}
+  MAILER_PASSWORD: ${MAILER_PASSWORD:?set MAILER_PASSWORD}
+  MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM}
+  MAIL_DOMAIN: ${MAIL_DOMAIN:?set MAIL_DOMAIN}
+  STORAGE_BUCKET: ${STORAGE_BUCKET:?set STORAGE_BUCKET}
+  STORAGE_REGION: ${STORAGE_REGION:?set STORAGE_REGION}
   STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-}
-  STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:-}
-  STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:-}
-  STORAGE_PUBLIC_ORIGIN: ${STORAGE_PUBLIC_ORIGIN:-}
+  STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:?set STORAGE_ACCESS_KEY_ID}
+  STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:?set STORAGE_SECRET_ACCESS_KEY}
+  STORAGE_PUBLIC_ORIGIN: ${STORAGE_PUBLIC_ORIGIN:?set STORAGE_PUBLIC_ORIGIN}
   STORAGE_MISSING_OBJECT_AS_404: ${STORAGE_MISSING_OBJECT_AS_404:-true}
   # Trust public CAs (AWS S3/R2) plus optional exported proxy cert for MinIO behind self-signed TLS.
   SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
@@ -104,11 +104,11 @@ services:
     cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER:-db_admin}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-event_platform}
-      APP_OWNER_PASSWORD: ${APP_OWNER_PASSWORD:-}
-      APP_RUNTIME_PASSWORD: ${APP_RUNTIME_PASSWORD:-}
-      APP_QUEUE_PASSWORD: ${APP_QUEUE_PASSWORD:-}
+      APP_OWNER_PASSWORD: ${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}
+      APP_RUNTIME_PASSWORD: ${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD}
+      APP_QUEUE_PASSWORD: ${APP_QUEUE_PASSWORD:?set APP_QUEUE_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -176,7 +176,7 @@ services:
       MC_CONFIG_DIR: /tmp/.mc
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${STORAGE_ACCESS_KEY_ID:-}}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${STORAGE_SECRET_ACCESS_KEY:-}}
-      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_CORS_ALLOW_ORIGIN:-${FRONTEND_URL:-}}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_CORS_ALLOW_ORIGIN:-${FRONTEND_URL}}
       MINIO_BROWSER: ${MINIO_BROWSER:-off}
     volumes:
       - miniodata:/data
@@ -234,11 +234,11 @@ services:
     environment:
       HOME: /tmp
       MC_CONFIG_DIR: /tmp/.mc
-      STORAGE_BUCKET: ${STORAGE_BUCKET:-}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:?set STORAGE_BUCKET}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${STORAGE_ACCESS_KEY_ID:-}}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${STORAGE_SECRET_ACCESS_KEY:-}}
-      MINIO_APP_USER: ${STORAGE_ACCESS_KEY_ID:-}
-      MINIO_APP_PASSWORD: ${STORAGE_SECRET_ACCESS_KEY:-}
+      MINIO_APP_USER: ${STORAGE_ACCESS_KEY_ID:?set STORAGE_ACCESS_KEY_ID}
+      MINIO_APP_PASSWORD: ${STORAGE_SECRET_ACCESS_KEY:?set STORAGE_SECRET_ACCESS_KEY}
     depends_on:
       minio: {condition: service_healthy}
 
@@ -257,7 +257,7 @@ services:
     environment:
       <<: *app-env
       # Only the owner role may run DDL.
-      DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:-}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+      DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
       # m20261120_123145_curated_registration_phase1 wipes the event domain and refuses to run on a
       # non-empty one unless this is exactly `yes`. Set it for that single release, after the backup.
       EVENT_DATA_WIPE_CONFIRM: ${EVENT_DATA_WIPE_CONFIRM:-}
@@ -279,7 +279,7 @@ services:
       PGHOST: ${DB_HOST:-postgres}
       PGPORT: ${DB_PORT:-5432}
       PGUSER: app_owner
-      PGPASSWORD: ${APP_OWNER_PASSWORD:-}
+      PGPASSWORD: ${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}
       PGDATABASE: ${POSTGRES_DB:-event_platform}
       PGSSLMODE: ${DB_SSLMODE:-require}
     depends_on:
@@ -296,7 +296,7 @@ services:
     command: ["doctor", "--environment", "production"]
     environment:
       <<: *app-env
-      DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:-}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+      DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
     depends_on:
       postgres: {condition: service_healthy}
       proxy-certs: {condition: service_completed_successfully}

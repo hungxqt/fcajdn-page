@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { AdminRealtimeSettingsSection } from "../../components/admin/AdminRealtimeSettingsSection";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import {
@@ -22,6 +23,7 @@ import {
   TableRow,
 } from "../../components/ui/shadcn/table";
 import { useAuth } from "../../context/AuthContext";
+import { useEventStream } from "../../hooks/useEventStream";
 import {
   ApiError,
   getAdminEmailOwnershipSettings,
@@ -74,44 +76,56 @@ export function AdminSettingsPage() {
   const mutationSeqRef = useRef(0);
   const inFlightRef = useRef(false);
   const activeControllerRef = useRef<AbortController | null>(null);
+  const settingsRef = useRef<AdminEmailOwnershipSettingsView | null>(null);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
-  const loadSettings = useCallback(async (externalSignal?: AbortSignal) => {
-    activeControllerRef.current?.abort();
-    const controller = new AbortController();
-    activeControllerRef.current = controller;
-    const onExternalAbort = () => controller.abort();
-    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-    const reqId = ++reqSeqRef.current;
-    const mutationAtStart = mutationSeqRef.current;
-    try {
-      await Promise.resolve();
-      if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
-      setLoading(true);
-      setLoadError(null);
-      const res = await getAdminEmailOwnershipSettings(controller.signal);
-      if (
-        controller.signal.aborted ||
-        reqId !== reqSeqRef.current ||
-        mutationAtStart !== mutationSeqRef.current
-      )
-        return;
-      setSettings(res);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (
-        !controller.signal.aborted &&
-        reqId === reqSeqRef.current &&
-        mutationAtStart === mutationSeqRef.current
-      )
-        setLoadError(getFriendlyErrorMessage(err));
-    } finally {
-      externalSignal?.removeEventListener("abort", onExternalAbort);
-      if (!controller.signal.aborted && reqId === reqSeqRef.current)
-        setLoading(false);
-      if (activeControllerRef.current === controller)
-        activeControllerRef.current = null;
-    }
-  }, []);
+  const loadSettings = useCallback(
+    async (externalSignal?: AbortSignal, options?: { silent?: boolean }) => {
+      activeControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeControllerRef.current = controller;
+      const onExternalAbort = () => controller.abort();
+      externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+      const reqId = ++reqSeqRef.current;
+      const mutationAtStart = mutationSeqRef.current;
+      const silent = Boolean(options?.silent && settingsRef.current !== null);
+      try {
+        await Promise.resolve();
+        if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
+        if (!silent) {
+          setLoading(true);
+          setLoadError(null);
+        }
+        const res = await getAdminEmailOwnershipSettings(controller.signal);
+        if (
+          controller.signal.aborted ||
+          reqId !== reqSeqRef.current ||
+          mutationAtStart !== mutationSeqRef.current
+        )
+          return;
+        setSettings(res);
+        setLoadError(null);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (
+          !controller.signal.aborted &&
+          reqId === reqSeqRef.current &&
+          mutationAtStart === mutationSeqRef.current &&
+          !silent
+        )
+          setLoadError(getFriendlyErrorMessage(err));
+      } finally {
+        externalSignal?.removeEventListener("abort", onExternalAbort);
+        if (!controller.signal.aborted && reqId === reqSeqRef.current && !silent)
+          setLoading(false);
+        if (activeControllerRef.current === controller)
+          activeControllerRef.current = null;
+      }
+    },
+    [],
+  );
   useEffect(() => {
     const controller = new AbortController();
     Promise.resolve().then(() => {
@@ -119,6 +133,13 @@ export function AdminSettingsPage() {
     });
     return () => controller.abort();
   }, [loadSettings]);
+
+  useEventStream({
+    module: "realtime.admin_dashboard",
+    topics: ["admin:settings"],
+    onEvent: () => void loadSettings(undefined, { silent: true }),
+    onResync: () => void loadSettings(undefined, { silent: true }),
+  });
 
   const handleToggle = async (key: EmailOwnershipPolicyKey) => {
     if (!settings || inFlightRef.current) return;
@@ -318,6 +339,8 @@ export function AdminSettingsPage() {
           </Button>
         </div>
       </Card>
+
+      <AdminRealtimeSettingsSection />
 
       {settings.recent_audits.length > 0 ? (
         <section className="ui-flex-col ui-gap-4">

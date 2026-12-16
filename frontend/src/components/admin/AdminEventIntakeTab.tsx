@@ -6,7 +6,9 @@ import { Badge, Card } from '../ui/Card';
 import { Checkbox } from '../ui/Checkbox';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { SelectField, TextInput } from '../ui/FormFields';
+import { useRealtimeDirtyNotice } from '../../hooks/useRealtimeDirtyNotice';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { RemoteUpdateNotice } from '../ui/RemoteUpdateNotice';
 import {
   getAdminEventIntakeQuestions,
   putAdminEventIntakeQuestions,
@@ -109,9 +111,14 @@ export function AdminEventIntakeTab({
   const editableStatus = eventStatus === 'draft' || eventStatus === 'published';
   const canEdit = isGlobalAdmin && editableStatus;
 
-  const loadQuestions = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+  const hasLoadedRef = useRef(false);
+
+  const loadQuestions = useCallback(async (silent = false) => {
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       const res = await getAdminEventIntakeQuestions(eventId);
       const nextDrafts = res.active.map(toDraft);
@@ -120,10 +127,11 @@ export function AdminEventIntakeTab({
       setBaselineSnapshot(serializeDrafts(nextDrafts));
       setArchived(res.archived);
       setFieldErrors({});
+      hasLoadedRef.current = true;
     } catch (err) {
-      setLoadError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [eventId]);
 
@@ -142,6 +150,19 @@ export function AdminEventIntakeTab({
     [drafts, baselineSnapshot],
   );
   const { dialog: unsavedDialog } = useUnsavedChangesGuard(canEdit && isDirty && !saving);
+
+  const {
+    hasRemoteUpdate: hasRemoteIntakeUpdate,
+    dismiss: dismissRemoteIntakeUpdate,
+    markSynced: markIntakeSynced,
+    syncNow: syncLatestIntake,
+  } = useRealtimeDirtyNotice({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:detail`],
+    enabled: Boolean(eventId),
+    isDirty: canEdit && isDirty && !saving,
+    onCleanUpdate: () => void loadQuestions(true),
+  });
 
   const handleAddQuestion = () => {
     if (!canEdit || drafts.length >= maxActive) return;
@@ -291,6 +312,7 @@ export function AdminEventIntakeTab({
       setBaselineSnapshot(serializeDrafts(nextDrafts));
       setArchived(updated.archived);
       setFieldErrors({});
+      markIntakeSynced();
       setSaveSuccess('Intake questions updated.');
       await onUpdated?.();
     } catch (err) {
@@ -322,6 +344,12 @@ export function AdminEventIntakeTab({
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6">
+      <RemoteUpdateNotice
+        visible={hasRemoteIntakeUpdate}
+        message="Event or intake questions were updated elsewhere. Your unsaved draft changes were preserved."
+        onSyncLatest={() => syncLatestIntake(() => loadQuestions(true))}
+        onDismiss={dismissRemoteIntakeUpdate}
+      />
       <Card compact>
         <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
           <div>

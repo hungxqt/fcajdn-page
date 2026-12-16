@@ -5,7 +5,7 @@
 //! - `POST /api/v1/admin/events/{event_id}/check-in/participations/{participation_id}`
 //! - `GET /api/v1/admin/events/{event_id}/check-ins/progress`
 
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 
 use loco_rs::prelude::{
     debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
@@ -24,12 +24,12 @@ use crate::{
     models::{
         event_check_ins::{
             AdmitReceipt, CheckInMethod, Model as CheckInModel, SyncCheckInItemInput,
-            CHECK_IN_DEFAULT_PAGE_SIZE,
+            SyncOutcomeKind, CHECK_IN_DEFAULT_PAGE_SIZE,
         },
         event_participations::ParticipationType,
         event_tickets::{normalize_ticket_id, parse_ticket_qr, MAX_CHECK_IN_SYNC_BATCH},
     },
-    services::http_rate_limit,
+    services::{analytics::CommunityImpactCache, http_rate_limit, realtime},
     views::{
         check_ins::{
             CheckInGuestsResponse, CheckInHistoryResponse, CheckInPackResponse,
@@ -188,6 +188,13 @@ async fn create(
     )
     .await?;
 
+    if receipt.outcome.is_new() {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+        realtime::notify_check_in_recorded(&ctx, event_pid, &[receipt.participant.id]);
+    }
+
     render_receipt(event_pid, started, &receipt)
 }
 
@@ -295,6 +302,12 @@ async fn admit_participation(
         participation_pid,
     )
     .await?;
+    if receipt.outcome.is_new() {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+        realtime::notify_check_in_recorded(&ctx, event_pid, &[receipt.participant.id]);
+    }
     render_receipt(event_pid, started, &receipt)
 }
 
@@ -438,6 +451,20 @@ async fn sync_batch(
         entries,
     )
     .await?;
+    if outcome.checked_in_count > 0 {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+        let mut user_ids: Vec<i64> = outcome
+            .results
+            .iter()
+            .filter(|r| r.outcome == SyncOutcomeKind::CheckedIn)
+            .filter_map(|r| r.receipt.as_ref().map(|rec| rec.participant.id))
+            .collect();
+        user_ids.sort_unstable();
+        user_ids.dedup();
+        realtime::notify_check_in_recorded(&ctx, event_pid, &user_ids);
+    }
     tracing::info!(
         event_id = %event_pid,
         checked_in_count = outcome.checked_in_count,

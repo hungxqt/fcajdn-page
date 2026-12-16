@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Download, FileText, Printer, Star } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -35,22 +36,32 @@ export function SpeakerFeedbackSummaryCard({
   const [exportError, setExportError] = useState<string | null>(null);
   const [downloadingFormat, setDownloadingFormat] = useState<'md' | 'pdf' | null>(null);
   const reqSeqRef = useRef(0);
+  const fetchedSummaryRef = useRef(fetchedSummary);
+  useEffect(() => {
+    fetchedSummaryRef.current = fetchedSummary;
+  }, [fetchedSummary]);
 
   const loadSummary = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       const reqId = ++reqSeqRef.current;
-      setLoading(true);
-      setError(null);
+      const skipSpinner = silent && fetchedSummaryRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const res = await getMySpeakerFeedbackSummary(submissionId, signal);
         if (signal?.aborted || reqId !== reqSeqRef.current) return;
         setFetchedSummary(res);
+        setError(null);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (signal?.aborted || reqId !== reqSeqRef.current) return;
-        setError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) {
+          setError(getFriendlyErrorMessage(err));
+        }
       } finally {
-        if (!signal?.aborted && reqId === reqSeqRef.current) {
+        if (!signal?.aborted && reqId === reqSeqRef.current && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -75,6 +86,24 @@ export function SpeakerFeedbackSummaryCard({
       : fetchedSummary?.submission_id === submissionId
         ? fetchedSummary
         : null;
+
+  const feedbackEventId = summary?.talk_context?.event_id ?? null;
+
+  useEventStream({
+    module: 'realtime.speaker_proposals',
+    topics: ['me:submissions'],
+    enabled: Boolean(submissionId && !hasInitialSummary),
+    onEvent: () => void loadSummary(undefined, true),
+    onResync: () => void loadSummary(undefined, true),
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: feedbackEventId ? [`event:${feedbackEventId}:feedback`] : [],
+    enabled: Boolean(feedbackEventId && !hasInitialSummary),
+    onEvent: () => void loadSummary(undefined, true),
+    onResync: () => void loadSummary(undefined, true),
+  });
 
   const handleDownload = async (format: 'md' | 'pdf') => {
     if (downloadingFormat) return;

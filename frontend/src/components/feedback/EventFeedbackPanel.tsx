@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Star } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
+import { useRealtimeDirtyNotice } from '../../hooks/useRealtimeDirtyNotice';
 import { Alert } from '../ui/Alert';
+import { RemoteUpdateNotice } from '../ui/RemoteUpdateNotice';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { LoadingState } from '../ui/Feedback';
@@ -90,6 +93,10 @@ export function EventFeedbackPanel({
   const [submittingSessionIds, setSubmittingSessionIds] = useState<Set<string>>(() => new Set());
   const submittingSessionRef = useRef<Set<string>>(new Set());
   const reqSeqRef = useRef(0);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   const syncFromServerState = useCallback((next: MyEventFeedbackStateView) => {
     setState(next);
@@ -113,10 +120,13 @@ export function EventFeedbackPanel({
   }, []);
 
   const loadMyFeedback = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       const reqId = ++reqSeqRef.current;
-      setLoading(true);
-      setLoadError(null);
+      const skipSpinner = silent && stateRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await apiFetch<MyEventFeedbackStateView>(
           `/api/v1/events/${encodeURIComponent(eventId)}/my-feedback`,
@@ -127,9 +137,11 @@ export function EventFeedbackPanel({
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (signal?.aborted || reqId !== reqSeqRef.current) return;
-        setLoadError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) {
+          setLoadError(getFriendlyErrorMessage(err));
+        }
       } finally {
-        if (!signal?.aborted && reqId === reqSeqRef.current) {
+        if (!signal?.aborted && reqId === reqSeqRef.current && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -147,28 +159,72 @@ export function EventFeedbackPanel({
     return () => controller.abort();
   }, [loadMyFeedback]);
 
-  useEffect(() => {
-    if (programItems !== undefined) return;
-    const controller = new AbortController();
-    Promise.resolve().then(async () => {
-      if (controller.signal.aborted) return;
+  const loadProgramSessions = useCallback(
+    async (signal?: AbortSignal) => {
+      if (programItems !== undefined) return;
       try {
         const res = await apiFetch<ListResponse<PublicProgramItemView>>(
           `/api/v1/events/${encodeURIComponent(eventId)}/program`,
           {
             query: { page: 1, page_size: 100 },
-            signal: controller.signal,
+            signal,
           },
         );
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted) {
           setFetchedSessions(res.data);
         }
       } catch {
         // Best-effort fallback when programItems prop is omitted.
       }
+    },
+    [eventId, programItems],
+  );
+
+  useEffect(() => {
+    if (programItems !== undefined) return;
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadProgramSessions(controller.signal);
+      }
     });
     return () => controller.abort();
-  }, [eventId, programItems]);
+  }, [programItems, loadProgramSessions]);
+
+  const isFeedbackDirty = useMemo(() => {
+    const baseOverallRating = state?.event_feedback?.overall_rating ?? null;
+    const baseOverallComment = state?.event_feedback?.comment ?? '';
+    if (overallRating !== baseOverallRating || overallComment !== baseOverallComment) {
+      return true;
+    }
+    return Object.entries(sessionDrafts).some(([subId, draft]) => {
+      const serverFb = state?.session_feedbacks?.[subId];
+      return (
+        draft.rating !== (serverFb?.rating ?? null) ||
+        draft.comment !== (serverFb?.comment ?? '')
+      );
+    });
+  }, [overallComment, overallRating, sessionDrafts, state]);
+
+  const {
+    hasRemoteUpdate: hasRemoteFeedbackUpdate,
+    dismiss: dismissRemoteFeedbackUpdate,
+    syncNow: syncLatestFeedback,
+  } = useRealtimeDirtyNotice({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:detail`, `event:${eventId}:feedback`],
+    enabled: Boolean(eventId),
+    isDirty: isFeedbackDirty,
+    onCleanUpdate: () => void loadMyFeedback(undefined, true),
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:schedule`],
+    enabled: Boolean(eventId) && programItems === undefined,
+    onEvent: () => void loadProgramSessions(),
+    onResync: () => void loadProgramSessions(),
+  });
 
   const sessions = programItems ?? fetchedSessions;
 
@@ -379,6 +435,12 @@ export function EventFeedbackPanel({
 
   return (
     <Card id="feedback">
+      <RemoteUpdateNotice
+        visible={hasRemoteFeedbackUpdate}
+        className="mb-4"
+        onSyncLatest={() => syncLatestFeedback(() => loadMyFeedback(undefined, true))}
+        onDismiss={dismissRemoteFeedbackUpdate}
+      />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="section-title mb-1">Event &amp; session feedback</h2>

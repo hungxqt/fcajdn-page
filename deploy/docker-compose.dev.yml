@@ -1,16 +1,30 @@
-# Development environment override for `deploy/docker-compose.prod.yml` (base).
-# Usage on the Dev host (/opt/fcajdn-page-dev) without any external `.env` file:
+# Standalone Development Compose stack (merged solely with `docker-compose.dev.secrets.yml`).
+# Does NOT depend on `deploy/docker-compose.prod.yml` so Production can keep strict `${VAR:?set ...}` guards
+# while Dev runs without any `.env` / `env_file:` on `/opt/fcajdn-page-dev`.
+#
+# Usage on the Dev host (/opt/fcajdn-page-dev):
 #   docker compose \
-#     -f deploy/docker-compose.prod.yml \
 #     -f deploy/docker-compose.dev.yml \
 #     -f docker-compose.dev.secrets.yml \
 #     up -d
-#
-# All non-secret Dev settings are declared directly below. Secrets (DB passwords,
-# CSRF/Unsubscribe/MFA keys, MinIO credentials) live solely in the server-only
-# `docker-compose.dev.secrets.yml` (chmod 600, gitignored, generated from GitHub
-# Environment `dev` Secrets during CD or initial setup). Never commit secrets here.
 name: event-platform-dev
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+x-dev-app: &dev-app
+  image: ${APP_IMAGE:-ghcr.io/hungxqt/fcajdn-page-dev:${IMAGE_TAG:-dev}}
+  restart: unless-stopped
+  logging: *logging
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ["/tmp"]
+  volumes:
+    - proxy_public_certs:/etc/ssl/proxy-certs:ro
 
 x-dev-app-env: &dev-app-env
   LOCO_ENV: production
@@ -55,103 +69,267 @@ x-dev-app-env: &dev-app-env
 
 services:
   postgres:
+    build: ./postgres
     image: event-platform-postgres:${DEV_INFRA_TAG:-dev}
+    restart: unless-stopped
+    logging: *logging
+    networks: [backend]
     mem_limit: 512m
     pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
     environment:
       POSTGRES_USER: db_admin
       POSTGRES_DB: event_platform_dev
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U db_admin -d event_platform_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
   mailpit:
-    profiles: !reset []
+    image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    restart: unless-stopped
+    logging: *logging
+    networks: [backend]
     mem_limit: 128m
     pids_limit: 128
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
       MP_SMTP_AUTH_ALLOW_INSECURE: "1"
-    ports: !override
+    ports:
       - "127.0.0.1:28025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   proxy-certs:
+    build: ./nginx
     image: event-platform-proxy:${DEV_INFRA_TAG:-dev}
+    restart: "no"
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp"]
+    entrypoint: ["/docker-entrypoint.d/40-selfsigned-cert.sh"]
     environment:
       PROXY_EXPORT_PUBLIC_CERT: "true"
       PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
+      PROXY_TLS_DAYS: ${PROXY_TLS_DAYS:-30}
+      PROXY_TLS_RENEW_BEFORE_DAYS: ${PROXY_TLS_RENEW_BEFORE_DAYS:-7}
+    volumes:
+      - proxy_certs:/etc/nginx/certs
+      - proxy_public_certs:/etc/nginx/public-certs
 
   minio:
-    profiles: !reset []
+    image: cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e
+    restart: unless-stopped
+    logging: *logging
+    networks: [backend]
     mem_limit: 256m
     pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    command: ["server", "/data", "--console-address", ":9001"]
     environment:
       HOME: /tmp
       MC_CONFIG_DIR: /tmp/.mc
       MINIO_API_CORS_ALLOW_ORIGIN: https://dev-page.awsfcaj.tech
       MINIO_BROWSER: "off"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
   minio-init:
-    profiles: !reset []
+    image: cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e
+    restart: "no"
+    logging: *logging
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing "local/$${STORAGE_BUCKET}"
+        mc anonymous set none "local/$${STORAGE_BUCKET}"
+        mc version enable "local/$${STORAGE_BUCKET}"
+        if [ "$${MINIO_APP_USER}" != "$${MINIO_ROOT_USER}" ]; then
+          cat > /tmp/app-policy.json <<EOF
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["s3:ListBucket"],
+              "Resource": ["arn:aws:s3:::$${STORAGE_BUCKET}"]
+            },
+            {
+              "Effect": "Allow",
+              "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+              "Resource": [
+                "arn:aws:s3:::$${STORAGE_BUCKET}/submission-files/*",
+                "arn:aws:s3:::$${STORAGE_BUCKET}/avatars/*",
+                "arn:aws:s3:::$${STORAGE_BUCKET}/event-banners/*",
+                "arn:aws:s3:::$${STORAGE_BUCKET}/event-photos/*",
+                "arn:aws:s3:::$${STORAGE_BUCKET}/sponsor-logos/*"
+              ]
+            }
+          ]
+        }
+        EOF
+          mc admin user add local "$${MINIO_APP_USER}" "$${MINIO_APP_PASSWORD}"
+          mc admin policy create local event-platform-slides-rw /tmp/app-policy.json
+          mc admin policy attach local event-platform-slides-rw --user "$${MINIO_APP_USER}"
+        fi
     environment:
       HOME: /tmp
       MC_CONFIG_DIR: /tmp/.mc
       STORAGE_BUCKET: event-platform-dev-slides
+    depends_on:
+      minio: {condition: service_healthy}
 
   migrate:
-    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
-    build: !reset null
+    <<: *dev-app
+    restart: "no"
+    networks: [backend]
     mem_limit: 256m
     pids_limit: 256
+    command: ["db", "migrate"]
     environment:
       <<: *dev-app-env
       EVENT_DATA_WIPE_CONFIRM: ""
       RUST_LOG: ""
+    depends_on:
+      postgres: {condition: service_healthy}
 
   db-grants:
     image: event-platform-postgres:${DEV_INFRA_TAG:-dev}
+    restart: "no"
+    logging: *logging
+    networks: [backend]
+    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/opt/harden.sql"]
     environment:
       PGHOST: postgres
       PGPORT: "5432"
       PGUSER: app_owner
       PGDATABASE: event_platform_dev
       PGSSLMODE: require
+    depends_on:
+      migrate: {condition: service_completed_successfully}
 
   doctor:
-    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    <<: *dev-app
+    profiles: ["tools"]
+    restart: "no"
+    networks: [backend]
+    command: ["doctor", "--environment", "production"]
     environment:
       <<: *dev-app-env
+    depends_on:
+      postgres: {condition: service_healthy}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
 
   api:
-    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    <<: *dev-app
+    networks: [edge, backend]
     mem_limit: 512m
     pids_limit: 1024
+    command: ["start", "--no-banner"]
     environment:
       <<: *dev-app-env
       BINDING: 0.0.0.0
       PORT: "5150"
       QUEUE_MAX_CONNECTIONS: "2"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5150 && printf 'GET /_readiness HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    depends_on:
+      db-grants: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy, required: false}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
 
   worker:
-    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    <<: *dev-app
+    networks: [backend]
     mem_limit: 256m
     pids_limit: 512
+    command: ["start", "--worker", "--no-banner"]
+    stop_grace_period: 30s
     environment:
       <<: *dev-app-env
       DB_MAX_CONNECTIONS: "5"
       QUEUE_MAX_CONNECTIONS: "3"
       QUEUE_NUM_WORKERS: "1"
+    deploy:
+      replicas: 1
+    depends_on:
+      db-grants: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy, required: false}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
 
   scheduler:
-    image: tqhung0105/fcajdn-page:${IMAGE_TAG:-dev}
+    <<: *dev-app
+    networks: [backend]
     mem_limit: 128m
     pids_limit: 256
+    command: ["scheduler"]
+    stop_grace_period: 30s
     environment:
       <<: *dev-app-env
       DB_MAX_CONNECTIONS: "2"
       QUEUE_MAX_CONNECTIONS: "2"
+    deploy:
+      replicas: 1
+    depends_on:
+      db-grants: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy, required: false}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
 
   proxy:
+    build: ./nginx
     image: event-platform-proxy:${DEV_INFRA_TAG:-dev}
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      backend:
+        aliases:
+          - dev-page.awsfcaj.tech
+      edge:
     mem_limit: 128m
     pids_limit: 256
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /run
+      - /etc/nginx/conf.d
+    volumes:
+      - proxy_certs:/etc/nginx/certs:ro
     environment:
       PROXY_ROLE: app
       PROXY_HTTPS_PORT: "443"
@@ -174,23 +352,61 @@ services:
       PROXY_MINIO_SERVER_NAME: ""
       PROXY_MINIO_PATH_BUCKET: event-platform-dev-slides
       PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
-    networks:
-      backend:
-        aliases:
-          - dev-page.awsfcaj.tech
-      edge:
-    ports: !override
+      PROXY_TLS_DAYS: ${PROXY_TLS_DAYS:-30}
+      PROXY_TLS_RENEW_BEFORE_DAYS: ${PROXY_TLS_RENEW_BEFORE_DAYS:-7}
+      PROXY_REAL_IP_FROM: ${PROXY_REAL_IP_FROM:-}
+      PROXY_REAL_IP_HEADER: ${PROXY_REAL_IP_HEADER:-CF-Connecting-IP}
+    ports:
       - "127.0.0.1:18443:443"
       - "127.0.0.1:18080:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --no-check-certificate https://127.0.0.1/_readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      api: {condition: service_healthy}
+      proxy-certs: {condition: service_completed_successfully}
 
   minio-proxy:
     image: event-platform-proxy:${DEV_INFRA_TAG:-dev}
-    profiles: !reset []
+    restart: unless-stopped
+    logging: *logging
+    networks: [edge, backend]
     mem_limit: 64m
     pids_limit: 128
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /run
+      - /etc/nginx/conf.d
+    volumes:
+      - proxy_certs:/etc/nginx/certs:ro
     environment:
       PROXY_ROLE: minio-proxy
       PROXY_RESOLVER: 127.0.0.11
       PROXY_TLS_SAN: DNS:dev-page.awsfcaj.tech,DNS:localhost,DNS:minio-proxy,IP:127.0.0.1
-    ports: !override
+    ports:
       - "127.0.0.1:19443:9443"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --no-check-certificate https://127.0.0.1:9443/_proxy_health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully}
+
+networks:
+  edge: {}
+  backend: {}
+
+volumes:
+  pgdata: {}
+  miniodata: {}
+  proxy_certs: {}
+  proxy_public_certs: {}

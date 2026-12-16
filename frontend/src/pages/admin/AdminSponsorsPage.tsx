@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -56,6 +57,7 @@ import {
   uploadSponsorLogo,
 } from '@/lib/sponsorsApi';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
+import { useEventStream } from '@/hooks/useEventStream';
 import { countChars, toSafeHttpsHref, validateOptionalHttpsUrl } from '@/lib/validation';
 import type {
   AdminSponsorView,
@@ -138,9 +140,10 @@ export function AdminSponsorsPage() {
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace });
   }, [searchParams, setSearchParams]);
   const setPage = (value: number) => updateParam('page', value > 1 ? String(value) : '');
-  const applySearch = useCallback(() => {
-    if (queryText.trim() !== query) updateParam('q', queryText.trim());
-  }, [queryText, query, updateParam]);
+  const searchTerm = queryText.trim();
+  const applySearch = () => {
+    if (searchTerm !== query) updateParam('q', searchTerm);
+  };
   const clearFilters = () => {
     setQueryText('');
     const next = new URLSearchParams(searchParams);
@@ -148,9 +151,10 @@ export function AdminSponsorsPage() {
     setSearchParams(next);
   };
   useEffect(() => {
-    const timer = window.setTimeout(applySearch, 300);
+    if (searchTerm === query) return;
+    const timer = window.setTimeout(() => updateParam('q', searchTerm), 300);
     return () => window.clearTimeout(timer);
-  }, [applySearch]);
+  }, [query, searchTerm, updateParam]);
 
   const [storedCatalog, setCatalog] = useState<ListResponse<AdminSponsorView> | null>(null);
   const [loadedKeys, setLoadedKeys] = useState<{ requestKey: string; filterKey: string } | null>(null);
@@ -187,12 +191,24 @@ export function AdminSponsorsPage() {
   const [archiveTarget, setArchiveTarget] = useState<AdminSponsorView | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
 
-  const loadCatalog = useCallback(
-    async (signal: AbortSignal) => {
-      await Promise.resolve();
+  const [streamRevision, setStreamRevision] = useState(0);
+  const activeCatalogRequest = useRef<AbortController | null>(null);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([requestKey, refreshKey]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    activeCatalogRequest.current = controller;
+    const { signal } = controller;
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
+
+    void Promise.resolve().then(async () => {
       if (signal.aborted) return;
-      setLoading(true);
-      setFailure(null);
+      if (!silent) {
+        setLoading(true);
+        setFailure(null);
+      }
       try {
         const res = await listAdminSponsors(
           {
@@ -213,32 +229,39 @@ export function AdminSponsorsPage() {
           updateParam('page', lastPage > 1 ? String(lastPage) : '', true);
           return;
         }
+        loadedRequest.current = loadKey;
         setLoadedKeys({ requestKey, filterKey });
         setCatalog(res);
+        setFailure(null);
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError') && !signal.aborted) {
+        if (!signal.aborted && !silent && !(err instanceof DOMException && err.name === 'AbortError')) {
           setFailure({ key: requestKey, message: getSponsorFriendlyErrorMessage(err) });
         }
       } finally {
-        if (!signal.aborted) {
-          setLoading(false);
-        }
-      }
-    },
-    [query, statusFilter, partnerFilter, page, requestKey, filterKey, updateParam],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void loadCatalog(controller.signal);
+        if (!signal.aborted && !silent) setLoading(false);
+        if (activeCatalogRequest.current === controller) activeCatalogRequest.current = null;
       }
     });
-    return () => controller.abort();
-  }, [loadCatalog, refreshKey]);
+
+    return () => {
+      controller.abort();
+      if (activeCatalogRequest.current === controller) activeCatalogRequest.current = null;
+    };
+  }, [query, statusFilter, partnerFilter, page, requestKey, filterKey, updateParam, loadKey, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['public:sponsors'],
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
+  });
 
   const upsertCatalogItem = (updated: AdminSponsorView) => {
+    if (activeCatalogRequest.current) {
+      activeCatalogRequest.current.abort();
+      reloadFromStream();
+    }
     setCatalog((prev) => {
       if (!prev) return prev;
       const exists = prev.data.some((item) => item.id === updated.id);

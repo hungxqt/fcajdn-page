@@ -7,15 +7,16 @@ Hệ thống chạy đồng thời **Production** (`https://dn.awsfcaj.tech`) v�
 - **Production:** Compose project `event-platform-prod` tại `/opt/fcajdn-page`
 - **Development:** Compose project `event-platform-dev` tại `/opt/fcajdn-page-dev`
 
-Cả hai môi trường chia sẻ cùng `Dockerfile`, `LOCO_ENV=production`, Docker Engine, Tailscale và Cloudflare Tunnel hiện tại trên host, nhưng **tuyệt đối tách rời**:
+Cả hai môi trường chia sẻ cùng `Dockerfile`, `LOCO_ENV=production`, Tailscale và Cloudflare Tunnel hiện tại trên host, nhưng **tuyệt đối tách rời cả ở tầng Docker daemon lẫn OS user**:
 
-1. **Thư mục vận hành & file cấu hình**: `/opt/fcajdn-page/` vs `/opt/fcajdn-page-dev/`.
-2. **Docker Compose project & bridge network**: Docker Compose tự gắn prefix theo `name:` (`event-platform-prod_*` và `event-platform-dev_*`).
-3. **Dữ liệu PostgreSQL & MinIO**: database, volume Postgres (`pg_data`), volume MinIO (`minio_data`), thông tin đăng nhập DB và khóa S3/MinIO độc lập hoàn toàn.
-4. **Cấu hình inline Docker Compose — không dùng `.env`**: toàn bộ biến môi trường và secrets được khai báo trong thuộc tính `environment` của Compose (trên Dev chia thành override phi-secret [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml) kết hợp cùng file `docker-compose.dev.secrets.yml` quyền `0600` chỉ nằm trên VM).
-5. **Xác thực Dev không dùng Google OAuth**: `GOOGLE_OAUTH_ENABLED="false"` trên Dev; đăng nhập qua tài khoản nội bộ được cấp riêng.
-6. **Email cô lập**: Dev định tuyến SMTP về **Mailpit** (`mailpit:1025`, Web UI chỉ mở loopback `127.0.0.1:28025`), không gửi email thật; Production giữ **Brevo**.
-7. **Port mapping không xung đột**: chỉ bind các port Dev trên `127.0.0.1` ở dải `18080/18443/19443/28025` để không chạm `80/443/9443` của Production.
+1. **Tách user & Docker daemon**: Production chạy với runner và Docker daemon hệ thống hiện có; Development chạy dưới user không đặc quyền `devci` kèm **Docker Rootless** riêng biệt (`DOCKER_HOST=unix:///run/user/<DEV_UID>/docker.sock`) và giới hạn tài nguyên cgroup v2 (`user-<DEV_UID>.slice`).
+2. **Thư mục vận hành & file cấu hình**: `/opt/fcajdn-page/` (Production) vs `/opt/fcajdn-page-dev/` (chế độ `0750`, thuộc riêng `devci`, chứa `.deploy-state/` mode `0700`).
+3. **Docker Compose project & bridge network**: file [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml) đứng độc lập (`name: event-platform-dev`) tách khỏi [deploy/docker-compose.prod.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.prod.yml) (`name: event-platform-prod`, giữ nguyên kiểm tra biến bắt buộc `${VAR:?...}`).
+4. **Dữ liệu PostgreSQL & MinIO**: database, volume Postgres (`pg_data`), volume MinIO (`minio_data`), thông tin đăng nhập DB và khóa S3/MinIO độc lập hoàn toàn.
+5. **Cấu hình inline Docker Compose — không dùng `.env`**: toàn bộ biến môi trường và secrets được khai báo trong thuộc tính `environment` của Compose (trên Dev gồm [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml) kết hợp cùng file `docker-compose.dev.secrets.yml` quyền `0600` chỉ nằm trên VM).
+6. **Xác thực Dev không dùng Google OAuth**: `GOOGLE_OAUTH_ENABLED="false"` trên Dev; đăng nhập qua tài khoản nội bộ được cấp riêng.
+7. **Email cô lập**: Dev định tuyến SMTP về **Mailpit** (`mailpit:1025`, Web UI chỉ mở loopback `127.0.0.1:28025`), không gửi email thật; Production giữ **Brevo**.
+8. **Port mapping không xung đột**: chỉ bind các port Dev trên `127.0.0.1` ở dải `18080/18443/19443/28025` để không chạm `80/443/9443` của Production.
 
 ---
 
@@ -25,21 +26,21 @@ Cả hai môi trường chia sẻ cùng `Dockerfile`, `LOCO_ENV=production`, Doc
 flowchart TB
     Internet["Người dùng / Nhóm kiểm thử"] --> CF["Cloudflare Edge + Cloudflare Tunnel (hạ tầng hiện có)"]
 
-    subgraph VM["Host VM 100.74.1.52 (Ubuntu 24.04.5 LTS - Shared Docker Engine + flock lock)"]
+    subgraph VM["Host VM 100.74.1.52 (Ubuntu 24.04.5 LTS - Tách rời Docker Engine)"]
         CF -->|"dn.awsfcaj.tech -> 127.0.0.1:443 / 80"| PROD_PROXY
-        CF -->|"dev-page.awsfcaj.tech -> 127.0.0.1:18443 (out-of-scope chưa cắt nối sẵn)"| DEV_PROXY
+        CF -->|"dev-page.awsfcaj.tech -> 127.0.0.1:18443"| DEV_PROXY
 
-        subgraph PROD["Compose project: event-platform-prod (/opt/fcajdn-page)"]
+        subgraph PROD["Production: Rootful Docker Daemon + /opt/fcajdn-page"]
             PROD_PROXY["proxy (80, 443)"] --> PROD_API["api"]
             PROD_MPXY["minio-proxy (9443)"] --> PROD_MINIO["minio (tùy provider s3/minio)"]
             PROD_API --> PROD_PG[("postgres prod volume")]
             PROD_WRK["worker"] --> PROD_PG
             PROD_WRK -->|"SMTP TLS (Brevo)"| BREVO["Brevo SMTP"]
             PROD_SCH["scheduler"] --> PROD_PG
-            PROD_STATE[".deploy-state/production.json"]
+            PROD_STATE[".deploy-state/production.json (0600)"]
         end
 
-        subgraph DEV["Compose project: event-platform-dev (/opt/fcajdn-page-dev)"]
+        subgraph DEV["Development: User devci + Docker Rootless (cgroup slice) + /opt/fcajdn-page-dev"]
             DEV_PROXY["proxy (127.0.0.1:18080, 127.0.0.1:18443)"] --> DEV_API["api (512M)"]
             DEV_MPXY["minio-proxy (127.0.0.1:19443)"] --> DEV_MINIO["minio (256M, bucket: event-platform-dev-slides)"]
             DEV_API --> DEV_PG[("postgres dev volume event_platform_dev")]
@@ -48,7 +49,7 @@ flowchart TB
             DEV_WRK --> DEV_MINIO
             DEV_WRK -->|"SMTP nội bộ port 1025"| DEV_MAILPIT["mailpit (128M, UI: 127.0.0.1:28025)"]
             DEV_SCH["scheduler (128M)"] --> DEV_PG
-            DEV_STATE[".deploy-state/dev.json + releases/"]
+            DEV_STATE[".deploy-state/dev.json (0600)"]
         end
     end
 ```
@@ -90,9 +91,9 @@ Với VM còn ~4.8 GiB RAM trống:
 
 | Tài liệu | Nội dung chính |
 |---|---|
-| [docs/CI_CD_PIPELINE.md](file:///C:/cmd-folder/fcajdn-page/docs/CI_CD_PIPELINE.md) | Kiến trúc CI/CD tổng thể, `ci.yaml`, `reusable-deploy.yml`, promotion & cleanup chéo |
-| [development-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/development-guide.md) | Cấu hình & vận hành Dev stack, Mailpit, MinIO, cấp phát tài khoản không có OAuth |
-| [production-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/production-guide.md) | Vận hành Production, nâng cấp có bảo vệ, promote image từ Dev |
+| [docs/CI_CD_PIPELINE.md](file:///C:/cmd-folder/fcajdn-page/docs/CI_CD_PIPELINE.md) | Kiến trúc CI/CD tổng thể, `ci.yaml`, `reusable-deploy.yml`, tách tag/cache & cô lập môi trường |
+| [development-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/development-guide.md) | Cấu hình & vận hành Dev stack (Docker Rootless `devci`), Mailpit, MinIO, cấp phát tài khoản không có OAuth |
+| [production-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/production-guide.md) | Vận hành Production, nâng cấp có bảo vệ, quy trình release qua `develop -> main` |
 | [deployment-and-rollback-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/deployment-and-rollback-guide.md) | Quy trình deploy, rollback app + DB, quản lý runner & xử lý sự cố |
 | [backup-and-restore-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/backup-and-restore-guide.md) | Chiến lược sao lưu & khôi phục Postgres + MinIO không cần `.env` |
 | [env-vars-reference.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/env-vars-reference.md) | Ma trận đầy đủ biến môi trường, secrets & GitHub variables |

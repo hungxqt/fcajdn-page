@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bell, CheckCheck } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { useEventStream } from '@/hooks/useEventStream';
 import {
   listMyNotifications,
   markAllNotificationsRead,
@@ -84,6 +85,18 @@ export function NotificationBell() {
     window.addEventListener(NOTIFICATIONS_SYNC_EVENT, handler);
     return () => window.removeEventListener(NOTIFICATIONS_SYNC_EVENT, handler);
   }, [loadPreview, open]);
+
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: ['me:notifications'],
+    enabled: Boolean(user),
+    onEvent: () => {
+      void loadPreview();
+    },
+    onResync: () => {
+      void loadPreview();
+    },
+  });
 
   if (!user) return null;
 

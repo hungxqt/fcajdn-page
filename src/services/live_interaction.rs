@@ -1,5 +1,7 @@
 //! Live reaction streams & ephemeral PostgreSQL presence service (`Finding 42`).
 
+use std::time::Duration;
+
 use loco_rs::app::AppContext;
 use sea_orm::EntityTrait;
 use uuid::Uuid;
@@ -13,6 +15,7 @@ use crate::{
         event_reactions::{self, validate_reaction_kind, REACTION_KINDS},
         events::{self, EventStatus},
     },
+    services::realtime::{self, EventAudience, RealtimeModule},
     settings::AppSettings,
     views::{
         common::rfc3339,
@@ -130,6 +133,14 @@ pub async fn post_reaction(
     }
 
     event_reactions::Model::insert_reaction(&ctx.db, event.id, actor.id, kind).await?;
+    realtime::publish_event_throttled(
+        ctx,
+        RealtimeModule::LiveQa,
+        pid,
+        format!("event:{pid}:live"),
+        EventAudience::Public,
+        Duration::from_secs(1),
+    );
     get_reactions(
         ctx,
         Some(actor),
@@ -187,5 +198,13 @@ pub async fn heartbeat_presence(
         is_typing && surface == "qa",
     )
     .await?;
+    realtime::publish_event_throttled(
+        ctx,
+        RealtimeModule::LiveQa,
+        pid,
+        format!("event:{pid}:live"),
+        EventAudience::Public,
+        Duration::from_secs(1),
+    );
     get_presence(ctx, Some(actor), event_pid_raw).await
 }

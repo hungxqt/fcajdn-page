@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { useEventStream } from '@/hooks/useEventStream';
 import { apiFetch } from '@/lib/api';
 import type { EventView } from '@/types/api';
 import { cn } from '@/lib/utils';
@@ -10,7 +11,7 @@ export function EventSubNav({ eventId }: { eventId: string }) {
   const currentKey = getEventSubNavKey(pathname);
   if (currentKey === 'event-details') return null;
 
-  return <EventPageLinks eventId={eventId} currentKey={currentKey} search={search} />;
+  return <EventPageLinks key={eventId} eventId={eventId} currentKey={currentKey} search={search} />;
 }
 
 function EventPageLinks({ eventId, currentKey, search }: {
@@ -21,19 +22,42 @@ function EventPageLinks({ eventId, currentKey, search }: {
   const [title, setTitle] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
 
-  useEffect(() => {
+  const titleLoad = useRef<AbortController | null>(null);
+  const active = useRef(false);
+
+  const loadTitle = useCallback(() => {
+    if (!active.current) return;
+    titleLoad.current?.abort();
     const controller = new AbortController();
+    titleLoad.current = controller;
+    const { signal } = controller;
 
-    apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
-      signal: controller.signal,
-    })
-      .then((event) => setTitle(event.title))
+    apiFetch<EventView>('/api/v1/events/' + encodeURIComponent(eventId), { signal })
+      .then((event) => {
+        if (signal.aborted) return;
+        setTitle(event.title);
+        setLoadError(false);
+      })
       .catch(() => {
-        if (!controller.signal.aborted) setLoadError(true);
+        if (!signal.aborted) setLoadError(true);
       });
-
-    return () => controller.abort();
   }, [eventId]);
+
+  useLayoutEffect(() => {
+    active.current = true;
+    loadTitle();
+    return () => {
+      active.current = false;
+      titleLoad.current?.abort();
+    };
+  }, [loadTitle]);
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: ['event:' + eventId + ':detail'],
+    onEvent: loadTitle,
+    onResync: loadTitle,
+  });
 
   const items = [
     { key: 'event-details', label: 'Event details', path: `/admin/events/${encodeURIComponent(eventId)}` },

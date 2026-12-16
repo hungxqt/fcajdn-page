@@ -40,6 +40,7 @@ use crate::{
     services::{
         avatar_codec::{normalize_image, read_single_avatar_part, ImageDecodeSpec},
         begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
         submission_files::{classify_storage_error, StorageFailureKind},
     },
     settings::AppSettings,
@@ -446,6 +447,13 @@ pub async fn upload_logo(
     .await?;
 
     tx2.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:sponsors",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok((updated_sponsor, active_logo))
 }
 
@@ -519,6 +527,13 @@ pub async fn delete_logo(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:sponsors",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(updated_sponsor)
 }
 

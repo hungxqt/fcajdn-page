@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   ArrowLeft,
   ArrowRight,
@@ -67,6 +68,10 @@ export function AdminEventPhotosTab({ event }: AdminEventPhotosTabProps) {
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [updatingCoverId, setUpdatingCoverId] = useState<string | null>(null);
+  const overviewRef = useRef(overview);
+  useEffect(() => {
+    overviewRef.current = overview;
+  }, [overview]);
 
   const syncAlbumForm = (view: AdminEventPhotosOverviewView) => {
     setVisibility((view.album.visibility as AlbumVisibility) || 'hidden');
@@ -75,20 +80,26 @@ export function AdminEventPhotosTab({ event }: AdminEventPhotosTabProps) {
   };
 
   const loadOverview = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && overviewRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await getAdminEventPhotos(event.id, signal);
         if (signal?.aborted) return;
         setOverview(res);
-        syncAlbumForm(res);
+        setLoadError(null);
+        if (!silent) {
+          syncAlbumForm(res);
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (signal?.aborted) return;
-        setLoadError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -105,6 +116,13 @@ export function AdminEventPhotosTab({ event }: AdminEventPhotosTabProps) {
     });
     return () => controller.abort();
   }, [loadOverview]);
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: [`event:${event.id}:photos`],
+    onEvent: () => void loadOverview(undefined, true),
+    onResync: () => void loadOverview(undefined, true),
+  });
 
   const handleSaveAlbum = async (e: FormEvent) => {
     e.preventDefault();

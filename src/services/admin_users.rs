@@ -27,7 +27,10 @@ use crate::{
         },
         user_avatars as user_avatars_model, user_totp_credentials,
     },
-    services::{begin_locking_tx, email_ownership_policies, fetch_page, identity},
+    services::{
+        begin_locking_tx, email_ownership_policies, fetch_page, identity,
+        realtime::{self, ControlSignal, EventAudience, RealtimeModule},
+    },
     views::admin::VerificationAuditView,
 };
 
@@ -486,6 +489,14 @@ pub async fn suspend_with_avatar(
     .await?;
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:users",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
+    realtime::publish_control(ctx, ControlSignal::InvalidateUser(updated.id));
     tracing::info!(
         actor_pid = %fresh_actor.pid,
         target_pid = %updated.pid,
@@ -571,6 +582,14 @@ pub async fn reactivate_with_reason_and_avatar(
     .await?;
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:users",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
+    realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(updated.id));
     tracing::info!(actor_pid = %fresh_actor.pid, target_pid = %updated.pid, "user_reactivated");
     Ok((updated, avatar))
 }
@@ -737,6 +756,14 @@ pub async fn change_role_with_avatar(
     .await?;
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:users",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
+    realtime::publish_control(ctx, ControlSignal::InvalidateUser(updated.id));
     tracing::info!(
         actor_pid = %fresh_actor.pid,
         target_pid = %updated.pid,
@@ -780,5 +807,16 @@ pub async fn verify_account(
 ) -> Result<identity::ManualVerifyResult, AppError> {
     require_admin(actor)?;
     let pid = parse_pid(user_pid)?;
-    identity::verify_account_manual(ctx, actor, actor_tv, pid, reason).await
+    let result = identity::verify_account_manual(ctx, actor, actor_tv, pid, reason).await?;
+    if result.changed {
+        realtime::publish(
+            ctx,
+            RealtimeModule::AdminDashboard,
+            "admin:users",
+            EventAudience::AdminOnly,
+        );
+        realtime::notify_audit_logged(ctx);
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(result.user.id));
+    }
+    Ok(result)
 }

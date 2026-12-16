@@ -1,5 +1,5 @@
 import { BarChart3, RefreshCw, WifiOff } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { fetchPublicEventPolls } from '../../lib/livePollsApi';
 import { useConditionalPoll } from '../../lib/polling';
 import type { EventPollsListView, PublicEventPollView } from '../../types/generated';
@@ -7,6 +7,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
+import { LiveStatusBadge } from '../ui/LiveStatusBadge';
 import { LivePollCard } from './LivePollCard';
 
 export interface LivePollsPanelProps {
@@ -62,6 +63,15 @@ export function LivePollsPanel({
     [],
   );
 
+  const realtimeConfig = useMemo(
+    () => ({
+      module: 'realtime.live_qa' as const,
+      topics: [`event:${eventId}:polls`],
+      fallbackOnlyWhenRealtimeEnabled: true,
+    }),
+    [eventId],
+  );
+
   const {
     data,
     loading,
@@ -79,6 +89,7 @@ export function LivePollsPanel({
     externalVisible: isCompleted ? true : externalVisible,
     resetKey: eventId,
     onData: handlePollSnapshot,
+    realtime: realtimeConfig,
   });
 
   const handleVoteRecorded = (updatedPoll: PublicEventPollView, message: string) => {
@@ -119,6 +130,9 @@ export function LivePollsPanel({
             <BarChart3 className="size-5" aria-hidden="true" />
             {isCompleted ? `Event polls & quizzes (${polls.length})` : `Live polls & quizzes (${polls.length})`}
           </h2>
+          {!isCompleted ? (
+            <LiveStatusBadge module="realtime.live_qa" showWhenPaused={false} />
+          ) : null}
           {openCount > 0 ? <Badge tone="ink">{openCount} open now</Badge> : null}
         </div>
         {!isCompleted ? (

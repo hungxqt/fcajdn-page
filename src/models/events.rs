@@ -477,6 +477,7 @@ pub struct OrphanedSubmissionFileObject {
 pub struct CompletedEventsOutcome {
     pub completed_count: u64,
     pub outbox_event_ids: Vec<i64>,
+    pub completed_event_pids: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -1358,6 +1359,7 @@ impl Model {
         }
 
         let transitioned_ids: Vec<i64> = transitioned.iter().map(|(id, _)| *id).collect();
+        let completed_event_pids: Vec<Uuid> = transitioned.iter().map(|(_, pid)| *pid).collect();
         crate::models::community_topic_requests::Model::archive_for_completed_events(
             &tx,
             &transitioned_ids,
@@ -1383,6 +1385,7 @@ impl Model {
         Ok(CompletedEventsOutcome {
             completed_count,
             outbox_event_ids,
+            completed_event_pids,
         })
     }
 

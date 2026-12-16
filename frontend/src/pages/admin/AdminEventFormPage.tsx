@@ -1,6 +1,7 @@
 import { ChevronDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { RemoteUpdateNotice } from "../../components/ui/RemoteUpdateNotice";
 import { Card } from "../../components/ui/Card";
 import { Checkbox } from "../../components/ui/Checkbox";
 import { MarkdownEditorField } from "../../components/ui/MarkdownEditorField";
@@ -23,6 +24,7 @@ import {
 } from "../../lib/format";
 import { countChars } from "../../lib/validation";
 import { useDocumentTitle } from "../../lib/useDocumentTitle";
+import { useRealtimeDirtyNotice } from "../../hooks/useRealtimeDirtyNotice";
 import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChangesGuard";
 import type {
   AdminEventView,
@@ -132,6 +134,10 @@ function OptionalEventFields({
 
 export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const { eventId } = useParams<{ eventId: string }>();
+  return <AdminEventForm key={mode + ":" + eventId} mode={mode} eventId={eventId} />;
+}
+
+function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: string }) {
   const navigate = useNavigate();
   const formRef = useRef<HTMLFormElement | null>(null);
   const focusErrorsOnCommit = useRef(false);
@@ -150,6 +156,12 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   );
   const [loading, setLoading] = useState(mode === "edit");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [deferredRemoteUpdate, setDeferredRemoteUpdate] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const activeForm = useRef(false);
+  const eventLoad = useRef<AbortController | null>(null);
+  const hasLoadedEvent = useRef(false);
+  const saveRevision = useRef(0);
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -283,129 +295,191 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     isDirty && !submitting,
   );
 
-  useEffect(() => {
-    if (mode !== "edit" || !eventId) return;
-    let active = true;
-    const encodedId = encodeURIComponent(eventId);
-    apiFetch<AdminEventView>(`/api/v1/admin/events/${encodedId}`)
-      .then((ev) => {
-        if (!active) return;
-        setNowMs(Date.now());
-        setOriginalEvent(ev);
-        setDuration(null);
-        setScheduleAnchors({});
-        setValidateOrder(false);
-        setTitle(ev.title);
-        setDescription(ev.description);
-        setStartsAt(
-          toDatetimeLocalValue(
-            ev.starts_at,
-            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
-          ),
-        );
-        setEndsAt(
-          toDatetimeLocalValue(
-            ev.ends_at,
-            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
-          ),
-        );
-        setTimezone(ev.timezone || DEFAULT_DISPLAY_TIME_ZONE);
-        setLocationType(ev.location.type);
-        setVenueName(ev.location.venue_name ?? "");
-        setVenueAddress(ev.location.venue_address ?? "");
-        setOnlineUrl(ev.location.online_url ?? "");
-        setCapacity(String(ev.capacity));
-        setRegistrationOpensAt(toDatetimeLocalValue(ev.registration_opens_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
-        setRegistrationClosesAt(
-          toDatetimeLocalValue(
-            ev.registration_closes_at,
-            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
-          ),
-        );
-        setSelectionCriteriaNote(ev.selection_criteria_note ?? "");
-        setSpeakerApplicationsEnabled(ev.speaker_application_window.enabled);
-        setSpeakerAppClosesAt(
-          toDatetimeLocalValue(
-            ev.speaker_application_window.closes_at,
-            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
-          ),
-        );
-        setSpeakerMaterialsClosesAt(
-          toDatetimeLocalValue(
-            ev.speaker_materials_closes_at,
-            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
-          ),
-        );
-        setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : "");
-        const loadedSeriesId = ev.series?.id ?? "";
-        const loadedTagsRaw = (ev.topic_tags ?? []).join(", ");
-        const loadedQaEnabled = ev.qa_enabled ?? true;
-        const loadedQaRequireCheckIn = ev.qa_require_check_in ?? false;
-        const loadedDirectoryEnabled = ev.networking_directory_enabled ?? true;
-        const loadedReconfirmEnabled = ev.rsvp_reconfirmation_enabled ?? true;
-        const loadedLeadHours = String(ev.rsvp_reconfirmation_lead_hours ?? 48);
-        const loadedAutoRelease = ev.rsvp_reconfirmation_auto_release_enabled ?? false;
-        const loadedDeadlineHours =
-          ev.rsvp_reconfirmation_deadline_hours != null
-            ? String(ev.rsvp_reconfirmation_deadline_hours)
-            : "12";
-        setSeriesId(loadedSeriesId);
-        setTopicTagsRaw(loadedTagsRaw);
-        setQaEnabled(loadedQaEnabled);
-        setQaRequireCheckIn(loadedQaRequireCheckIn);
-        setNetworkingDirectoryEnabled(loadedDirectoryEnabled);
-        setRsvpReconfirmationEnabled(loadedReconfirmEnabled);
-        setRsvpReconfirmationLeadHours(loadedLeadHours);
-        setRsvpReconfirmationAutoReleaseEnabled(loadedAutoRelease);
-        setRsvpReconfirmationDeadlineHours(loadedDeadlineHours);
-        setReconfirmTouched(false);
+  const draftSnapshot = JSON.stringify([currentSnapshot, parsedSchedule]);
+  const latestDraft = useRef({ snapshot: draftSnapshot, isDirty, submitting });
+  useLayoutEffect(() => {
+    latestDraft.current = { snapshot: draftSnapshot, isDirty, submitting };
+  }, [draftSnapshot, isDirty, submitting]);
 
-        const resolvedVenueLimit = ev.venue_capacity_limit ?? ev.capacity;
-        setOriginalVenueLimit(resolvedVenueLimit);
-        setVenueCapacityLimit(String(resolvedVenueLimit));
-        const tz = ev.timezone || DEFAULT_DISPLAY_TIME_ZONE;
-        setBaselineSnapshot(
-          JSON.stringify({
-            title: ev.title,
-            description: ev.description,
-            startsAt: toDatetimeLocalValue(ev.starts_at, tz),
-            endsAt: toDatetimeLocalValue(ev.ends_at, tz),
-            timezone: tz,
-            locationType: ev.location.type,
-            venueName: ev.location.venue_name ?? "",
-            venueAddress: ev.location.venue_address ?? "",
-            onlineUrl: ev.location.online_url ?? "",
-            capacity: String(ev.capacity),
-            venueCapacityLimit: String(resolvedVenueLimit),
-            registrationOpensAt: toDatetimeLocalValue(ev.registration_opens_at, tz),
-            registrationClosesAt: toDatetimeLocalValue(ev.registration_closes_at, tz),
-            selectionCriteriaNote: ev.selection_criteria_note ?? "",
-            speakerApplicationsEnabled: ev.speaker_application_window.enabled,
-            speakerAppClosesAt: toDatetimeLocalValue(ev.speaker_application_window.closes_at, tz),
-            speakerMaterialsClosesAt: toDatetimeLocalValue(ev.speaker_materials_closes_at, tz),
-            maxSpeakers: ev.max_speakers !== null ? String(ev.max_speakers) : "",
-            seriesId: loadedSeriesId,
-            topicTagsRaw: loadedTagsRaw,
-            qaEnabled: loadedQaEnabled,
-            qaRequireCheckIn: loadedQaRequireCheckIn,
-            networkingDirectoryEnabled: loadedDirectoryEnabled,
-            rsvpReconfirmationEnabled: loadedReconfirmEnabled,
-            rsvpReconfirmationLeadHours: loadedLeadHours,
-            rsvpReconfirmationAutoReleaseEnabled: loadedAutoRelease,
-            rsvpReconfirmationDeadlineHours: loadedDeadlineHours,
-          }),
-        );
-      })
-      .catch((err) => {
-        if (active) setLoadError(getFriendlyErrorMessage(err));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+  const applyLoadedEvent = useCallback((ev: AdminEventView) => {
+    setNowMs(Date.now());
+    setOriginalEvent(ev);
+    setDuration(null);
+    setScheduleAnchors({});
+    setValidateOrder(false);
+    setTitle(ev.title);
+    setDescription(ev.description);
+    setStartsAt(
+      toDatetimeLocalValue(
+        ev.starts_at,
+        ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+      ),
+    );
+    setEndsAt(
+      toDatetimeLocalValue(
+        ev.ends_at,
+        ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+      ),
+    );
+    setTimezone(ev.timezone || DEFAULT_DISPLAY_TIME_ZONE);
+    setLocationType(ev.location.type);
+    setVenueName(ev.location.venue_name ?? "");
+    setVenueAddress(ev.location.venue_address ?? "");
+    setOnlineUrl(ev.location.online_url ?? "");
+    setCapacity(String(ev.capacity));
+    setRegistrationOpensAt(toDatetimeLocalValue(ev.registration_opens_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+    setRegistrationClosesAt(
+      toDatetimeLocalValue(
+        ev.registration_closes_at,
+        ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+      ),
+    );
+    setSelectionCriteriaNote(ev.selection_criteria_note ?? "");
+    setSpeakerApplicationsEnabled(ev.speaker_application_window.enabled);
+    setSpeakerAppClosesAt(
+      toDatetimeLocalValue(
+        ev.speaker_application_window.closes_at,
+        ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+      ),
+    );
+    setSpeakerMaterialsClosesAt(
+      toDatetimeLocalValue(
+        ev.speaker_materials_closes_at,
+        ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+      ),
+    );
+    setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : "");
+    const loadedSeriesId = ev.series?.id ?? "";
+    const loadedTagsRaw = (ev.topic_tags ?? []).join(", ");
+    const loadedQaEnabled = ev.qa_enabled ?? true;
+    const loadedQaRequireCheckIn = ev.qa_require_check_in ?? false;
+    const loadedDirectoryEnabled = ev.networking_directory_enabled ?? true;
+    const loadedReconfirmEnabled = ev.rsvp_reconfirmation_enabled ?? true;
+    const loadedLeadHours = String(ev.rsvp_reconfirmation_lead_hours ?? 48);
+    const loadedAutoRelease = ev.rsvp_reconfirmation_auto_release_enabled ?? false;
+    const loadedDeadlineHours =
+      ev.rsvp_reconfirmation_deadline_hours != null
+        ? String(ev.rsvp_reconfirmation_deadline_hours)
+        : "12";
+    setSeriesId(loadedSeriesId);
+    setTopicTagsRaw(loadedTagsRaw);
+    setQaEnabled(loadedQaEnabled);
+    setQaRequireCheckIn(loadedQaRequireCheckIn);
+    setNetworkingDirectoryEnabled(loadedDirectoryEnabled);
+    setRsvpReconfirmationEnabled(loadedReconfirmEnabled);
+    setRsvpReconfirmationLeadHours(loadedLeadHours);
+    setRsvpReconfirmationAutoReleaseEnabled(loadedAutoRelease);
+    setRsvpReconfirmationDeadlineHours(loadedDeadlineHours);
+    setReconfirmTouched(false);
+
+    const resolvedVenueLimit = ev.venue_capacity_limit ?? ev.capacity;
+    setOriginalVenueLimit(resolvedVenueLimit);
+    setVenueCapacityLimit(String(resolvedVenueLimit));
+    const tz = ev.timezone || DEFAULT_DISPLAY_TIME_ZONE;
+    setBaselineSnapshot(
+      JSON.stringify({
+        title: ev.title,
+        description: ev.description,
+        startsAt: toDatetimeLocalValue(ev.starts_at, tz),
+        endsAt: toDatetimeLocalValue(ev.ends_at, tz),
+        timezone: tz,
+        locationType: ev.location.type,
+        venueName: ev.location.venue_name ?? "",
+        venueAddress: ev.location.venue_address ?? "",
+        onlineUrl: ev.location.online_url ?? "",
+        capacity: String(ev.capacity),
+        venueCapacityLimit: String(resolvedVenueLimit),
+        registrationOpensAt: toDatetimeLocalValue(ev.registration_opens_at, tz),
+        registrationClosesAt: toDatetimeLocalValue(ev.registration_closes_at, tz),
+        selectionCriteriaNote: ev.selection_criteria_note ?? "",
+        speakerApplicationsEnabled: ev.speaker_application_window.enabled,
+        speakerAppClosesAt: toDatetimeLocalValue(ev.speaker_application_window.closes_at, tz),
+        speakerMaterialsClosesAt: toDatetimeLocalValue(ev.speaker_materials_closes_at, tz),
+        maxSpeakers: ev.max_speakers !== null ? String(ev.max_speakers) : "",
+        seriesId: loadedSeriesId,
+        topicTagsRaw: loadedTagsRaw,
+        qaEnabled: loadedQaEnabled,
+        qaRequireCheckIn: loadedQaRequireCheckIn,
+        networkingDirectoryEnabled: loadedDirectoryEnabled,
+        rsvpReconfirmationEnabled: loadedReconfirmEnabled,
+        rsvpReconfirmationLeadHours: loadedLeadHours,
+        rsvpReconfirmationAutoReleaseEnabled: loadedAutoRelease,
+        rsvpReconfirmationDeadlineHours: loadedDeadlineHours,
+      }),
+    );
+  }, [setBaselineSnapshot]);
+
+  const reloadEventForm = useCallback(async (source: "initial" | "stream" | "manual") => {
+    if (mode !== "edit" || !eventId || !activeForm.current) return false;
+    const startDraft = latestDraft.current;
+    if (startDraft.submitting || (source === "stream" && startDraft.isDirty)) {
+      setDeferredRemoteUpdate(true);
+      return false;
+    }
+
+    const revision = saveRevision.current;
+    eventLoad.current?.abort();
+    const controller = new AbortController();
+    eventLoad.current = controller;
+    const { signal } = controller;
+    const initialLoad = !hasLoadedEvent.current;
+    if (source === "manual") setSyncError(null);
+    try {
+      const ev = await apiFetch<AdminEventView>("/api/v1/admin/events/" + encodeURIComponent(eventId), { signal });
+      if (signal.aborted) return false;
+      const draft = latestDraft.current;
+      if (
+        draft.submitting || revision !== saveRevision.current
+        || draft.snapshot !== startDraft.snapshot
+        || (source === "stream" && draft.isDirty)
+      ) {
+        setDeferredRemoteUpdate(true);
+        return false;
+      }
+      applyLoadedEvent(ev);
+      hasLoadedEvent.current = true;
+      setLoadError(null);
+      setDeferredRemoteUpdate(false);
+      setSyncError(null);
+      return true;
+    } catch (err) {
+      if (signal.aborted) return false;
+      if (initialLoad) setLoadError(getFriendlyErrorMessage(err));
+      else if (source === "manual") setSyncError(getFriendlyErrorMessage(err));
+      return false;
+    } finally {
+      if (!signal.aborted) {
+        eventLoad.current = null;
+        if (initialLoad) setLoading(false);
+      }
+    }
+  }, [applyLoadedEvent, eventId, mode]);
+
+  const {
+    hasRemoteUpdate: hasRemoteEventUpdate,
+    dismiss: dismissRemoteEventUpdate,
+    markSynced: markEventFormSynced,
+  } = useRealtimeDirtyNotice({
+    module: "realtime.event_details",
+    topics: eventId ? ["event:" + eventId + ":detail"] : [],
+    enabled: Boolean(mode === "edit" && eventId),
+    isDirty: isDirty || submitting,
+    onCleanUpdate: () => { void reloadEventForm("stream"); },
+  });
+
+  useLayoutEffect(() => {
+    activeForm.current = true;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled && !eventLoad.current) void reloadEventForm("initial");
+    });
     return () => {
-      active = false;
+      activeForm.current = false;
+      cancelled = true;
+      eventLoad.current?.abort();
+      eventLoad.current = null;
     };
-  }, [mode, eventId]);
+  }, [reloadEventForm]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -747,6 +821,8 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       }
     }
 
+    saveRevision.current += 1;
+    latestDraft.current = { ...latestDraft.current, submitting: true };
     setSubmitting(true);
     try {
       const saved =
@@ -762,9 +838,12 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
                 body: payload,
               },
             );
+      if (!activeForm.current) return;
+      markEventFormSynced();
       bypassNextNavigation();
       navigate(`/admin/events/${saved.id}`);
     } catch (err) {
+      if (!activeForm.current) return;
       const apiFieldErrors = extractFieldErrors(err);
       if (err instanceof ApiError && err.code === "capacity_below_registrations") {
         const count = readErrorNumber(err.errors, "registered_count");
@@ -776,6 +855,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       showSubmitErrors(apiFieldErrors);
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
+      latestDraft.current = { ...latestDraft.current, submitting: false };
       setSubmitting(false);
     }
   };
@@ -801,6 +881,20 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           title={mode === "create" ? "Create event draft" : "Edit event"}
         />
       </div>
+
+      <RemoteUpdateNotice
+        visible={hasRemoteEventUpdate || deferredRemoteUpdate}
+        message="This event was modified elsewhere while you were editing. Your unsaved changes were preserved."
+        onSyncLatest={async () => {
+          if (await reloadEventForm("manual")) markEventFormSynced();
+        }}
+        onDismiss={() => {
+          dismissRemoteEventUpdate();
+          setDeferredRemoteUpdate(false);
+          setSyncError(null);
+        }}
+      />
+      {syncError ? <Alert tone="destructive" title="Could not sync event">{syncError}</Alert> : null}
 
       {mode === "edit" && originalEvent ? (
         <EventBannerManager

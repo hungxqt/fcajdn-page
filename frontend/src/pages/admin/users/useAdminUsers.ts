@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { ApiError, apiFetch } from '../../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
@@ -49,11 +50,11 @@ export function useAdminUsers() {
   const setStatus = (value: UserStatus | 'all') => updateParam('status', value === 'all' ? '' : value);
   const setVerification = (value: AdminVerificationFilter) => updateParam('verification', value === 'all' ? '' : value);
   const setSort = (value: UserSortValue) => updateParam('sort', value === '-created_at' ? '' : value);
-  const applySearch = useCallback(() => {
-    const value = qInput.trim();
-    const applied = hasMinSearchTermLength(value) ? value : '';
-    if (applied !== qParam) updateParam('q', applied);
-  }, [qInput, qParam, updateParam]);
+  const searchTerm = qInput.trim();
+  const appliedSearch = hasMinSearchTermLength(searchTerm) ? searchTerm : '';
+  const applySearch = () => {
+    if (appliedSearch !== qParam) updateParam('q', appliedSearch);
+  };
   const clearFilters = () => {
     pageToFocus.current = null;
     setQInput('');
@@ -84,7 +85,6 @@ export function useAdminUsers() {
   const [verifyReasonErr, setVerifyReasonErr] = useState<string | null>(null);
   const [verifySubmitErr, setVerifySubmitErr] = useState<string | null>(null);
   const [verifyBusy, setVerifyBusy] = useState(false);
-  const reqSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const setPage = (value: number) => {
@@ -106,18 +106,29 @@ export function useAdminUsers() {
     pagination?.scrollIntoView?.({ block: 'start' });
   }, [loadErrorMsg, page, result]);
   const verifyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([requestKey, refreshKey]);
+
   useEffect(() => {
-    const timer = window.setTimeout(applySearch, 300);
+    if (appliedSearch === qParam) return;
+    const timer = window.setTimeout(() => updateParam('q', appliedSearch), 300);
     return () => window.clearTimeout(timer);
-  }, [applySearch]);
-  const loadUsers = useCallback(
-    async (signal?: AbortSignal) => {
-      const reqId = ++reqSeqRef.current;
+  }, [appliedSearch, qParam, updateParam]);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
       const mutationAtStart = mutationSeqRef.current;
-      await Promise.resolve();
-      if (signal?.aborted || reqId !== reqSeqRef.current) return;
-      setLoading(true);
-      setLoadFailure(null);
+      if (!silent) {
+        setLoading(true);
+        setLoadFailure(null);
+      }
       try {
         const res = await apiFetch<ListResponse<AdminUserView>>('/api/v1/admin/users', {
           query: {
@@ -131,13 +142,7 @@ export function useAdminUsers() {
           },
           signal,
         });
-        if (
-          signal?.aborted ||
-          reqId !== reqSeqRef.current ||
-          mutationAtStart !== mutationSeqRef.current
-        ) {
-          return;
-        }
+        if (signal.aborted || mutationAtStart !== mutationSeqRef.current) return;
         if (res.data.length === 0 && page > 1) {
           const clampedPage = Math.max(1, res.meta.total_pages);
           if (clampedPage < page) {
@@ -145,37 +150,31 @@ export function useAdminUsers() {
             return;
           }
         }
+        loadedRequest.current = loadKey;
         setLoadedKey(requestKey);
         setResult(res);
+        setLoadFailure(null);
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (
-          signal?.aborted ||
-          reqId !== reqSeqRef.current ||
-          mutationAtStart !== mutationSeqRef.current
-        ) {
-          return;
+        if (!signal.aborted && !silent && mutationAtStart === mutationSeqRef.current &&
+            !(err instanceof DOMException && err.name === 'AbortError')) {
+          setLoadFailure({ key: requestKey, message: getFriendlyErrorMessage(err) });
         }
-        setLoadFailure({ key: requestKey, message: getFriendlyErrorMessage(err) });
       } finally {
-        if (!signal?.aborted && reqId === reqSeqRef.current) {
-          setLoading(false);
-        }
-      }
-    },
-    [qParam, role, status, verification, sort, page, requestKey, updateParam],
-  );
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void loadUsers(controller.signal);
+        if (!signal.aborted && !silent) setLoading(false);
       }
     });
-    return () => {
-      controller.abort();
-    };
-  }, [loadUsers, refreshKey]);
+
+    return () => controller.abort();
+  }, [qParam, role, status, verification, sort, page, requestKey, updateParam, loadKey, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['admin:users'],
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
+  });
+
   const openUserDetail = async (userId: string) => {
     setDetailLoadingId(userId);
     setSuspendReason('');

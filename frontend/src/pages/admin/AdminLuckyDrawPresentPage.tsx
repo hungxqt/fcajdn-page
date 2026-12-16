@@ -16,6 +16,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { NativeSelect } from '../../components/ui/NativeSelect';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { useAuth } from '../../context/AuthContext';
+import { useEventStream } from '../../hooks/useEventStream';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
   claimLuckyDrawWinner,
@@ -120,6 +121,22 @@ export function AdminLuckyDrawPresentPage() {
       });
     return () => controller.abort();
   }, [applyOverviewState, eventId]);
+
+  useEventStream({
+    module: 'realtime.live_qa',
+    topics: eventId ? [`event:${eventId}:lucky_draw`] : [],
+    enabled: Boolean(eventId),
+    onEvent: () => void loadStage(),
+    onResync: () => void loadStage(),
+  });
+
+  useEventStream({
+    module: 'realtime.checkin',
+    topics: eventId ? [`event:${eventId}:checkins`] : [],
+    enabled: Boolean(eventId),
+    onEvent: () => void loadStage(),
+    onResync: () => void loadStage(),
+  });
 
   useEffect(() => {
     const onFullscreenChange = () => {

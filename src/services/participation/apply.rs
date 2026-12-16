@@ -13,7 +13,7 @@ use crate::{
         event_participations::{self, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
-    services::{begin_locking_tx, outbox},
+    services::{begin_locking_tx, outbox, realtime},
     settings::{AppSettings, RegistrationSettings},
 };
 
@@ -345,6 +345,7 @@ pub async fn apply_with_answers_and_attribution(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    realtime::notify_registration_changed(ctx, event.pid, &[actor.id], false, false);
 
     tracing::info!(
         event_pid = %event.pid,

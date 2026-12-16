@@ -85,6 +85,7 @@ mod m20262102_000001_unified_reject_and_revoke_lifecycle;
 mod m20262103_000001_add_guest_search_check_ins;
 mod m20262103_000002_validate_guest_search_check_ins;
 mod m20262104_000001_post_event_followup_notifications;
+mod m20262105_000001_add_system_feature_flags;
 
 pub struct Migrator;
 
@@ -174,6 +175,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_070100_add_member_profile_fields::Migration),
             Box::new(m20261206_070200_community_impact_analytics_indexes::Migration),
             Box::new(m20261206_070300_user_personalization_preference::Migration),
+            Box::new(m20262105_000001_add_system_feature_flags::Migration),
             // inject-above (do not remove this comment)
         ]
     }

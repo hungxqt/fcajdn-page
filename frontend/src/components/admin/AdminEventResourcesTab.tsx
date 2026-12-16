@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, ExternalLink, Pencil, Plus, RotateCcw, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { AdminResourceEditorDialog } from '../resources/AdminResourceEditorDialog';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -38,10 +39,14 @@ export function AdminEventResourcesTab({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<AdminCuratedResourceView | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (signal?: AbortSignal, silent = false) => {
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await listAdminResources(
         { event_id: event.id, status: 'all', page_size: 50 },
@@ -49,13 +54,15 @@ export function AdminEventResourcesTab({
       );
       if (!signal?.aborted) {
         setItems(Array.isArray(res?.data) ? res.data : []);
+        setError(null);
+        hasLoadedRef.current = true;
       }
     } catch (err) {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && !skipSpinner) setLoading(false);
     }
   }, [event.id]);
 
@@ -68,6 +75,13 @@ export function AdminEventResourcesTab({
     });
     return () => controller.abort();
   }, [load]);
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: [`event:${event.id}:resources`, 'public:resources'],
+    onEvent: () => void load(undefined, true),
+    onResync: () => void load(undefined, true),
+  });
 
   const handleSaved = (saved: AdminCuratedResourceView, created: boolean) => {
     setItems((prev) =>

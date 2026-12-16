@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { AlertCircle, Info, RefreshCw, WifiOff } from 'lucide-react';
 import { EventTicket } from '../../components/tickets/EventTicket';
 import { Button } from '../../components/ui/Button';
+import { LiveStatusBadge } from '../../components/ui/LiveStatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useParticipationTicket } from '../../hooks/useParticipationTicket';
 import { apiFetch, ApiError } from '../../lib/api';
@@ -82,15 +83,18 @@ export function MyTicketPage({
           ← Back to My events
         </Link>
         {activeTicket ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={revalidating}
-            onClick={() => void ticket.reload(true)}
-          >
-            <RefreshCw className="size-ext-16" aria-hidden="true" />
-            <span>Refresh status</span>
-          </Button>
+          <div className="ui-flex ui-items-center ui-gap-2">
+            <LiveStatusBadge module="realtime.attendee_registration" showWhenPaused={false} />
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={revalidating}
+              onClick={() => void ticket.reload(true)}
+            >
+              <RefreshCw className="size-ext-16" aria-hidden="true" />
+              <span>Refresh status</span>
+            </Button>
+          </div>
         ) : null}
       </div>
 

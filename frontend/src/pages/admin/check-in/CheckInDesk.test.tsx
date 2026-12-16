@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminCheckInView } from './AdminCheckInView';
 import { useAdminCheckIn } from './useAdminCheckIn';
 import { ApiError } from '../../../lib/api';
+import { useEventStream } from '../../../hooks/useEventStream';
+
+vi.mock('../../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
@@ -84,6 +87,17 @@ function Page() {
   return <AdminCheckInView model={useAdminCheckIn()} />;
 }
 
+function CheckInHistoryProbe() {
+  const { history, historyLoading, setHistoryPage } = useAdminCheckIn();
+  return (
+    <>
+      <button type="button" onClick={() => setHistoryPage(2)}>Show next history page</button>
+      {historyLoading ? <p role="status">Loading history</p> : null}
+      <p>{history && 'page' in history.meta ? 'History page ' + history.meta.page : null}</p>
+    </>
+  );
+}
+
 function openPage(query = '?event_id=event-1') {
   return render(<MemoryRouter initialEntries={['/admin/check-in' + query]}><Page /></MemoryRouter>);
 }
@@ -154,6 +168,41 @@ afterEach(() => {
 });
 
 describe('check-in at the gate', () => {
+  it('refreshes check-in history silently and keeps a pending page change visible', async () => {
+    const fallbackFetch = mocks.apiFetch.getMockImplementation()!;
+    const historyRequests: Array<{ page: number; resolve: (data: unknown) => void }> = [];
+    mocks.apiFetch.mockImplementation((url, options) => {
+      if (!url.endsWith('/check-ins')) return fallbackFetch(url, options);
+      return new Promise((resolve) => {
+        historyRequests.push({ page: options.query.page, resolve });
+      });
+    });
+    render(
+      <MemoryRouter initialEntries={['/admin/check-in?event_id=event-1']}>
+        <CheckInHistoryProbe />
+      </MemoryRouter>,
+    );
+    const historyPage = (page: number) => ({ ...eventPage([], page, 2, 21), summary: {} });
+    await waitFor(() => expect(historyRequests).toHaveLength(1));
+    await act(async () => historyRequests[0].resolve(historyPage(1)));
+    expect(screen.getByText('History page 1')).toBeInTheDocument();
+
+    const stream = () => vi.mocked(useEventStream).mock.calls
+      .filter(([options]) => options.topics.includes('event:event-1:checkins')).pop()![0];
+    await act(async () => stream().onEvent([]));
+    expect(screen.queryByText('Loading history')).not.toBeInTheDocument();
+    expect(historyRequests.map(({ page }) => page)).toEqual([1, 1]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show next history page' }));
+    await waitFor(() => expect(historyRequests).toHaveLength(3));
+    expect(screen.getByText('Loading history')).toBeInTheDocument();
+    await act(async () => stream().onEvent([]));
+    expect(historyRequests.map(({ page }) => page)).toEqual([1, 1, 2, 2]);
+    await act(async () => historyRequests[3].resolve(historyPage(2)));
+    expect(screen.queryByText('Loading history')).not.toBeInTheDocument();
+    expect(screen.getByText('History page 2')).toBeInTheDocument();
+  });
+
   it('refreshes progress above the scanner and history after manual entry, QR, and offline sync', async () => {
     const historyUrl = '/api/v1/admin/events/event-1/check-ins';
     const progressUrl = historyUrl + '/progress';

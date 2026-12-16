@@ -18,7 +18,10 @@ use crate::{
         current_user::CurrentUser, listing::MeCollectionPageParams, valid_json::ValidQuery,
     },
     models::event_certificates::{CertificateRoleKind, Model as CertificateModel},
-    services::http_rate_limit::{self, RateLimitScope},
+    services::{
+        http_rate_limit::{self, RateLimitScope},
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     views::{
         certificates::{CertificateOwnerView, CertificatePublicView},
         common::ListResponse,
@@ -109,6 +112,26 @@ async fn mint_or_get(
 ) -> Result<Response> {
     let outcome =
         CertificateModel::mint_or_get_for_owner(&ctx, &current.actor, &participation_id).await?;
+    if outcome.created {
+        realtime::publish(
+            &ctx,
+            RealtimeModule::AttendeeRegistration,
+            "me:tickets",
+            EventAudience::User(current.actor.id),
+        );
+        realtime::publish(
+            &ctx,
+            RealtimeModule::Community,
+            format!("member:{}", current.actor.pid),
+            EventAudience::Public,
+        );
+        realtime::publish(
+            &ctx,
+            RealtimeModule::Community,
+            "me:profile",
+            EventAudience::User(current.actor.id),
+        );
+    }
     let view = CertificateOwnerView::from_models(
         &outcome.certificate,
         outcome.participation_pid,

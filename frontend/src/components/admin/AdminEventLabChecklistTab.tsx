@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { BookmarkPlus, FolderKanban, RotateCcw, Save } from 'lucide-react';
+import { useRealtimeDirtyNotice } from '../../hooks/useRealtimeDirtyNotice';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { LoadingState } from '../ui/Feedback';
 import { TextInput, TextareaField } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
+import { RemoteUpdateNotice } from '../ui/RemoteUpdateNotice';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import {
   applyAdminLabChecklistTemplate,
@@ -105,6 +107,10 @@ export function AdminEventLabChecklistTab({
 
   const hasUnsavedChanges = serializeDrafts(drafts) !== baselineJson;
   useUnsavedChangesGuard(hasUnsavedChanges);
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
   const applyView = useCallback((view: AdminEventLabChecklistView) => {
     const nextDrafts = view.readiness.items.map(itemStatToDraft);
@@ -114,20 +120,43 @@ export function AdminEventLabChecklistTab({
     setFieldErrors({});
   }, []);
 
-  const loadChecklist = useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    void getAdminEventLabChecklist(eventId)
+  const loadChecklist = useCallback((silent = false) => {
+    const skipSpinner = silent && dataRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setLoadError(null);
+    }
+    return getAdminEventLabChecklist(eventId)
       .then((view) => {
-        applyView(view);
+        if (silent) {
+          setData(view);
+        } else {
+          applyView(view);
+        }
       })
       .catch((err) => {
-        setLoadError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
       })
       .finally(() => {
-        setLoading(false);
+        if (!skipSpinner) setLoading(false);
       });
   }, [applyView, eventId]);
+
+  const {
+    hasRemoteUpdate: hasRemoteLabUpdate,
+    dismiss: dismissRemoteLabUpdate,
+    markSynced: markLabSynced,
+    syncNow: syncLatestLab,
+  } = useRealtimeDirtyNotice({
+    module: 'realtime.event_resources',
+    topics: [`event:${eventId}:lab`],
+    enabled: Boolean(eventId),
+    isDirty: hasUnsavedChanges && !saving,
+    onCleanUpdate: async () => {
+      const view = await getAdminEventLabChecklist(eventId);
+      applyView(view);
+    },
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -187,6 +216,7 @@ export function AdminEventLabChecklistTab({
         items: drafts.map(toLabChecklistItemInput),
       });
       applyView(updated);
+      markLabSynced();
       setSaveSuccess('Pre-event lab checklist saved. Existing attendee check-offs were preserved.');
     } catch (err) {
       const extracted = extractFieldErrors(err);
@@ -332,6 +362,17 @@ export function AdminEventLabChecklistTab({
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-6" data-slot="admin-lab-checklist-tab">
+      <RemoteUpdateNotice
+        visible={hasRemoteLabUpdate}
+        message="This lab checklist or participant readiness stats changed elsewhere. Your unsaved draft items were preserved."
+        onSyncLatest={() =>
+          syncLatestLab(async () => {
+            const view = await getAdminEventLabChecklist(eventId);
+            applyView(view);
+          })
+        }
+        onDismiss={dismissRemoteLabUpdate}
+      />
       <section aria-labelledby={`${baseId}-readiness-heading`} className="ui-flex ui-flex-col ui-gap-3">
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
           <div>

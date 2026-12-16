@@ -20,7 +20,10 @@ use crate::{
         event_staff_assignments,
         events::EventStatus,
     },
-    services::{badges, begin_locking_tx},
+    services::{
+        badges, begin_locking_tx,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     settings::AppSettings,
     views::{
         common::rfc3339,
@@ -322,7 +325,23 @@ pub async fn create_question(
         ..Default::default()
     };
     let created = sea_orm::ActiveModelTrait::insert(am, &tx).await?;
+    let audience = if created.status == QuestionStatus::PendingModeration.as_str() {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
     tx.commit().await?;
+
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:qa", event.pid),
+        audience,
+    );
 
     badges::try_reconcile_best_effort(&ctx.db, actor.id, Some(event.id)).await;
 
@@ -380,6 +399,14 @@ pub async fn toggle_upvote(
         (u, true)
     };
     tx.commit().await?;
+
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:qa", event.pid),
+        EventAudience::Public,
+    );
 
     Ok(QuestionUpvoteResponseView {
         id: updated.pid,
@@ -472,6 +499,15 @@ pub async fn admin_moderate(
     )
     .await?;
     tx.commit().await?;
+
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:qa", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
 
     let views = hydrate_questions(&ctx.db, event.pid, Some(actor.id), true, vec![updated]).await?;
     views.into_iter().next().ok_or(AppError::QuestionNotFound)

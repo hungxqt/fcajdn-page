@@ -28,7 +28,10 @@ use crate::{
             admin_audit_logs, event_participations, event_volunteer_assignments,
             event_volunteer_roles, events, speaker_submissions, sponsors, users,
         },
-        admin_audit_logs::{AuditAction, AuditTargetType, EMAIL_OWNERSHIP_POLICY_TARGET_PID},
+        admin_audit_logs::{
+            AuditAction, AuditTargetType, EMAIL_OWNERSHIP_POLICY_TARGET_PID,
+            REALTIME_FEATURE_FLAGS_TARGET_PID,
+        },
     },
     services::{fetch_cursor_page, fetch_page},
     views::common::{CursorPageMeta, ListMeta},
@@ -590,10 +593,16 @@ pub async fn list_with_cursor(
                         None => ("Speaker proposal no longer exists".to_string(), false),
                     }
                 }
-                Ok(AuditTargetType::Policy) => (
-                    "Email ownership policy".to_string(),
-                    audit.target_pid == EMAIL_OWNERSHIP_POLICY_TARGET_PID,
-                ),
+                Ok(AuditTargetType::Policy) => {
+                    if audit.target_pid == REALTIME_FEATURE_FLAGS_TARGET_PID {
+                        ("Realtime feature flags".to_string(), true)
+                    } else {
+                        (
+                            "Email ownership policy".to_string(),
+                            audit.target_pid == EMAIL_OWNERSHIP_POLICY_TARGET_PID,
+                        )
+                    }
+                }
                 Ok(AuditTargetType::EventSeries) => (
                     audit
                         .metadata

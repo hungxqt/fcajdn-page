@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -8,6 +8,7 @@ import {
   UserCheck,
   UserX,
 } from 'lucide-react';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { AdminFilterBar, AdminFilterField } from '../AdminPage';
 import { Alert } from '../../ui/Alert';
 import { Button } from '../../ui/Button';
@@ -123,23 +124,33 @@ export function AdminEventVolunteersTab({
   const [reviewBriefingError, setReviewBriefingError] = useState<string | undefined>(undefined);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  const rolesLoadedRef = useRef(false);
+  const assignmentsRef = useRef(assignmentsRes);
+  useEffect(() => {
+    assignmentsRef.current = assignmentsRes;
+  }, [assignmentsRes]);
 
   const loadRoles = useCallback(
-    async (signal?: AbortSignal) => {
-      setRolesLoading(true);
-      setRolesError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && rolesLoadedRef.current;
+      if (!skipSpinner) {
+        setRolesLoading(true);
+        setRolesError(null);
+      }
       try {
         const res = await listAdminEventVolunteerRoles(eventId, signal);
         if (!signal?.aborted) {
           setRoles(Array.isArray(res?.data) ? res.data : []);
+          setRolesError(null);
+          rolesLoadedRef.current = true;
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setRolesError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setRolesLoading(false);
         }
       }
@@ -148,9 +159,12 @@ export function AdminEventVolunteersTab({
   );
 
   const loadAssignments = useCallback(
-    async (signal?: AbortSignal) => {
-      setAssignmentsLoading(true);
-      setAssignmentsError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && assignmentsRef.current !== null;
+      if (!skipSpinner) {
+        setAssignmentsLoading(true);
+        setAssignmentsError(null);
+      }
       try {
         const res = await listAdminEventVolunteerAssignments(eventId, {
           status: statusFilter || undefined,
@@ -161,15 +175,21 @@ export function AdminEventVolunteersTab({
         });
         if (!signal?.aborted) {
           setAssignmentsRes(res);
-          setSelectedIds([]);
+          setAssignmentsError(null);
+          if (!silent) {
+            setSelectedIds([]);
+          } else {
+            const nextIds = new Set(res.data.map((a) => a.id));
+            setSelectedIds((prev) => prev.filter((id) => nextIds.has(id)));
+          }
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setAssignmentsError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setAssignmentsLoading(false);
         }
       }
@@ -196,6 +216,19 @@ export function AdminEventVolunteersTab({
     });
     return () => controller.abort();
   }, [loadAssignments]);
+
+  useEventStream({
+    module: 'realtime.volunteers',
+    topics: [`event:${eventId}:volunteers`],
+    onEvent: () => {
+      void loadRoles(undefined, true);
+      void loadAssignments(undefined, true);
+    },
+    onResync: () => {
+      void loadRoles(undefined, true);
+      void loadAssignments(undefined, true);
+    },
+  });
 
   const assignments = useMemo(() => assignmentsRes?.data ?? [], [assignmentsRes]);
   const completableIdsOnPage = useMemo(

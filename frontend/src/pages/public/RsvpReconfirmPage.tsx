@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, MapPin } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -51,25 +52,43 @@ export function RsvpReconfirmPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [result, setResult] = useState<RsvpReconfirmationResponseView | null>(null);
   const [releaseConfirmOpen, setReleaseConfirmOpen] = useState(false);
+  const inspectRef = useRef(inspect);
+  useEffect(() => {
+    inspectRef.current = inspect;
+  }, [inspect]);
 
   const loadInspection = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       if (!token) return;
-      setLoading(true);
-      setLoadError(null);
+      const skipSpinner = silent && inspectRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await inspectRsvpReconfirmation(token, signal);
-        if (!signal?.aborted) setInspect(res);
+        if (!signal?.aborted) {
+          setInspect(res);
+          setLoadError(null);
+        }
       } catch (err) {
-        if (!signal?.aborted && !(err instanceof DOMException && err.name === 'AbortError')) {
+        if (!signal?.aborted && !(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
           setLoadError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal?.aborted && !skipSpinner) setLoading(false);
       }
     },
     [token],
   );
+
+  useEventStream({
+    module: 'realtime.attendee_registration',
+    topics: ['me:registrations'],
+    enabled: Boolean(token && !result),
+    onEvent: () => void loadInspection(undefined, true),
+    onResync: () => void loadInspection(undefined, true),
+  });
 
   useEffect(() => {
     if (!token) return;

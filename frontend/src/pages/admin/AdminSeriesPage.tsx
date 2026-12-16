@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Archive, Layers, Plus } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -33,32 +34,61 @@ export function AdminSeriesPage() {
     if (createOpen) createForm.current?.querySelector<HTMLInputElement>('input[name="title"]')?.focus();
   }, [createOpen]);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    await Promise.resolve();
-    if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await listAdminSeries(signal);
-      setSeries(Array.isArray(res?.data) ? res.data : []);
-    } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
-        setError(getFriendlyErrorMessage(err));
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const hasLoaded = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
-    void Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void load(controller.signal);
+    activeRequest.current = controller;
+    const { signal } = controller;
+    const silent = hasLoaded.current;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const res = await listAdminSeries(signal);
+        if (signal.aborted) return;
+        const items = Array.isArray(res?.data) ? res.data : [];
+        hasLoaded.current = true;
+        setSeries(items);
+        setPage((current) => Math.min(current, Math.max(1, Math.ceil(items.length / PAGE_SIZE))));
+        if (!silent) setError(null);
+      } catch (err) {
+        if (!signal.aborted && !silent && !(err instanceof DOMException && err.name === 'AbortError')) {
+          setError(getFriendlyErrorMessage(err));
+        }
+      } finally {
+        if (!signal.aborted && !silent) setLoading(false);
+        if (activeRequest.current === controller) activeRequest.current = null;
       }
     });
-    return () => controller.abort();
-  }, [load]);
+
+    return () => {
+      controller.abort();
+      if (activeRequest.current === controller) activeRequest.current = null;
+    };
+  }, [streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:series'],
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
+  });
+
+  const applyLocalUpdate = (update: (items: EventSeriesView[]) => EventSeriesView[]) => {
+    if (activeRequest.current) {
+      activeRequest.current.abort();
+      reloadFromStream();
+    }
+    setSeries(update);
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -72,7 +102,7 @@ export function AdminSeriesPage() {
         region: region.trim() || null,
         description: description.trim() || null,
       });
-      setSeries((prev) => [created, ...prev]);
+      applyLocalUpdate((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
       setPage(1);
       setSlug('');
       setTitle('');
@@ -88,7 +118,7 @@ export function AdminSeriesPage() {
   const handleToggleArchive = async (item: EventSeriesView) => {
     try {
       const updated = await updateAdminSeries(item.id, { is_archived: !item.is_archived });
-      setSeries((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      applyLocalUpdate((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
     } catch (err) {
       setError(getFriendlyErrorMessage(err));
     }

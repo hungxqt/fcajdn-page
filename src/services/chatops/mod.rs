@@ -36,6 +36,7 @@ use crate::{
         egress_guard::{
             build_telegram_send_url, validate_provider_url, validate_telegram_bot_token,
         },
+        realtime::{self, EventAudience, RealtimeModule},
     },
     settings::AppSettings,
     views::{
@@ -523,6 +524,13 @@ pub async fn create_endpoint(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:chatops",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
 
     tracing::info!(
         actor_pid = %actor.pid,
@@ -669,6 +677,13 @@ pub async fn update_endpoint(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:chatops",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
 
     tracing::info!(
         actor_pid = %actor.pid,
@@ -717,6 +732,13 @@ pub async fn delete_endpoint(
         .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:chatops",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
 
     tracing::info!(
         actor_pid = %actor.pid,
@@ -813,6 +835,13 @@ pub async fn send_test_ping(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:chatops",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
 
     let args = ChatOpsDispatchArgs { delivery_id };
     let key = args.unique_key();

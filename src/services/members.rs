@@ -20,7 +20,11 @@ use crate::{
         user_avatars,
         users::{MemberProfilePatch, MemberProfileVisibilityPatch, MEMBER_EXPERTISE_TAGS_MAX},
     },
-    services::{avatars, begin_locking_tx, identity::ensure_active_status},
+    services::{
+        avatars, begin_locking_tx,
+        identity::ensure_active_status,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     settings::AppSettings,
     views::{
         common::{rfc3339, PageMeta},
@@ -877,7 +881,10 @@ pub async fn update_my_member_profile(
         .ok_or(AppError::NotFound)?;
     ensure_active_status(user.account_status()?)?;
 
-    let saved = if patch.is_noop() {
+    let saved_id = user.id;
+    let saved_pid = user.pid;
+    let was_noop = patch.is_noop();
+    let saved = if was_noop {
         user
     } else {
         let mut am = user.into_active_model();
@@ -885,6 +892,27 @@ pub async fn update_my_member_profile(
         am.update(&tx).await?
     };
     tx.commit().await?;
+
+    if !was_noop {
+        realtime::publish(
+            ctx,
+            RealtimeModule::Community,
+            format!("member:{saved_pid}"),
+            EventAudience::Public,
+        );
+        realtime::publish(
+            ctx,
+            RealtimeModule::Community,
+            "me:profile",
+            EventAudience::User(saved_id),
+        );
+        realtime::publish(
+            ctx,
+            RealtimeModule::AdminDashboard,
+            "admin:users",
+            EventAudience::AdminOnly,
+        );
+    }
 
     build_settings_view(&ctx.db, saved).await
 }

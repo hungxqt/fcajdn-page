@@ -16,7 +16,10 @@ import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Card';
 import { LoadingState } from '@/components/ui/Feedback';
+import { LiveStatusBadge } from '@/components/ui/LiveStatusBadge';
 import { useAuth } from '@/context/AuthContext';
+import { useRealtime } from '@/context/RealtimeContext';
+import { useEventStream } from '@/hooks/useEventStream';
 import {
   ApiError,
   apiFetch,
@@ -103,6 +106,8 @@ export function AdminCheckInKioskPage() {
 function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
   const navigate = useNavigate();
   const { user, kioskLockedEventId, setKioskLockedEventId, logout } = useAuth();
+  const { status: sseStatus, isModuleEnabled } = useRealtime();
+  const checkInRealtimeEnabled = isModuleEnabled('realtime.checkin');
 
   const [config, setConfig] = useState<KioskConfigView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -235,21 +240,33 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
     }
   }, [eventId]);
 
-  // Background outbox sync every 30s and on online transitions.
+  // Background outbox sync every 30s and on online transitions; fall back to refreshing progress when SSE is disconnected.
   useEffect(() => {
     if (!eventId) return;
     const onOnline = () => {
       void syncOutboxIfNeeded();
+      void refreshPackAndProgress(eventId);
     };
     window.addEventListener('online', onOnline);
     const interval = window.setInterval(() => {
       void syncOutboxIfNeeded();
+      if (checkInRealtimeEnabled && sseStatus !== 'live' && document.visibilityState !== 'hidden') {
+        void refreshPackAndProgress(eventId);
+      }
     }, 30_000);
     return () => {
       window.removeEventListener('online', onOnline);
       window.clearInterval(interval);
     };
-  }, [eventId, syncOutboxIfNeeded]);
+  }, [checkInRealtimeEnabled, eventId, refreshPackAndProgress, sseStatus, syncOutboxIfNeeded]);
+
+  useEventStream({
+    module: 'realtime.checkin',
+    topics: [`event:${eventId}:checkins`],
+    enabled: Boolean(eventId),
+    onEvent: () => void refreshPackAndProgress(eventId),
+    onResync: () => void refreshPackAndProgress(eventId),
+  });
 
   // Privacy shielding: wipe displayed attendee PII immediately if kiosk tab is hidden or app switches.
   useEffect(() => {
@@ -534,6 +551,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
             <Badge tone={isSessionLocked ? 'ink' : 'outline'}>
               {isSessionLocked ? 'Kiosk Locked' : 'Kiosk Preview (Unlocked)'}
             </Badge>
+            <LiveStatusBadge module="realtime.checkin" showWhenPaused={false} />
             <Badge tone="neutral">
               {browserOffline ? (
                 <span className="inline-flex items-center gap-1">

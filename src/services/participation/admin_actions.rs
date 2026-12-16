@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect};
@@ -16,9 +18,10 @@ use crate::{
         events::{self, capacity_warnings, EventStatus},
     },
     services::{
+        analytics::CommunityImpactCache,
         begin_locking_tx,
         moderation::{self, ModerationAction, ModerationDomain},
-        outbox,
+        outbox, realtime,
     },
     settings::AppSettings,
 };
@@ -191,6 +194,11 @@ pub async fn manual_add(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+        cache.invalidate().await;
+    }
+    realtime::notify_registration_changed(ctx, event.pid, &[applicant.id], true, true);
+    realtime::notify_audit_logged(ctx);
     if let Ok(Some(ev)) = events::Model::find_by_pid(&ctx.db, event.pid).await {
         if let Err(err) = crate::services::chatops::triggers::on_capacity_updated(ctx, &ev).await {
             tracing::warn!(
@@ -385,6 +393,14 @@ pub async fn revoke_with_request_id(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    let seat_released = prev_status == RegistrationStatus::Registered;
+    if seat_released {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+    }
+    realtime::notify_registration_changed(ctx, event.pid, &[applicant.id], seat_released, true);
+    realtime::notify_audit_logged(ctx);
     if let Ok(Some(ev)) = events::Model::find_by_pid(&ctx.db, event.pid).await {
         if let Err(err) = crate::services::chatops::triggers::on_capacity_updated(ctx, &ev).await {
             tracing::warn!(
@@ -483,6 +499,8 @@ pub async fn lift_participation_restriction(
         )
         .await?;
         tx.commit().await?;
+        realtime::notify_registration_changed(ctx, event.pid, &[target_user.id], false, false);
+        realtime::notify_audit_logged(ctx);
         return Ok(LiftRestrictionOutcome {
             restriction: lifted,
             event,
@@ -500,6 +518,8 @@ pub async fn lift_participation_restriction(
     .await?
     {
         tx.commit().await?;
+        realtime::notify_registration_changed(ctx, event.pid, &[target_user.id], false, false);
+        realtime::notify_audit_logged(ctx);
         return Ok(LiftRestrictionOutcome {
             restriction: existing,
             event,

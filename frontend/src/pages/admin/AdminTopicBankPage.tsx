@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import {
   AdminFilterBar,
   AdminFilterField,
@@ -115,21 +116,28 @@ export function AdminTopicBankPage() {
   const [speakerItems, setSpeakerItems] = useState<AdminTopicSpeakerInterestView[]>([]);
   const [speakersLoading, setSpeakersLoading] = useState(false);
   const [speakersError, setSpeakersError] = useState<string | null>(null);
-
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
+  const loadKey = JSON.stringify([listKey, refresh]);
   const current = listState?.key === listKey ? listState : undefined;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    void listAdminTopicRequests({
-      status,
-      q: query || undefined,
-      sort,
-      page,
-      page_size: PAGE_SIZE,
-      signal,
-    })
-      .then((result) => {
+    const silent = loadedRequest.current === loadKey;
+    if (!silent) loadedRequest.current = null;
+
+    void Promise.resolve().then(async () => {
+      if (signal.aborted) return;
+      try {
+        const result = await listAdminTopicRequests({
+          status,
+          q: query || undefined,
+          sort,
+          page,
+          page_size: PAGE_SIZE,
+          signal,
+        });
         if (signal.aborted) return;
         const lastPage = Math.max(1, result.meta.total_pages);
         if (page > lastPage) {
@@ -138,13 +146,25 @@ export function AdminTopicBankPage() {
           setSearchParams(next, { replace: true });
           return;
         }
+        loadedRequest.current = loadKey;
         setListState({ key: listKey, result });
-      })
-      .catch((err: unknown) => {
-        if (!signal.aborted) setListState({ key: listKey, error: getFriendlyErrorMessage(err) });
-      });
+      } catch (err) {
+        if (!signal.aborted && !silent) {
+          setListState({ key: listKey, error: getFriendlyErrorMessage(err) });
+        }
+      }
+    });
+
     return () => controller.abort();
-  }, [listKey, page, query, refresh, setSearchParams, sort, status]);
+  }, [listKey, loadKey, page, query, setSearchParams, sort, status, streamRevision]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['public:topics'],
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
+  });
 
   useEffect(() => {
     if (!detailsTopic) return;

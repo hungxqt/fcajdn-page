@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Download, ExternalLink, Link2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
 import { AttributionFunnelSection } from '../../components/admin/AttributionFunnelSection';
 import { ReferralCodesManagerModal } from '../../components/admin/ReferralCodesManagerModal';
@@ -47,6 +48,10 @@ export function AdminAnalyticsPage() {
   const [exporting, setExporting] = useState(false);
   const [codesModalOpen, setCodesModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reportRef = useRef(report);
+  useEffect(() => {
+    reportRef.current = report;
+  }, [report]);
 
   const cohortHeadingId = useId();
   const trendHeadingId = useId();
@@ -59,11 +64,14 @@ export function AdminAnalyticsPage() {
   const isAllTime = windowValue === 'all';
   const monthsParam = isAllTime ? undefined : Number(windowValue);
 
-  const loadData = useCallback(async (signal?: AbortSignal) => {
+  const loadData = useCallback(async (signal?: AbortSignal, silent = false) => {
     await Promise.resolve();
     if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && reportRef.current !== null;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [ov, sr, ev] = await Promise.all([
         getAdminAnalyticsOverview({
@@ -78,17 +86,19 @@ export function AdminAnalyticsPage() {
           signal,
         }).catch(() => ({ data: [] as AdminEventSummaryView[] })),
       ]);
+      if (signal?.aborted) return;
       setReport(ov && typeof ov === 'object' && 'kpis' in ov ? ov : null);
       setSeriesList(Array.isArray(sr?.data) ? sr.data : []);
       setAvailableEvents(
         Array.isArray(ev?.data) ? ev.data.map((item) => ({ id: item.id, title: item.title })) : [],
       );
+      setError(null);
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [monthsParam, isAllTime, granularity, seriesId]);
 
@@ -101,6 +111,13 @@ export function AdminAnalyticsPage() {
     });
     return () => controller.abort();
   }, [loadData]);
+
+  useEventStream({
+    module: 'realtime.analytics',
+    topics: ['admin:analytics'],
+    onEvent: () => void loadData(undefined, true),
+    onResync: () => void loadData(undefined, true),
+  });
 
   const handleExportCsv = async () => {
     if (exporting) return;

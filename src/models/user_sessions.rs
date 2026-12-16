@@ -182,16 +182,17 @@ pub async fn list_active_for_user<C: ConnectionTrait>(
         .await?)
 }
 
-/// Revoke one non-current session owned by `user_id` identified by `target_pid`.
+/// Revoke one non-current session owned by `user_id` identified by `target_pid`,
+/// returning `Some(session_id)` if an active session was revoked.
 ///
 /// # Errors
 /// `SessionNotFound`, `CannotRevokeCurrentSession`, or database errors.
-pub async fn revoke_by_pid_for_user<C: ConnectionTrait>(
+pub async fn revoke_by_pid_for_user_returning_id<C: ConnectionTrait>(
     db: &C,
     user_id: i64,
     target_pid: Uuid,
     current_session_id: i64,
-) -> Result<(), AppError> {
+) -> Result<Option<i64>, AppError> {
     let Some(target) = user_sessions::Entity::find()
         .filter(user_sessions::Column::UserId.eq(user_id))
         .filter(user_sessions::Column::Pid.eq(target_pid))
@@ -204,20 +205,37 @@ pub async fn revoke_by_pid_for_user<C: ConnectionTrait>(
         return Err(AppError::CannotRevokeCurrentSession);
     }
     if target.revoked_at.is_some() {
-        return Ok(());
+        return Ok(None);
     }
-    db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "UPDATE user_sessions \
-         SET revoked_at = now(), revoked_reason = $1 \
-         WHERE id = $2 AND user_id = $3 AND revoked_at IS NULL",
-        [
-            REASON_REVOKED_BY_USER.into(),
-            target.id.into(),
-            user_id.into(),
-        ],
-    ))
-    .await?;
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE user_sessions \
+             SET revoked_at = now(), revoked_reason = $1 \
+             WHERE id = $2 AND user_id = $3 AND revoked_at IS NULL \
+             RETURNING id",
+            [
+                REASON_REVOKED_BY_USER.into(),
+                target.id.into(),
+                user_id.into(),
+            ],
+        ))
+        .await?;
+    Ok(row.and_then(|r| r.try_get::<i64>("", "id").ok()))
+}
+
+/// Revoke one non-current session owned by `user_id` identified by `target_pid`.
+///
+/// # Errors
+/// `SessionNotFound`, `CannotRevokeCurrentSession`, or database errors.
+pub async fn revoke_by_pid_for_user<C: ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+    target_pid: Uuid,
+    current_session_id: i64,
+) -> Result<(), AppError> {
+    let _ =
+        revoke_by_pid_for_user_returning_id(db, user_id, target_pid, current_session_id).await?;
     Ok(())
 }
 
@@ -298,6 +316,28 @@ pub async fn find_active_with_user_by_token_hash<C: ConnectionTrait>(
     }
 
     Ok(Some((session, user)))
+}
+
+/// Revoke one session by `token_hash` idempotently, returning its session ID if revoked.
+///
+/// # Errors
+/// Database errors.
+pub async fn revoke_by_token_hash_returning_id<C: ConnectionTrait>(
+    db: &C,
+    token_hash: &str,
+    reason: &str,
+) -> Result<Option<i64>, AppError> {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE user_sessions \
+             SET revoked_at = now(), revoked_reason = $1 \
+             WHERE token_hash = $2 AND revoked_at IS NULL \
+             RETURNING id",
+            [reason.into(), token_hash.into()],
+        ))
+        .await?;
+    Ok(row.and_then(|r| r.try_get::<i64>("", "id").ok()))
 }
 
 /// Revoke one session by `token_hash` idempotently.

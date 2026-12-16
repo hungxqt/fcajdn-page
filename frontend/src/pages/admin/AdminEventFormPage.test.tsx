@@ -1,11 +1,14 @@
+import { useEventStream } from '../../hooks/useEventStream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { AdminEventFormPage } from './AdminEventFormPage';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 import type { AdminEventView } from '../../types/api';
+
+vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
 
 const event: AdminEventView = {
   id: 'edit-event', title: 'Curated cloud day', description: 'Description', status: 'draft',
@@ -50,7 +53,8 @@ describe('AdminEventFormPage edit mode', () => {
   });
 
   it('shows the shared checkbox indicator when proposals are enabled', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(event)));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      Response.json(String(input).includes('/series') ? { data: [] } : event));
     render(<MemoryRouter initialEntries={['/admin/events/edit-event/edit']}><Routes>
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
     </Routes></MemoryRouter>);
@@ -564,4 +568,65 @@ describe('Round 7 event form', () => {
       expect(await screen.findByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
     }
   });
+});
+
+
+
+
+it('keeps a draft started while a delayed event reload is pending', async () => {
+  const replies: Array<(response: Response) => void> = [];
+  let loaded = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('/series')) return Response.json({ data: [] });
+    if (loaded) return new Promise<Response>((resolve) => replies.push(resolve));
+    loaded = true;
+    return Response.json(event);
+  });
+  renderForm('edit');
+  const title = await screen.findByLabelText(/Event name/);
+  const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+    options.topics.includes('event:edit-event:detail')).pop()![0];
+
+  await act(async () => stream.onEvent?.([]));
+  expect(replies).toHaveLength(1);
+  fireEvent.change(title, { target: { value: 'Unsaved title' } });
+  changeDateTime24(screen.getByLabelText(/Start time/), '2026-12-20T09:15');
+  await act(async () => replies[0](Response.json({ ...event, title: 'Remote title' })));
+
+  expect(title).toHaveValue('Unsaved title');
+  expect(dateTime24Value(screen.getByLabelText(/Start time/))).toBe('2026-12-20T09:15');
+  expect(screen.getByRole('button', { name: 'Sync latest' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sync latest' }));
+  expect(replies).toHaveLength(2);
+  fireEvent.change(title, { target: { value: 'Edited during manual sync' } });
+  await act(async () => replies[1](Response.json({ ...event, title: 'Synced title' })));
+  expect(title).toHaveValue('Edited during manual sync');
+  expect(screen.getByRole('button', { name: 'Sync latest' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sync latest' }));
+  await act(async () => replies[2](Response.json({ ...event, title: 'Synced title' })));
+  expect(title).toHaveValue('Synced title');
+  expect(screen.queryByRole('button', { name: 'Sync latest' })).not.toBeInTheDocument();
+});
+
+it('applies only the latest event reload when stream responses arrive in reverse order', async () => {
+  const replies: Array<(response: Response) => void> = [];
+  let loaded = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('/series')) return Response.json({ data: [] });
+    if (loaded) return new Promise<Response>((resolve) => replies.push(resolve));
+    loaded = true;
+    return Response.json(event);
+  });
+  renderForm('edit');
+  const title = await screen.findByLabelText(/Event name/);
+  const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+    options.topics.includes('event:edit-event:detail')).pop()![0];
+  await act(async () => stream.onEvent?.([]));
+  await act(async () => stream.onResync?.({ reason: 'reconnected' }));
+  expect(replies).toHaveLength(2);
+  await act(async () => replies[1](Response.json({ ...event, title: 'New event title' })));
+  await act(async () => replies[0](Response.json({ ...event, title: 'Stale event title' })));
+  expect(title).toHaveValue('New event title');
 });

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../../hooks/useEventStream';
 import {
   AlertTriangle,
   ArrowDown,
@@ -89,7 +90,11 @@ export interface AdminEventPrepTabProps {
   onSummaryChange?: (summary: PrepChecklistSummaryView) => void;
 }
 
-export function AdminEventPrepTab({
+export function AdminEventPrepTab(props: AdminEventPrepTabProps) {
+  return <EventPrepChecklist key={props.eventId} {...props} />;
+}
+
+function EventPrepChecklist({
   eventId,
   eventStartsAt,
   eventTimezone,
@@ -124,54 +129,107 @@ export function AdminEventPrepTab({
   const [deleting, setDeleting] = useState(false);
 
   const isReadOnly = eventStatus === 'cancelled';
+  const dataRef = useRef<EventPrepChecklistResponse | null>(null);
+  const checklistLoad = useRef<AbortController | null>(null);
+  const active = useRef(false);
+  const summaryListener = useRef(onSummaryChange);
+  useLayoutEffect(() => {
+    summaryListener.current = onSummaryChange;
+  }, [onSummaryChange]);
+
+  const applyChecklist = useCallback((next: EventPrepChecklistResponse) => {
+    dataRef.current = next;
+    setData(next);
+    summaryListener.current?.(next.summary);
+  }, []);
 
   const loadChecklist = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
+    async (silent = false) => {
+      if (!active.current) return;
+      checklistLoad.current?.abort();
+      const controller = new AbortController();
+      checklistLoad.current = controller;
+      const { signal } = controller;
+      const skipSpinner = silent && dataRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await getAdminEventPrepChecklist(eventId, signal);
-        if (signal?.aborted) return;
-        setData(res);
-        onSummaryChange?.(res.summary);
+        if (signal.aborted) return;
+        applyChecklist(res);
+        setLoadError(null);
       } catch (err) {
-        if (signal?.aborted) return;
-        setLoadError(getFriendlyErrorMessage(err));
+        if (!signal.aborted && !skipSpinner) setLoadError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) {
+        if (!signal.aborted) {
+          checklistLoad.current = null;
           setLoading(false);
         }
       }
     },
-    [eventId, onSummaryChange],
+    [applyChecklist, eventId],
   );
 
-  useEffect(() => {
-    const controller = new AbortController();
-    Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void loadChecklist(controller.signal);
-      }
+  useLayoutEffect(() => {
+    active.current = true;
+    const mount = new AbortController();
+    void Promise.resolve().then(() => {
+      if (!mount.signal.aborted && !checklistLoad.current) void loadChecklist();
     });
-    return () => controller.abort();
+    return () => {
+      active.current = false;
+      mount.abort();
+      checklistLoad.current?.abort();
+      checklistLoad.current = null;
+    };
   }, [loadChecklist]);
 
-  const applyTaskPatchToState = useCallback(
-    (updatedTask: PrepTaskView) => {
-      setData((prev) => {
-        if (!prev) return prev;
-        const nextTasks = prev.tasks.map((t) => (t.id === updatedTask.id ? updatedTask : t));
-        const nextSummary = buildSummaryFromTasks(nextTasks, prev.summary.applied_template_ids);
-        onSummaryChange?.(nextSummary);
-        return {
-          ...prev,
-          summary: nextSummary,
-          tasks: nextTasks,
-        };
-      });
-    },
-    [onSummaryChange],
-  );
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['event:' + eventId + ':prep'],
+    onEvent: () => void loadChecklist(true),
+    onResync: () => void loadChecklist(true),
+  });
+
+  const applyMutationResult = (
+    snapshotBeforeWrite: EventPrepChecklistResponse | null,
+    update: (current: EventPrepChecklistResponse) => EventPrepChecklistResponse,
+  ) => {
+    if (!active.current || !dataRef.current) return;
+    const current = dataRef.current;
+    const snapshotChanged = current !== snapshotBeforeWrite;
+    const refreshPending = checklistLoad.current !== null;
+    if (!snapshotChanged) {
+      const next = update(current);
+      if (next !== current) applyChecklist(next);
+    }
+    // A GET can see this write before its response arrives. Read again after
+    // the write to reconcile any changes that an overlapping request missed.
+    if (snapshotChanged || refreshPending) void loadChecklist(true);
+  };
+
+  const updateTasks = (
+    snapshotBeforeWrite: EventPrepChecklistResponse | null,
+    update: (tasks: PrepTaskView[]) => PrepTaskView[],
+  ) => {
+    applyMutationResult(snapshotBeforeWrite, (current) => {
+      const tasks = update(current.tasks);
+      if (tasks === current.tasks) return current;
+      const summary = buildSummaryFromTasks(tasks, current.summary.applied_template_ids);
+      return { ...current, tasks, summary };
+    });
+  };
+
+  const applyTaskPatchToState = (
+    snapshotBeforeWrite: EventPrepChecklistResponse | null,
+    updatedTask: PrepTaskView,
+  ) => {
+    updateTasks(snapshotBeforeWrite, (tasks) =>
+      tasks.map((task) => task.id === updatedTask.id ? updatedTask : task),
+    );
+  };
 
   const handleToggleDone = async (task: PrepTaskView) => {
     if (isReadOnly || mutatingIds.has(task.id)) return;
@@ -180,7 +238,7 @@ export function AdminEventPrepTab({
     setMutatingIds((prev) => new Set(prev).add(task.id));
     try {
       const updated = await updateAdminEventPrepTask(eventId, task.id, { status: nextStatus });
-      applyTaskPatchToState(updated);
+      applyTaskPatchToState(data, updated);
       setAnnouncement(`Task ${task.title} marked as ${PREP_STATUS_LABELS[nextStatus]}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -199,7 +257,7 @@ export function AdminEventPrepTab({
     setMutatingIds((prev) => new Set(prev).add(task.id));
     try {
       const updated = await updateAdminEventPrepTask(eventId, task.id, { status: nextStatus });
-      applyTaskPatchToState(updated);
+      applyTaskPatchToState(data, updated);
       setAnnouncement(`Task ${task.title} status updated to ${PREP_STATUS_LABELS[nextStatus]}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -220,7 +278,7 @@ export function AdminEventPrepTab({
       const updated = await updateAdminEventPrepTask(eventId, task.id, {
         assignee_user_id: nextAssigneeId || null,
       });
-      applyTaskPatchToState(updated);
+      applyTaskPatchToState(data, updated);
       setAnnouncement(
         updated.assignee
           ? `Assigned ${task.title} to ${updated.assignee.display_name}.`
@@ -268,8 +326,7 @@ export function AdminEventPrepTab({
       const next = await reorderAdminEventPrepTasks(eventId, {
         task_ids: allTasks.map((t) => t.id),
       });
-      setData(next);
-      onSummaryChange?.(next.summary);
+      applyMutationResult(data, () => next);
       setAnnouncement('Prep tasks reordered.');
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -286,17 +343,7 @@ export function AdminEventPrepTab({
       await deleteAdminEventPrepTask(eventId, deleteTarget.id);
       const removed = deleteTarget;
       setDeleteTarget(null);
-      setData((prev) => {
-        if (!prev) return prev;
-        const nextTasks = prev.tasks.filter((t) => t.id !== removed.id);
-        const nextSummary = buildSummaryFromTasks(nextTasks, prev.summary.applied_template_ids);
-        onSummaryChange?.(nextSummary);
-        return {
-          ...prev,
-          summary: nextSummary,
-          tasks: nextTasks,
-        };
-      });
+      updateTasks(data, (tasks) => tasks.filter((task) => task.id !== removed.id));
       setAnnouncement(`Deleted task ${removed.title}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -835,8 +882,7 @@ export function AdminEventPrepTab({
         eventTimezone={eventTimezone}
         appliedTemplateIds={summary.applied_template_ids}
         onApplied={(next, tplName) => {
-          setData(next);
-          onSummaryChange?.(next.summary);
+          applyMutationResult(data, () => next);
           setAnnouncement(`Applied template ${tplName}.`);
         }}
         onClose={() => setApplyModalOpen(false)}
@@ -851,19 +897,12 @@ export function AdminEventPrepTab({
         eligibleAssignees={eligible_assignees}
         onSaved={(saved) => {
           if (taskModalState.open && taskModalState.mode === 'edit') {
-            applyTaskPatchToState(saved);
+            applyTaskPatchToState(data, saved);
             setAnnouncement(`Updated task ${saved.title}.`);
           } else {
-            setData((prev) => {
-              if (!prev) return prev;
-              const nextTasks = [...prev.tasks, saved];
-              const nextSummary = buildSummaryFromTasks(
-                nextTasks,
-                prev.summary.applied_template_ids,
-              );
-              onSummaryChange?.(nextSummary);
-              return { ...prev, summary: nextSummary, tasks: nextTasks };
-            });
+            updateTasks(data, (tasks) =>
+              tasks.some((task) => task.id === saved.id) ? tasks : [...tasks, saved],
+            );
             setAnnouncement(`Added task ${saved.title}.`);
           }
         }}

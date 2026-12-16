@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AudioLines, Trash2, UserPlus, Users } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -44,23 +45,39 @@ export function SubmissionCoSpeakersPanel({
   const [audioBusy, setAudioBusy] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const [audioResult, setAudioResult] = useState<RehearsalAnalysisResult | null>(null);
+  const hasLoadedRef = useRef(false);
 
-  const loadInvites = useCallback(async (signal?: AbortSignal) => {
+  const loadInvites = useCallback(async (signal?: AbortSignal, silent = false) => {
     await Promise.resolve();
     if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await listSubmissionCoSpeakers(submissionId, signal);
-      setInvites(Array.isArray(res?.data) ? res.data : []);
+      if (!signal?.aborted) {
+        setInvites(Array.isArray(res?.data) ? res.data : []);
+        setError(null);
+        hasLoadedRef.current = true;
+      }
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && !skipSpinner) setLoading(false);
     }
   }, [submissionId]);
+
+  useEventStream({
+    module: 'realtime.speaker_proposals',
+    topics: ['me:submissions'],
+    enabled: Boolean(submissionId),
+    onEvent: () => void loadInvites(undefined, true),
+    onResync: () => void loadInvites(undefined, true),
+  });
 
   useEffect(() => {
     const controller = new AbortController();

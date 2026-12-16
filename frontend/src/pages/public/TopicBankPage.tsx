@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Lightbulb, Mic, Pencil, Plus, Search, ThumbsUp, Undo2, Users } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
@@ -91,6 +92,7 @@ export function TopicBankPage() {
   const [withdrawTarget, setWithdrawTarget] = useState<TopicRequestView | null>(null);
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -106,15 +108,21 @@ export function TopicBankPage() {
     return () => controller.abort();
   }, []);
 
-  const loadTopics = useCallback(async (signal?: AbortSignal) => {
+  const loadTopics = useCallback(async (signal?: AbortSignal, silent = false) => {
     await Promise.resolve();
     if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       if (routeTopicId) {
         const detail = await getTopicRequest(routeTopicId, signal);
-        if (!signal?.aborted) setItems(detail ? [detail] : []);
+        if (!signal?.aborted) {
+          setItems(detail ? [detail] : []);
+          hasLoadedRef.current = true;
+        }
       } else {
         const res = await listTopicRequests({
           topic_id: queryTopicId,
@@ -125,14 +133,17 @@ export function TopicBankPage() {
           page_size: 50,
           signal,
         });
-        if (!signal?.aborted) setItems(Array.isArray(res?.data) ? res.data : []);
+        if (!signal?.aborted) {
+          setItems(Array.isArray(res?.data) ? res.data : []);
+          hasLoadedRef.current = true;
+        }
       }
     } catch (err) {
-      if (!signal?.aborted) {
+      if (!signal?.aborted && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && !skipSpinner) setLoading(false);
     }
   }, [queryTopicId, routeTopicId, searchQuery, sortBy, statusFilter, tagFilter]);
 
@@ -145,6 +156,13 @@ export function TopicBankPage() {
     });
     return () => controller.abort();
   }, [loadTopics]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: ['public:topics'],
+    onEvent: () => void loadTopics(undefined, true),
+    onResync: () => void loadTopics(undefined, true),
+  });
 
   useEffect(() => {
     const clean = title.trim();

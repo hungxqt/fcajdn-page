@@ -43,7 +43,10 @@ use crate::{
         events::{self, EventStatus},
         users,
     },
-    services::{begin_locking_tx, event_staff},
+    services::{
+        begin_locking_tx, event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     views::{
         common::rfc3339,
         event_polls::{
@@ -1048,6 +1051,16 @@ pub async fn cast_vote(
 
     tx.commit().await?;
 
+    if !idempotent_replay {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::LiveQa,
+            event.pid,
+            format!("event:{}:polls", event.pid),
+            EventAudience::Public,
+        );
+    }
+
     Ok((
         CastPollVoteResponseView {
             idempotent_replay,
@@ -1203,6 +1216,17 @@ pub async fn create_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, created_poll).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1386,8 +1410,25 @@ pub async fn update_poll(
     )
     .await?;
 
+    let is_draft_poll = updated_poll.status == PollStatus::Draft.as_str();
     let view = hydrate_single_admin_poll(&tx, &event, updated_poll).await?;
     tx.commit().await?;
+    let audience = if is_draft_poll {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1464,6 +1505,14 @@ pub async fn open_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1513,6 +1562,14 @@ pub async fn close_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1577,6 +1634,14 @@ pub async fn reveal_quiz_answer(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1625,6 +1690,14 @@ pub async fn archive_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 

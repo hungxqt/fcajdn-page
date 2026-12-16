@@ -16,6 +16,7 @@ use crate::{
         events::{self, EventStatus},
         user_event_recaps as recap_model,
     },
+    services::realtime::{self, EventAudience, RealtimeModule},
     views::{
         common::{rfc3339, ListResponse},
         recaps::{
@@ -264,6 +265,12 @@ pub async fn generate_my_recap(
         serde_json::to_value(&summary).map_err(|e| AppError::Internal(e.to_string()))?;
     let saved =
         recap_model::Model::upsert_snapshot(&ctx.db, event.id, actor.id, summary_json).await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AttendeeRegistration,
+        "me:tickets",
+        EventAudience::User(actor.id),
+    );
     build_view(saved, event.pid, event.title)
 }
 

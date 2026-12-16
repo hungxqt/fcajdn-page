@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import FullCalendar, {
   type CalendarRef,
   type DatesSetInfo,
@@ -138,7 +139,12 @@ export function EventsCalendar({
   const latestMonthRef = useRef(month);
   const onMonthChangeRef = useRef(onMonthChange);
   const requestGenerationRef = useRef(0);
+  const silentControllerRef = useRef<AbortController | null>(null);
   const pendingScrollTodayRef = useRef(false);
+
+  const isLoaded = loadState.status === 'loaded' && loadState.requestKey === (visibleRange
+    ? `${visibleRange.from}|${visibleRange.to}|${filters.status}|${filters.locationType}|${filters.q}|${retryCounter}`
+    : null);
 
   useEffect(() => {
     latestMonthRef.current = month;
@@ -278,9 +284,51 @@ export function EventsCalendar({
 
     return () => {
       controller.abort();
+      silentControllerRef.current?.abort();
       requestGenerationRef.current += 1;
     };
   }, [visibleRange, currentRequestKey, filters]);
+
+  const reloadCalendarSilent = useCallback(() => {
+    if (!visibleRange || !currentRequestKey) return;
+    if (!isLoaded) {
+      setRetryCounter((c) => c + 1);
+      return;
+    }
+    silentControllerRef.current?.abort();
+    const controller = new AbortController();
+    silentControllerRef.current = controller;
+    const keySnapshot = currentRequestKey;
+    void fetchCalendarEvents(visibleRange, filters, controller.signal)
+      .then((fetched) => {
+        if (controller.signal.aborted) return;
+        for (const ev of fetched) {
+          toCalendarEvent(ev);
+        }
+        setLoadState({
+          requestKey: keySnapshot,
+          status: 'loaded',
+          events: fetched,
+          errorMessage: null,
+        });
+      })
+      .catch((err) => {
+        if (isAbortError(err) || controller.signal.aborted) return;
+      })
+      .finally(() => {
+        if (silentControllerRef.current === controller) {
+          silentControllerRef.current = null;
+        }
+      });
+  }, [visibleRange, currentRequestKey, filters, isLoaded]);
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:events'],
+    enabled: Boolean(visibleRange),
+    onEvent: reloadCalendarSilent,
+    onResync: reloadCalendarSilent,
+  });
 
   const isCurrentRequest = currentRequestKey !== null && loadState.requestKey === currentRequestKey;
   const effectiveStatus: CalendarLoadState['status'] = isCurrentRequest

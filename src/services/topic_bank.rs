@@ -27,7 +27,10 @@ use crate::{
         },
         community_topic_votes as vote_model, outbox_events,
     },
-    services::{begin_locking_tx, outbox},
+    services::{
+        begin_locking_tx, outbox,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
 };
 
 const SIMILAR_TOPICS_LIMIT: i64 = 5;
@@ -472,6 +475,12 @@ pub async fn create(
     let created = sea_orm::ActiveModelTrait::insert(am, &tx).await?;
     vote_model::Model::insert_in_tx(&tx, created.id, actor.id).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
 
     crate::services::badges::try_reconcile_best_effort(&ctx.db, actor.id, None).await;
 
@@ -526,6 +535,12 @@ pub async fn update_own(
     am.updated_at = Set(now);
     let updated = sea_orm::ActiveModelTrait::update(am, &tx).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
 
     let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![updated], false).await?;
     hydrated
@@ -569,6 +584,12 @@ pub async fn withdraw_own(
     am.updated_at = Set(now);
     let updated = sea_orm::ActiveModelTrait::update(am, &tx).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
 
     let hydrated = hydrate_list(&ctx.db, Some(actor.id), vec![updated], false).await?;
     hydrated
@@ -611,6 +632,12 @@ pub async fn toggle_vote(
         (u, true)
     };
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
 
     Ok((updated.pid, updated.vote_count, viewer_has_voted))
 }
@@ -643,6 +670,12 @@ pub async fn upsert_speaker_interest(
     let saved = interest_model::Model::upsert_in_tx(&tx, topic.id, actor.id, note).await?;
     let (_, interest_count) = topic_model::Model::recompute_counts_in_tx(&tx, topic.id).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
 
     Ok((topic.pid, interest_count, saved.note))
 }
@@ -673,6 +706,12 @@ pub async fn remove_speaker_interest(
     interest_model::Model::delete_in_tx(&tx, topic.id, actor.id).await?;
     let (_, interest_count) = topic_model::Model::recompute_counts_in_tx(&tx, topic.id).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
 
     Ok((topic.pid, interest_count))
 }
@@ -800,6 +839,13 @@ pub async fn admin_moderate(
     };
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
 
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
@@ -965,6 +1011,13 @@ pub async fn admin_merge(
     .await?;
 
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Community,
+        "public:topics",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
 
     let hydrated = hydrate_list(
         &ctx.db,

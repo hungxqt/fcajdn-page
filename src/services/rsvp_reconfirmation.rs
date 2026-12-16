@@ -7,7 +7,7 @@
 //! - Opt-in deadline auto-release sweep (`release_expired_batch`) gated strictly on
 //!   `rsvp_reconfirmation_auto_release_enabled = TRUE`.
 
-use std::{collections::HashSet, str::FromStr};
+use std::{collections::HashSet, str::FromStr, sync::Arc};
 
 use chrono::{DateTime, Duration, Utc};
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker};
@@ -39,7 +39,9 @@ use crate::{
         events::{EventStatus, LocationType, Model as EventModel},
         outbox_events,
     },
-    services::{begin_locking_tx, rsvp_reconfirmation_tokens},
+    services::{
+        analytics::CommunityImpactCache, begin_locking_tx, realtime, rsvp_reconfirmation_tokens,
+    },
     settings::AppSettings,
     workers::send_email_notification::{SendEmailArgs, SendEmailNotificationWorker},
 };
@@ -363,9 +365,20 @@ pub async fn respond_with_token(
     let _app = AttendeeAppModel::find_by_participation_id_for_update(&tx, part.id).await?;
     let _user = users::Model::find_by_id_for_share(&tx, part.user_id).await?;
 
+    let part_user_id = part.user_id;
+    let event_pid = event.pid;
     let outcome =
         apply_reconfirmation_action_in_tx(&tx, &mut event, part, action, false, now_utc).await?;
     tx.commit().await?;
+    if !outcome.already_applied {
+        let released = action == ReconfirmationAction::Release;
+        if released {
+            if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+                cache.invalidate().await;
+            }
+        }
+        realtime::notify_registration_changed(ctx, event_pid, &[part_user_id], released, released);
+    }
     if action == ReconfirmationAction::Release && !outcome.already_applied {
         if let Err(err) =
             crate::services::chatops::triggers::on_seat_released(ctx, unlocked_event.id).await
@@ -418,10 +431,21 @@ pub async fn respond_as_owner(
     let _app = AttendeeAppModel::find_by_participation_id_for_update(&tx, part.id).await?;
     let _user = users::Model::find_by_id_for_share(&tx, part.user_id).await?;
 
+    let part_user_id = part.user_id;
+    let event_pid = event.pid;
     let now_utc = Utc::now();
     let outcome =
         apply_reconfirmation_action_in_tx(&tx, &mut event, part, action, true, now_utc).await?;
     tx.commit().await?;
+    if !outcome.already_applied {
+        let released = action == ReconfirmationAction::Release;
+        if released {
+            if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+                cache.invalidate().await;
+            }
+        }
+        realtime::notify_registration_changed(ctx, event_pid, &[part_user_id], released, released);
+    }
     if action == ReconfirmationAction::Release && !outcome.already_applied {
         if let Err(err) =
             crate::services::chatops::triggers::on_seat_released(ctx, owned.event_id).await
@@ -592,7 +616,7 @@ pub async fn release_expired_batch(ctx: &AppContext) -> Result<ReleaseExpiredSum
 
     let mut summary = ReleaseExpiredSummary::default();
     for event_id in candidate_ids {
-        let (event_released, event_skipped, email_ids) =
+        let (event_released, event_skipped, email_ids, event_pid, mut released_user_ids) =
             release_expired_for_event(&ctx.db, event_id).await?;
         if event_released > 0 || event_skipped > 0 {
             summary.events_processed += 1;
@@ -616,6 +640,14 @@ pub async fn release_expired_batch(ctx: &AppContext) -> Result<ReleaseExpiredSum
             }
         }
         if event_released > 0 {
+            released_user_ids.sort_unstable();
+            released_user_ids.dedup();
+            if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+                cache.invalidate().await;
+            }
+            realtime::notify_registration_changed(ctx, event_pid, &released_user_ids, true, true);
+            realtime::notify_user_notifications_created(ctx, &released_user_ids);
+            realtime::notify_audit_logged(ctx);
             if let Err(err) =
                 crate::services::chatops::triggers::on_seat_released(ctx, event_id).await
             {
@@ -633,7 +665,7 @@ pub async fn release_expired_batch(ctx: &AppContext) -> Result<ReleaseExpiredSum
 async fn release_expired_for_event(
     db: &sea_orm::DatabaseConnection,
     event_id: i64,
-) -> Result<(u64, u64, Vec<i64>), AppError> {
+) -> Result<(u64, u64, Vec<i64>, Uuid, Vec<i64>), AppError> {
     let tx = begin_locking_tx(db).await?;
     let Some(mut event) = events::Entity::find_by_id(event_id)
         .lock_exclusive()
@@ -641,13 +673,13 @@ async fn release_expired_for_event(
         .await?
     else {
         tx.rollback().await?;
-        return Ok((0, 0, Vec::new()));
+        return Ok((0, 0, Vec::new(), Uuid::nil(), Vec::new()));
     };
 
     let now_utc = Utc::now();
     let Some(deadline_at) = auto_release_deadline_at_utc(&event) else {
         tx.rollback().await?;
-        return Ok((0, 0, Vec::new()));
+        return Ok((0, 0, Vec::new(), Uuid::nil(), Vec::new()));
     };
     let deadline_hours = event.rsvp_reconfirmation_deadline_hours.unwrap_or(0);
     if event.status != EventStatus::Published.as_str()
@@ -657,7 +689,7 @@ async fn release_expired_for_event(
         || now_utc < deadline_at
     {
         tx.rollback().await?;
-        return Ok((0, 0, Vec::new()));
+        return Ok((0, 0, Vec::new(), Uuid::nil(), Vec::new()));
     }
 
     // Lock candidate attendee participations in ascending id order.
@@ -680,7 +712,7 @@ async fn release_expired_for_event(
 
     if pending_parts.is_empty() {
         tx.rollback().await?;
-        return Ok((0, 0, Vec::new()));
+        return Ok((0, 0, Vec::new(), Uuid::nil(), Vec::new()));
     }
 
     let part_ids: Vec<i64> = pending_parts.iter().map(|p| p.id).collect();
@@ -703,6 +735,7 @@ async fn release_expired_for_event(
     let mut released_count = 0_u64;
     let mut skipped_checked_in = 0_u64;
     let mut email_ids = Vec::new();
+    let mut released_user_ids = Vec::new();
     let safe_title: String = event
         .title
         .chars()
@@ -765,6 +798,7 @@ async fn release_expired_for_event(
         EventModel::drop_registered_count(&tx, event.id).await?;
         event.registered_count -= 1;
         released_count += 1;
+        released_user_ids.push(user.id);
 
         admin_audit_logs::Model::record_in_tx(
             &tx,
@@ -811,7 +845,13 @@ ON CONFLICT (dedupe_key) DO NOTHING",
     }
 
     tx.commit().await?;
-    Ok((released_count, skipped_checked_in, email_ids))
+    Ok((
+        released_count,
+        skipped_checked_in,
+        email_ids,
+        event.pid,
+        released_user_ids,
+    ))
 }
 
 async fn insert_auto_released_email_if_deliverable(

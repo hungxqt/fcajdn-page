@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEventStream } from './useEventStream';
 import { apiFetch, ApiError } from '../lib/api';
 import type { TicketView } from '../types/api';
 
@@ -34,6 +35,8 @@ interface Options {
   ownerKey?: string | null;
   /** Also refresh on window focus (desktop window switch), not only when the page becomes visible. */
   refreshOnFocus?: boolean;
+  /** Event UUID for subscribing to event detail / check-in updates while viewing ticket. */
+  eventId?: string | null;
 }
 
 interface Loaded {
@@ -180,6 +183,34 @@ export function useParticipationTicket(participationId: string | null, options: 
       document.removeEventListener('visibilitychange', onReturn);
     };
   }, [load, participationId, refreshOnFocus]);
+
+  const resolvedEventId =
+    options.eventId ??
+    (loaded.state.status === 'ready' ? loaded.state.ticket.event.id : null);
+
+  useEventStream({
+    module: 'realtime.attendee_registration',
+    topics: ['me:tickets', 'me:registrations'],
+    enabled: Boolean(participationId),
+    onEvent: () => {
+      if (!inFlightRef.current) void load(true);
+    },
+    onResync: () => {
+      if (!inFlightRef.current) void load(true);
+    },
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:detail`] : [],
+    enabled: Boolean(participationId && resolvedEventId),
+    onEvent: () => {
+      if (!inFlightRef.current) void load(true);
+    },
+    onResync: () => {
+      if (!inFlightRef.current) void load(true);
+    },
+  });
 
   // A result for another user or another participation is never shown, even before the effects run.
   const current = loaded.ownerKey === ownerKey && loaded.participationId === participationId;

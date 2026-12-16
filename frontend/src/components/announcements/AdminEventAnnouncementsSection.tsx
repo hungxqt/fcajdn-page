@@ -1,7 +1,8 @@
 import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ExternalLink, Mail, Send } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -124,26 +125,33 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   const canPublish = event.status === 'published' || event.status === 'completed';
+  const hasLoadedRef = useRef(false);
 
   const loadHistory = useCallback(
-    async (targetPage: number, signal?: AbortSignal) => {
+    async (targetPage: number, signal?: AbortSignal, silent = false) => {
       await Promise.resolve();
       if (signal?.aborted) return;
-      setLoading(true);
-      setLoadError(null);
+      const skipSpinner = silent && hasLoadedRef.current;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await listAdminEventAnnouncements(event.id, {
           page: targetPage,
           page_size: 10,
           signal,
         });
+        if (signal?.aborted) return;
         setItems(res.data);
         setMeta(res.meta);
+        setLoadError(null);
+        hasLoadedRef.current = true;
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        setLoadError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setLoadError(getFriendlyErrorMessage(err));
       } finally {
-        setLoading(false);
+        if (!skipSpinner) setLoading(false);
       }
     },
     [event.id],
@@ -158,6 +166,13 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
     });
     return () => controller.abort();
   }, [loadHistory, page]);
+
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: [`event:${event.id}:announcements`],
+    onEvent: () => void loadHistory(page, undefined, true),
+    onResync: () => void loadHistory(page, undefined, true),
+  });
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
