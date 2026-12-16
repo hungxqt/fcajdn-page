@@ -226,7 +226,6 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
       # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
       # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -255,10 +254,14 @@ jobs:
           cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356
           mb --ignore-existing local/event-platform-test
       - name: Run request and migration tests
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           cargo test --test mod -- requests:: migration::
       - name: Summarize template DB timings
         if: always()
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           if [ ! -s "$TEST_DB_METRICS_FILE" ]; then
             echo "No template DB metrics recorded."
@@ -341,7 +344,6 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
       # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
       # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -372,10 +374,14 @@ jobs:
           cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356
           mb --ignore-existing local/event-platform-test
       - name: Run the other integration tests
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           cargo test --test mod -- --skip requests:: --skip migration::
       - name: Summarize template DB timings
         if: always()
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           if [ ! -s "$TEST_DB_METRICS_FILE" ]; then
             echo "No template DB metrics recorded."
@@ -452,7 +458,6 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
       # Line tables keep file:line in panics and backtraces; dependencies already have debug = false.
       # Keep these identical in all shards: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -490,12 +495,16 @@ jobs:
           cgr.dev/chainguard/minio-client@sha256:56fc06cf128a1398407497cadae256989dd244e2d15865cf81fc3c7aa06e3356
           mb --ignore-existing local/event-platform-test
       - name: Run unit, bin, e2e and doc tests
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           cargo test --workspace --lib --bins
           cargo test -p event_platform --test e2e
           cargo test --workspace --doc
       - name: Summarize template DB timings
         if: always()
+        env:
+          TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
         run: |
           if [ ! -s "$TEST_DB_METRICS_FILE" ]; then
             echo "No template DB metrics recorded."

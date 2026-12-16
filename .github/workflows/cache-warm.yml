@@ -70,7 +70,6 @@ jobs:
       STORAGE_ENDPOINT: http://127.0.0.1:9000
       STORAGE_ACCESS_KEY_ID: minioadmin
       STORAGE_SECRET_ACCESS_KEY: minioadmin
-      TEST_DB_METRICS_FILE: ${{ runner.temp }}/test-db-metrics.tsv
       # Keep these identical to the test shards in ci.yaml: rust-cache puts CARGO_* variables into its cache key.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
