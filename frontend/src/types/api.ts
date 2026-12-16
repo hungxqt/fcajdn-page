@@ -52,6 +52,7 @@ import type {
   UploadTargetView,
   UserAttendanceEventBriefView,
   UserAttendanceHistoryItemView,
+  UserRegistrationHistoryItemView,
   UserView,
   ViewerParticipationView,
   ViewerView,
@@ -329,6 +330,7 @@ export type UserAttendanceOutcome = 'checked_in' | 'no_show';
 export type UserAttendanceOutcomeFilter = 'all' | UserAttendanceOutcome;
 export type UserAttendanceEventSummary = UserAttendanceEventBriefView;
 export type UserAttendanceListResponse = ListResponse<UserAttendanceHistoryItemView>;
+export type UserRegistrationHistoryResponse = ListResponse<UserRegistrationHistoryItemView>;
 
 export type FeedbackStarRating = 1 | 2 | 3 | 4 | 5;
 export type FeedbackDistribution = FeedbackDistributionView;

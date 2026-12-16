@@ -153,7 +153,10 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
           { status: 200 },
         );
       }
-      if (url.startsWith('/api/v1/admin/users/user-att-1/attendance')) {
+      if (url === '/api/v1/admin/users/user-att-1/registrations?page=1&page_size=20') {
+        return Response.json({ error: 'forbidden' }, { status: 403 });
+      }
+      if (new URL(url, 'https://example.test').pathname === '/api/v1/admin/users/user-att-1/attendance') {
         attendanceQueries.push(url);
         const parsed = new URL(url, 'https://example.test');
         const outcome = parsed.searchParams.get('outcome') ?? 'all';
@@ -272,6 +275,11 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(
       await screen.findByRole('heading', { name: /Check-in history & attendance/i }),
     ).toBeInTheDocument();
+
+    const registrations = await screen.findByRole('region', { name: 'Registration history' });
+    expect(await within(registrations).findByRole('alert')).toHaveTextContent(
+      'Could not load registration history',
+    );
 
     // Summary counters + cutover-safety explanation caption
     expect(screen.getByText('Checked in (attendee)')).toBeInTheDocument();

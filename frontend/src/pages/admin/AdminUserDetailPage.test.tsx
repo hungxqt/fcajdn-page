@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
+import { useEventStream } from '../../hooks/useEventStream';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
-import type { AdminUserDetailView, UserView } from '../../types/api';
+import type { AdminUserDetailView, UserRegistrationHistoryResponse, UserView } from '../../types/api';
 import { AdminUserDetailPage } from './AdminUserDetailPage';
+
+vi.mock('../../hooks/useEventStream', () => ({
+  useEventStream: vi.fn(),
+  useEventStreamSubscriptions: vi.fn(),
+}));
 
 function makeAdminActor(): UserView {
   return {
@@ -118,10 +124,22 @@ function jsonResponse(body: unknown, status = 200) {
   );
 }
 
+const emptyHistory = {
+  data: [],
+  meta: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
+};
+
+function isInitialHistoryRequest(url: string, userId: string) {
+  const detailUrl = `/api/v1/admin/users/${userId}`;
+  return url === `${detailUrl}/attendance?outcome=all&page=1&page_size=20`
+    || url === `${detailUrl}/registrations?page=1&page_size=20`;
+}
+
 describe('AdminUserDetailPage characterization suite', () => {
   beforeEach(() => {
     clearCsrfToken();
     vi.restoreAllMocks();
+    vi.clearAllMocks();
   });
 
   afterEach(() => {
@@ -145,7 +163,8 @@ describe('AdminUserDetailPage characterization suite', () => {
     }
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input);
-      if (url.endsWith('/api/v1/admin/users/' + target.id)) return jsonResponse(target);
+      if (url === '/api/v1/admin/users/' + target.id) return jsonResponse(target);
+      if (isInitialHistoryRequest(url, target.id)) return jsonResponse(emptyHistory);
       return jsonResponse({ error: 'not_found' }, 404);
     });
     render(
@@ -199,11 +218,8 @@ describe('AdminUserDetailPage characterization suite', () => {
           recent_audits: [],
         });
       }
-      if (url.includes('/attendance')) {
-        return jsonResponse({
-          data: [],
-          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
-        });
+      if (isInitialHistoryRequest(url, currentDetail.id)) {
+        return jsonResponse(emptyHistory);
       }
       if (url.endsWith('/verify-account') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -333,11 +349,8 @@ describe('AdminUserDetailPage characterization suite', () => {
           recent_audits: [],
         });
       }
-      if (url.includes('/attendance')) {
-        return jsonResponse({
-          data: [],
-          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
-        });
+      if (isInitialHistoryRequest(url, currentDetail.id)) {
+        return jsonResponse(emptyHistory);
       }
       if (url.endsWith('/role') && init?.method === 'PATCH') {
         const body = JSON.parse(String(init.body)) as { role: 'user' | 'admin' };
@@ -425,6 +438,162 @@ describe('AdminUserDetailPage characterization suite', () => {
       'role:user',
       'suspend:Vi phạm nội quy',
       'reactivate',
+    ]);
+  });
+
+  it('preserves SSE refresh and role mutation guards while updating the current registration page', async () => {
+    setCsrfToken('csrf-admin');
+    let detail = makeTargetUser({
+      id: 'f572aad4-5763-4a9c-a7b7-54755a4209d8',
+      registration_count: 22,
+    });
+    const detailUrl = `/api/v1/admin/users/${detail.id}`;
+    const routeUrl = `/api/v1/admin/users/${detail.id.toUpperCase()}`;
+    let staleDetail: ((response: Response) => void) | undefined;
+    let holdDetail = false;
+    const registrationRequests: string[] = [];
+    const attendanceRequests: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/v1/me') return jsonResponse(makeAdminActor());
+      if (url === routeUrl) {
+        if (holdDetail) {
+          return new Promise<Response>((resolve) => { staleDetail = resolve; });
+        }
+        return jsonResponse(detail);
+      }
+      if (url === '/api/v1/admin/settings/email-ownership') {
+        return jsonResponse({
+          require_email_ownership_for_password_reset: false,
+          require_email_ownership_for_event_emails: false,
+          updated_at: null,
+          updated_by_user_id: null,
+          recent_audits: [],
+        });
+      }
+      if (
+        url === `${routeUrl}/attendance?outcome=all&page=1&page_size=20`
+        || url === `${routeUrl}/attendance?outcome=all&page=2&page_size=20`
+      ) {
+        attendanceRequests.push(url);
+        const page = url.endsWith('page=2&page_size=20') ? 2 : 1;
+        return jsonResponse({
+          data: [{
+            participation_id: '6765a650-db88-42f2-960b-97a0af7c7d96',
+            participation_type: 'attendee',
+            participation_status: 'registered',
+            outcome: 'checked_in',
+            check_in_method: 'manual',
+            checked_in_at: '2026-12-20T02:00:00Z',
+            event: {
+              id: '798d8438-4f63-4eda-8754-81740d593e92',
+              title: `Attendance page ${page}`,
+              status: 'completed',
+              starts_at: '2026-12-20T02:00:00Z',
+              ends_at: '2026-12-20T05:00:00Z',
+            },
+          }],
+          meta: { page, page_size: 20, total_items: 21, total_pages: 2 },
+        });
+      }
+      if (
+        url === `${detailUrl}/registrations?page=1&page_size=20`
+        || url === `${detailUrl}/registrations?page=2&page_size=20`
+      ) {
+        registrationRequests.push(url);
+        const page = url.endsWith('page=2&page_size=20') ? 2 : 1;
+        const registrationHistory: UserRegistrationHistoryResponse = {
+          data: [{
+            registration_id: '355ece5c-33b0-42a4-a464-6333027c4775',
+            status: 'pending',
+            applied_at: '2026-11-01T00:00:00Z',
+            event: {
+              id: '798d8438-4f63-4eda-8754-81740d593e92',
+              title: `Registration page ${page}`,
+              status: 'published',
+              starts_at: '2026-12-20T02:00:00Z',
+              ends_at: '2026-12-20T05:00:00Z',
+            },
+            reason: 'Learn about the cloud.',
+            can_view_application: true,
+          }],
+          meta: { page, page_size: 20, total_items: detail.registration_count, total_pages: 2 },
+        };
+        return jsonResponse(registrationHistory);
+      }
+      if (url === `${detailUrl}/role` && init?.method === 'PATCH') {
+        detail = { ...detail, role: 'admin' };
+        return jsonResponse(detail);
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={[routeUrl.replace('/api/v1', '')]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users/:userId" element={<AdminUserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const history = within(await screen.findByRole('region', { name: 'Registration history' }));
+    const historyHeading = history.getByRole('heading');
+    expect(screen.getByRole('heading', { name: 'Event participation' })
+      .compareDocumentPosition(historyHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(historyHeading.compareDocumentPosition(screen.getByRole('heading', { name: 'Check-in history & attendance' }))
+      & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await history.findByRole('link', { name: 'Registration page 1' })).toBeInTheDocument();
+    const [pagination] = history.getAllByRole('navigation', { name: 'Pagination' });
+    fireEvent.click(within(pagination).getByRole('button', { name: 'Next' }));
+    expect(await history.findByRole('link', { name: 'Registration page 2' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Attendance page 1' })).toBeInTheDocument();
+    expect(attendanceRequests).toEqual([`${routeUrl}/attendance?outcome=all&page=1&page_size=20`]);
+
+    const [, , attendancePagination] = screen.getAllByRole('navigation', { name: 'Pagination' });
+    fireEvent.click(within(attendancePagination).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('link', { name: 'Attendance page 2' })).toBeInTheDocument();
+    expect(registrationRequests).toHaveLength(2);
+    expect(history.getByRole('link', { name: 'Registration page 2' })).toBeInTheDocument();
+
+    const subscriptions = vi.mocked(useEventStream).mock.calls.map(([options]) => options);
+    const users = subscriptions.find((options) => options.topics.includes('admin:users'))!;
+    const settings = subscriptions.find((options) => options.topics.includes('admin:settings'))!;
+    expect(users.module).toBe('realtime.admin_dashboard');
+    expect(settings.module).toBe('realtime.admin_dashboard');
+
+    await act(async () => settings.onEvent([]));
+    await act(async () => users.onEvent([]));
+    expect(registrationRequests).toHaveLength(2);
+    expect(history.getByRole('link', { name: 'Registration page 2' })).toBeInTheDocument();
+
+    detail = { ...detail, registration_count: 23 };
+    await act(async () => users.onEvent([]));
+    await waitFor(() => expect(history.getAllByText('Page 2 of 2 · 23 total items')).toHaveLength(2));
+    expect(registrationRequests).toEqual([
+      `${detailUrl}/registrations?page=1&page_size=20`,
+      `${detailUrl}/registrations?page=2&page_size=20`,
+      `${detailUrl}/registrations?page=2&page_size=20`,
+    ]);
+
+    holdDetail = true;
+    await act(async () => users.onResync?.({ reason: 'reconnected' }));
+    expect(staleDetail).toBeDefined();
+    const outdatedDetail = { ...detail, registration_count: 22 };
+    fireEvent.click(screen.getByText('Role & account status'));
+    const role = screen.getByLabelText(`Role for ${detail.name}`);
+    fireEvent.change(role, { target: { value: 'admin' } });
+    expect(await screen.findByText(`Changed role for ${detail.name} to Admin.`)).toBeInTheDocument();
+    await act(async () => staleDetail?.(Response.json(outdatedDetail)));
+
+    expect(role).toHaveValue('admin');
+    expect(history.getAllByText('Page 2 of 2 · 23 total items')).toHaveLength(2);
+    expect(registrationRequests).toHaveLength(3);
+    expect(attendanceRequests).toEqual([
+      `${routeUrl}/attendance?outcome=all&page=1&page_size=20`,
+      `${routeUrl}/attendance?outcome=all&page=2&page_size=20`,
     ]);
   });
 });
