@@ -7,6 +7,7 @@ pub mod log_capture;
 pub mod mock_oidc;
 pub mod queue_harness;
 pub mod testkit;
+pub mod ux5_sql_counter;
 
 pub use testkit::{app_server, execute, mock_server, request_was_accepted_seconds_ago};
 

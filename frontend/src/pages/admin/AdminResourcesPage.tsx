@@ -276,7 +276,7 @@ export function AdminResourcesPage() {
   return (
     <AdminPage>
       <AdminPageHeader
-        title="Community Resource Library"
+        title="Manage resources"
         description={
           isAdmin
             ? 'Curate supplemental AWS guides, manage featured picks, and resolve member broken-link reports.'
@@ -284,9 +284,6 @@ export function AdminResourcesPage() {
         }
         actions={
           <div className="ui-flex flex-wrap gap-2">
-            <Button asChild variant="outline" size="sm">
-              <Link to="/resources">View public library</Link>
-            </Button>
             <Button
               type="button"
               size="sm"
@@ -297,6 +294,9 @@ export function AdminResourcesPage() {
             >
               <Plus size={14} aria-hidden="true" />
               Add resource
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/resources">View public library</Link>
             </Button>
           </div>
         }

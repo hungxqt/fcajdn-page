@@ -67,7 +67,7 @@ export function MyEventsPage() {
           <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">My events</h1>
           <div className="ui-flex ui-flex-wrap ui-gap-2">
             <Button asChild variant="outline" className="min-h-ext-48">
-              <Link to="/me/engagement">Badges &amp; calendar feed</Link>
+              <Link to="/me/engagement">Community hub</Link>
             </Button>
             {!currentTabEmpty ? browseEvents : null}
           </div>

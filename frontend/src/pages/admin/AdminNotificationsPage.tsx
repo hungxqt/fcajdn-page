@@ -127,7 +127,7 @@ function EmailMobileCard({
 }
 
 export function AdminNotificationsPage() {
-  useDocumentTitle("Email notifications");
+  useDocumentTitle("Email log");
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get("status") || "all";
   const notificationType = searchParams.get("notification_type") || "";
@@ -215,7 +215,7 @@ export function AdminNotificationsPage() {
   return (
     <AdminPage>
       <AdminPageHeader
-        title="Email delivery monitoring"
+        title="Email log"
         description="Track delivery status, send emails manually, requeue finished emails, and review bounce/complaint suppressions."
         meta={
           activeView === "emails" && result ? (
@@ -243,7 +243,7 @@ export function AdminNotificationsPage() {
         }
       />
 
-      <div className="ui-flex ui-gap-1 w-max rounded-lg bg-surface-muted p-1" role="tablist" aria-label="Notification monitoring views">
+      <div className="ui-flex ui-flex-wrap ui-gap-1 w-fit max-w-full rounded-lg bg-surface-muted p-1" role="tablist" aria-label="Notification monitoring views">
         <Toggle
           role="tab"
           variant="tab"
@@ -251,7 +251,7 @@ export function AdminNotificationsPage() {
           aria-selected={activeView === "emails"}
           onClick={() => updateParam("view", "")}
         >
-          Email delivery log
+          Delivery
         </Toggle>
         <Toggle
           role="tab"

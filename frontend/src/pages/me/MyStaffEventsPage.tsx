@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Calendar, ClipboardCheck, MapPin, QrCode, Search, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { useOptionalAuth } from '../../context/AuthContext';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -22,6 +23,7 @@ function staffRoleLabel(role: EventStaffRole): string {
 
 export function MyStaffEventsPage() {
   useDocumentTitle('Staff events');
+  const isAdmin = useOptionalAuth()?.isAdmin;
 
   const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'past'>('all');
   const [roleFilter, setRoleFilter] = useState<'all' | EventStaffRole>('all');
@@ -78,6 +80,15 @@ export function MyStaffEventsPage() {
     });
     return () => controller.abort();
   }, [load]);
+
+  const hasFilters = statusFilter !== 'all' || roleFilter !== 'all' || Boolean(debouncedQuery);
+  function resetFilters() {
+    setStatusFilter('all');
+    setRoleFilter('all');
+    setSearchInput('');
+    setDebouncedQuery('');
+    setPage(1);
+  }
 
   return (
     <AccountFrame>
@@ -153,8 +164,17 @@ export function MyStaffEventsPage() {
           </Alert>
         ) : !result || result.data.length === 0 ? (
           <EmptyState
-            title="No staff assignments found"
-            description="Events where an organizer grants you check-in or co-organizer access appear here."
+            title={hasFilters ? 'No staff assignments match your filters' : 'No staff assignments yet'}
+            description={hasFilters
+              ? 'Clear the filters to see your assignments.'
+              : 'Events where an organizer grants you check-in or co-organizer access appear here.'}
+            action={hasFilters ? (
+              <Button type="button" variant="outline" size="sm" onClick={resetFilters}>Clear filters</Button>
+            ) : (
+              <Button asChild variant="outline" size="sm">
+                {isAdmin ? <Link to="/admin/events">Manage events</Link> : <Link to="/events">Browse events</Link>}
+              </Button>
+            )}
           />
         ) : (
           <PaginatedList meta={result.meta} onPageChange={setPage}>

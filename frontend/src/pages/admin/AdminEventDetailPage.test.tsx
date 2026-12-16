@@ -304,7 +304,7 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(container.querySelector('[style]')).toBeNull();
     const tabs = screen.getByRole('tablist');
     expect(tabs).toHaveAttribute('data-slot', 'event-section-nav');
-    for (const category of ['People', 'Program & setup', 'Live & comms', 'Post-event']) {
+    for (const category of ['People', 'Before the event', 'During the event', 'After the event']) {
       expect(within(tabs).getByText(category)).toBeInTheDocument();
     }
     expect(eventPage.getByRole('group', { name: 'Event editing and publishing' })).toBeInTheDocument();
@@ -342,7 +342,7 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(await screen.findByText('Scaling Rust Web Apps')).toBeInTheDocument();
 
     // Switch to notifications tab (draft summary fallback)
-    fireEvent.click(screen.getByRole('tab', { name: /Email notifications/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Email log/i }));
     expect(
       await screen.findByText(/No email delivery stats yet \(event is a draft\)/i),
     ).toBeInTheDocument();
@@ -383,9 +383,79 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(
       await screen.findByText(/Event published and notification emails queued/i),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Email notifications' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Email log' }));
     expect(await screen.findByText('Recipient list ready')).toBeInTheDocument();
     expect(screen.queryByText('Outbox status')).toBeNull();
+  });
+
+  it.each([
+    ['draft', 'Agenda'],
+    ['published', 'Email log'],
+    ['completed', 'Feedback'],
+  ] as const)('prioritizes the stage for %s while retaining deep-linked tabs', async (status, firstTab) => {
+    vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'admin' } as UserView);
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const pathname = new URL(String(input), 'http://localhost').pathname;
+      return pathname === '/api/v1/admin/events/ev-admin-1'
+        ? jsonResponse(makeEvent(status))
+        : jsonResponse({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+    });
+    render(
+      <MemoryRouter initialEntries={['/admin/events/ev-admin-1?tab=announcements']}>
+        <Routes><Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    const tabs = within(await screen.findByRole('tablist', { name: 'Event management sections' }));
+    expect(tabs.getAllByRole('tab')[0]).toHaveAccessibleName(firstTab);
+    expect(tabs.getByRole('tab', { name: 'Email log', selected: true })).toHaveAttribute('aria-controls', screen.getByRole('tabpanel', { name: 'Email log' }).id);
+    expect(tabs.getByRole('tab', { name: 'Event staff' })).toBeInTheDocument();
+  });
+
+  it.each([
+    { approved: 5, pending: 3, capacity: 80, summaryPending: 4, expected: ['5', '3', '80'] },
+    { approved: 0, pending: 3, capacity: 0, summaryPending: 0, expected: ['0', '3', 'Unlimited'] },
+    { approved: null, pending: undefined, capacity: 80, summaryPending: undefined, expected: ['Unavailable', 'Unavailable', '80'] },
+  ])('shows real selection counts before opening the finalize preview ($expected)', async ({
+    approved, pending, capacity, summaryPending, expected,
+  }) => {
+    vi.spyOn(adminAuth, 'useSafeAuthUser').mockReturnValue({ role: 'admin' } as UserView);
+    const event = {
+      ...makeEvent('published'),
+      registered_count: approved,
+      pending_application_count: pending,
+      capacity,
+    };
+    let finishAttendees!: (response: Response) => void;
+    const attendeeResponse = new Promise<Response>((resolve) => { finishAttendees = resolve; });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const pathname = new URL(String(input), 'http://localhost').pathname;
+      if (pathname === `/api/v1/admin/events/${event.id}`) return jsonResponse(event);
+      if (pathname === `/api/v1/admin/events/${event.id}/registrations`) return attendeeResponse;
+      return jsonResponse({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+    });
+    render(
+      <MemoryRouter initialEntries={[`/admin/events/${event.id}`]}>
+        <Routes><Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByText('Curated registration'));
+    const selection = within(screen.getByRole('region', { name: 'Finalize attendee selection' }));
+    const [expectedApproved, expectedPending, expectedCapacity] = expected;
+    expect(selection.getByText('Approved').nextElementSibling).toHaveTextContent(expectedApproved);
+    expect(selection.getByText('Pending').nextElementSibling).toHaveTextContent(expectedPending);
+    expect(selection.getByText('Capacity').nextElementSibling).toHaveTextContent(expectedCapacity);
+
+    await act(async () => {
+      finishAttendees(Response.json({
+        data: [],
+        meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
+        summary: summaryPending === undefined ? undefined : { pending: summaryPending },
+      }));
+    });
+    expect(selection.getByText('Pending').nextElementSibling).toHaveTextContent(String(summaryPending ?? expectedPending));
+    expect(selection.getByRole('button', { name: 'Finalize selection' })).toBeEnabled();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/finalize'))).toBe(false);
   });
 
   it.each([390, 1024, 1280])('keeps the ended roster reachable at %i px with role-safe names and paired pagers', async (width) => {

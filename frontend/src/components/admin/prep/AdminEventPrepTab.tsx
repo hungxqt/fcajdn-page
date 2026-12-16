@@ -547,6 +547,12 @@ export function AdminEventPrepTab({
     );
   };
 
+  const manageTemplatesLink = canManageTemplates ? (
+    <Button asChild variant="outline" size="sm">
+      <Link to="/admin/events/prep-templates">Manage templates</Link>
+    </Button>
+  ) : null;
+
   return (
     <div className="ui-flex-col ui-gap-4 min-w-0">
       <div role="status" aria-live="polite" className="sr-only">
@@ -562,114 +568,119 @@ export function AdminEventPrepTab({
 
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
 
-      <Card>
-        <div className="ui-flex-col ui-gap-4">
-          <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 flex-wrap">
-            <div className="ui-flex-col ui-gap-1">
-              <h2 className="m-0 text-lg font-semibold text-text-strong">
-                Internal Event Prep Checklist
-              </h2>
-              <p className="m-0 text-sm text-text-muted">
-                Organizer-only operational tasks (visible to global admins and assigned
-                co-organizers).
-              </p>
-            </div>
+      {data.tasks.length > 0 ? (
+        <Card>
+          <div className="ui-flex-col ui-gap-4">
+            <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 flex-wrap">
+              <div className="ui-flex-col ui-gap-1">
+                <h2 className="m-0 text-lg font-semibold text-text-strong">
+                  Internal Event Prep Checklist
+                </h2>
+                <p className="m-0 text-sm text-text-muted">
+                  Organizer-only operational tasks (visible to global admins and assigned
+                  co-organizers).
+                </p>
+              </div>
 
-            <div className="ui-flex ui-items-center ui-gap-2 flex-wrap">
-              {canManageTemplates ? (
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/admin/events/prep-templates">Manage templates</Link>
-                </Button>
-              ) : null}
-              {!isReadOnly ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setApplyModalOpen(true)}
-                  >
-                    <FolderKanban size={14} aria-hidden="true" />
-                    Apply template
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => setTaskModalState({ open: true, mode: 'create' })}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    Add task
-                  </Button>
-                </>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="ui-flex-col ui-gap-2">
-            <div className="ui-flex ui-items-center ui-justify-between ui-gap-2 flex-wrap">
-              <span className="text-sm font-medium text-text-strong">
-                {summary.done_count} of {summary.actionable_tasks} done ({summary.completion_pct}%)
-                {summary.skipped_count > 0 ? ` · ${summary.skipped_count} skipped` : ''}
-              </span>
-              {summary.overdue_count > 0 ? (
-                <Badge tone="destructive">
-                  <AlertTriangle size={12} aria-hidden="true" />
-                  <span>{summary.overdue_count} overdue</span>
-                </Badge>
-              ) : null}
-            </div>
-
-            <progress
-              className="prep-progress-bar"
-              value={summary.done_count}
-              max={maxProgress}
-              data-complete={isComplete ? 'true' : 'false'}
-              aria-label="Event prep completion"
-            />
-          </div>
-
-          <div className="prep-kpi-grid">
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Done</div>
-              <div className="text-lg font-semibold text-text-strong">{summary.done_count}</div>
-            </div>
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Open</div>
-              <div className="text-lg font-semibold text-text-strong">
-                {summary.todo_count + summary.in_progress_count}
+              <div className="ui-flex ui-items-center ui-gap-2 flex-wrap">
+                {manageTemplatesLink}
+                {!isReadOnly ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setApplyModalOpen(true)}
+                    >
+                      <FolderKanban size={14} aria-hidden="true" />
+                      Apply template
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => setTaskModalState({ open: true, mode: 'create' })}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      Add task
+                    </Button>
+                  </>
+                ) : null}
               </div>
             </div>
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Overdue</div>
-              <div className="text-lg font-semibold text-text-strong">{summary.overdue_count}</div>
+
+            <div className="ui-flex-col ui-gap-2">
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-2 flex-wrap">
+                <span className="text-sm font-medium text-text-strong">
+                  {summary.done_count} of {summary.actionable_tasks} done ({summary.completion_pct}%)
+                  {summary.skipped_count > 0 ? ` · ${summary.skipped_count} skipped` : ''}
+                </span>
+                {summary.overdue_count > 0 ? (
+                  <Badge tone="destructive">
+                    <AlertTriangle size={12} aria-hidden="true" />
+                    <span>{summary.overdue_count} overdue</span>
+                  </Badge>
+                ) : null}
+              </div>
+
+              <progress
+                className="prep-progress-bar"
+                value={summary.done_count}
+                max={maxProgress}
+                data-complete={isComplete ? 'true' : 'false'}
+                aria-label="Event prep completion"
+              />
             </div>
-            <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
-              <div className="text-xs text-text-muted">Skipped</div>
-              <div className="text-lg font-semibold text-text-strong">{summary.skipped_count}</div>
+
+            <div className="prep-kpi-grid">
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Done</div>
+                <div className="text-lg font-semibold text-text-strong">{summary.done_count}</div>
+              </div>
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Open</div>
+                <div className="text-lg font-semibold text-text-strong">
+                  {summary.todo_count + summary.in_progress_count}
+                </div>
+              </div>
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Overdue</div>
+                <div className="text-lg font-semibold text-text-strong">{summary.overdue_count}</div>
+              </div>
+              <div className="rounded-md border border-solid border-border-hairline bg-surface-subtle p-3">
+                <div className="text-xs text-text-muted">Skipped</div>
+                <div className="text-lg font-semibold text-text-strong">{summary.skipped_count}</div>
+              </div>
             </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      ) : null}
 
       {data.tasks.length === 0 ? (
         <EmptyState
           title="No prep tasks yet"
-          description="Start quickly by applying the Standard In-Person AWS Meetup template or add a custom operational task."
+          description={isReadOnly
+            ? 'No prep tasks were created for this event.'
+            : 'Apply the Standard In-Person AWS Meetup template or add a custom task.'}
           action={
-            !isReadOnly ? (
+            !isReadOnly || manageTemplatesLink ? (
               <div className="ui-flex ui-items-center ui-justify-center ui-gap-2 flex-wrap">
-                <Button type="button" onClick={() => setApplyModalOpen(true)}>
-                  <FolderKanban size={14} aria-hidden="true" />
-                  Apply Standard AWS Meetup Template
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setTaskModalState({ open: true, mode: 'create' })}
-                >
-                  <Plus size={14} aria-hidden="true" />
-                  Add custom task
-                </Button>
+                {!isReadOnly ? (
+                  <>
+                    <Button type="button" onClick={() => setApplyModalOpen(true)}>
+                      <FolderKanban size={14} aria-hidden="true" />
+                      Apply Standard AWS Meetup Template
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setTaskModalState({ open: true, mode: 'create' })}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      Add custom task
+                    </Button>
+                  </>
+                ) : null}
+                {manageTemplatesLink}
               </div>
             ) : undefined
           }

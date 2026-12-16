@@ -392,7 +392,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('tab', { name: /Email notifications/i }));
+    fireEvent.click(await screen.findByRole('tab', { name: /Email log/i }));
     expect(await screen.findByText('Event announcements')).toBeInTheDocument();
     expect(
       screen.getByText(/Announcements cannot be published for a canceled event\./i),

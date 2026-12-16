@@ -1,5 +1,5 @@
-import { Link } from "react-router-dom";
-import { useId, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { useEffect, useId, useRef, useState } from "react";
 import { ExternalLink, ScrollText } from "lucide-react";
 import { AdminPage } from "../../../components/admin/AdminPage";
 import { BadgeExportModal } from "../../../components/admin/badges/BadgeExportModal";
@@ -32,7 +32,7 @@ import { Button } from "../../../components/ui/Button";
 import { AdminEventSectionNav } from "./AdminEventSectionNav";
 import { getVisibleEventSectionGroups } from "./eventSectionGroups";
 
-import type { AdminEventDetailModel } from "./useAdminEventDetail";
+import type { AdminEventDetailModel, AdminEventTab } from "./useAdminEventDetail";
 
 export function AdminEventDetailView({
   model,
@@ -42,7 +42,7 @@ export function AdminEventDetailView({
   const {
     event,
     nowMs,
-    activeTab,
+    activeTab: loadedTab,
     setActiveTab,
     attendeeStatus,
     setAttendeeStatus,
@@ -95,6 +95,34 @@ export function AdminEventDetailView({
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [badgesModalOpen, setBadgesModalOpen] = useState(false);
   const sectionId = useId();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isAdmin = model.user?.role === "admin";
+  const canManagePartners =
+    isAdmin || event?.viewer?.staff_role === "co_organizer";
+  const sectionGroups = getVisibleEventSectionGroups({
+    isAdmin,
+    canManagePartners,
+    submissionsCount: submissions?.meta.total_items ?? 0,
+    prepOverdueCount: model.prepOverdueCount,
+  });
+  const visibleTabs = sectionGroups.flatMap((group) => group.items);
+  const requestedTab = searchParams.get("tab");
+  const activeTab = visibleTabs.find(
+    ({ key }) => key === (requestedTab === "announcements" ? "notifications" : requestedTab),
+  )?.key ?? "attendees";
+
+  useEffect(() => {
+    if (event && activeTab !== loadedTab) setActiveTab(activeTab);
+  }, [activeTab, event, loadedTab, setActiveTab]);
+
+  function selectTab(tab: AdminEventTab) {
+    if (tab === activeTab) return;
+    const next = new URLSearchParams(searchParams);
+    if (tab === "attendees") next.delete("tab");
+    else next.set("tab", tab);
+    setSearchParams(next);
+  }
+
   if (!event) return null;
   const seatsAvailable = Math.max(0, event.capacity - (event.registered_count ?? 0));
   const pendingCount = attendees?.summary?.pending ??
@@ -104,16 +132,6 @@ export function AdminEventDetailView({
     (attendees?.summary?.reconfirmation_counts?.auto_released ?? 0);
   const showFreedSeatCallout =
     event.status === "published" && seatsAvailable > 0 && (pendingCount ?? 0) > 0 && releasedCount > 0;
-  const isAdmin = model.user?.role === "admin";
-  const canManagePartners =
-    isAdmin || event.viewer?.staff_role === "co_organizer";
-  const sectionGroups = getVisibleEventSectionGroups({
-    isAdmin,
-    canManagePartners,
-    submissionsCount: submissions?.meta.total_items ?? 0,
-    prepOverdueCount: model.prepOverdueCount,
-  });
-  const visibleTabs = sectionGroups.flatMap((group) => group.items);
   const canReviewAttendees = event.status === "published" && (!model.user || isAdmin || event.viewer?.staff_role === "co_organizer");
   const stalePendingCount =
     attendees?.summary?.stale_pending_count ??
@@ -167,8 +185,9 @@ export function AdminEventDetailView({
       <AdminEventSectionNav
         sectionId={sectionId}
         groups={sectionGroups}
+        eventStatus={event.status}
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={selectTab}
       />
       {visibleTabs
         .filter((tab) => tab.key !== activeTab)
@@ -243,6 +262,11 @@ export function AdminEventDetailView({
                   eventId={event.id}
                   eventStatus={event.status}
                   startsAt={event.starts_at}
+                  selectionCounts={{
+                    approved: event.registered_count ?? null,
+                    pending: pendingCount ?? null,
+                    capacity: event.capacity ?? null,
+                  }}
                   onUpdated={() => Promise.all([loadEvent(), loadAttendees()]).then(() => undefined)}
                 />
               </details>

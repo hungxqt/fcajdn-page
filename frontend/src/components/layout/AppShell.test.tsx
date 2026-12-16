@@ -2,17 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { StickyRegisterBar } from '@/components/events/StickyRegisterBar';
 import { AuthProvider } from '@/context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '@/lib/csrf';
 import { AppShell } from './AppShell';
 
 function renderShell(pathname = '/events', content: ReactNode = <button type="button">Content</button>) {
+  function SiteLocation() {
+    const { pathname } = useLocation();
+    return <output aria-label="Current path">{pathname}</output>;
+  }
   return render(
     <MemoryRouter initialEntries={[pathname]}>
       <AuthProvider>
-        <AppShell>{content}</AppShell>
+        <AppShell>{content}<SiteLocation /></AppShell>
       </AuthProvider>
     </MemoryRouter>,
   );
@@ -96,11 +100,17 @@ describe('Phase 3 application shell', () => {
   it('opens the mobile Sheet with the keyboard, closes on Escape, and restores focus', async () => {
     const user = userEvent.setup();
     renderShell();
-    const trigger = screen.getByRole('button', { name: 'Open navigation menu' });
+    const trigger = screen.getByRole('button', { name: 'Site menu' });
 
     trigger.focus();
     await user.keyboard('{Enter}');
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Site menu' });
+    const close = within(dialog).getByRole('button', { name: 'Close panel' });
+    close.focus();
+    await user.tab();
+    expect(within(dialog).getByRole('link', { name: 'Events' })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(close).toHaveFocus();
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -124,7 +134,7 @@ describe('Phase 3 application shell', () => {
     });
     const user = userEvent.setup();
     renderShell();
-    await user.click(await screen.findByRole('button', { name: 'Open navigation menu' }));
+    await user.click(await screen.findByRole('button', { name: 'Site menu' }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(within(dialog).getByRole('link', { name: 'Profile' })).toHaveAttribute('href', '/me/profile'));
     expect(within(dialog).getByRole('link', { name: 'Events' })).toHaveAttribute('href', '/events');
@@ -221,10 +231,10 @@ describe('Phase 3 application shell', () => {
   });
 
   it.each([
-    ['admin', '/admin/topic-bank', '/admin'],
-    ['admin', '/topic-bank', ''],
-    ['user', '/admin/topic-bank', ''],
-  ])('gives %s the correct primary link targets on %s', async (role, pathname, prefix) => {
+    ['admin', '/admin/topic-bank'],
+    ['admin', '/topic-bank'],
+    ['user', '/admin/topic-bank'],
+  ])('gives %s the public site destinations on %s', async (role, pathname) => {
     setCsrfToken('csrf-navigation');
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       if (String(input) !== '/api/v1/me') return new Response('{}', { status: 404 });
@@ -245,18 +255,21 @@ describe('Phase 3 application shell', () => {
 
     const primary = screen.getByRole('navigation', { name: 'Primary' });
     const topicBank = within(primary).getByRole('link', { name: 'Topic bank' });
-    expect(topicBank).toHaveAttribute('href', `${prefix}/topic-bank`);
-    expect(within(primary).getByRole('link', { name: 'Series' })).toHaveAttribute('href', `${prefix}/series`);
-    expect(within(primary).getByRole('link', { name: 'Resources' })).toHaveAttribute('href', `${prefix}/resources`);
-    if (pathname === `${prefix}/topic-bank`) {
+    expect(topicBank).toHaveAttribute('href', '/topic-bank');
+    expect(within(primary).getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/series');
+    expect(within(primary).getByRole('link', { name: 'Resources' })).toHaveAttribute('href', '/resources');
+    if (pathname === '/topic-bank') {
       expect(topicBank).toHaveAttribute('aria-current', 'page');
     }
 
-    await userEvent.click(screen.getByRole('button', { name: 'Open navigation menu' }));
-    const mobile = screen.getByRole('navigation', { name: 'Mobile navigation' });
-    expect(within(mobile).getByRole('link', { name: 'Topic bank' })).toHaveAttribute('href', `${prefix}/topic-bank`);
-    expect(within(mobile).getByRole('link', { name: 'Series' })).toHaveAttribute('href', `${prefix}/series`);
-    expect(within(mobile).getByRole('link', { name: 'Resources' })).toHaveAttribute('href', `${prefix}/resources`);
+    await userEvent.click(screen.getByRole('button', { name: 'Site menu' }));
+    const mobile = screen.getByRole('navigation', { name: 'Site navigation' });
+    expect(within(mobile).getByRole('link', { name: 'Topic bank' })).toHaveAttribute('href', '/topic-bank');
+    expect(within(mobile).getByRole('link', { name: 'Series' })).toHaveAttribute('href', '/series');
+    expect(within(mobile).getByRole('link', { name: 'Resources' })).toHaveAttribute('href', '/resources');
+    expect(within(mobile).getByRole('link', { name: 'Community hub' })).toHaveAttribute('href', '/me/engagement');
+    await userEvent.click(within(mobile).getByRole('link', { name: 'Resources' }));
+    expect(screen.getByLabelText('Current path')).toHaveTextContent('/resources');
   });
 
   it('marks the active desktop primary navigation link with aria-current="page" and opts out of legacy inline reverts', () => {
