@@ -1027,3 +1027,81 @@ async fn scoped_co_organizer_matrix_cross_event_isolation_and_self_review_guards
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn check_in_priority_orders_only_staff_assignments_before_pagination() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "priority-staff-admin@example.test").await;
+        let staff = create_user(&ctx, "priority-staff@example.test", TEST_PASSWORD, true).await;
+        let other = create_user(&ctx, "priority-other@example.test", TEST_PASSWORD, true).await;
+        let session = login(&request, &staff.email, TEST_PASSWORD).await;
+        let fixtures = [
+            ("'Priority gate old'", "published", "now() - interval '1 day'", "now() + interval '5 hours'", "check_in_staff", "active", staff.id),
+            ("'Priority gate A'", "published", "date_trunc('hour', now())", "now() + interval '5 hours'", "check_in_staff", "active", staff.id),
+            ("'Priority gate B'", "published", "date_trunc('hour', now())", "now() + interval '5 hours'", "co_organizer", "active", staff.id),
+            ("'Priority upcoming near'", "published", "now() + interval '5 hours'", "now() + interval '6 hours'", "check_in_staff", "active", staff.id),
+            ("'Priority upcoming far'", "published", "now() + interval '25 hours'", "now() + interval '26 hours'", "check_in_staff", "active", staff.id),
+            ("'Priority cancelled'", "cancelled", "now() + interval '30 hours'", "now() + interval '31 hours'", "check_in_staff", "active", staff.id),
+            ("'Priority ended'", "published", "now() - interval '6 hours'", "now() - interval '5 hours'", "check_in_staff", "active", staff.id),
+            ("'Priority draft'", "draft", "now() + interval '1 hour'", "now() + interval '3 hours'", "check_in_staff", "active", staff.id),
+            ("'Priority other'", "published", "now() + interval '1 hour'", "now() + interval '3 hours'", "check_in_staff", "active", other.id),
+            ("'Priority revoked'", "published", "now() + interval '1 hour'", "now() + interval '3 hours'", "check_in_staff", "revoked", staff.id),
+        ];
+        let mut pids = Vec::new();
+        for (title, status, start, end, role, assignment, assignee) in fixtures {
+            let pid = insert_event(&ctx, admin.id, status, &[
+                ("title", title), ("starts_at", start), ("ends_at", end),
+            ]).await;
+            execute(&ctx, "INSERT INTO event_staff_assignments
+                (pid, event_id, event_pid, user_id, staff_role, status, granted_by, revoked_by, revoked_at)
+                SELECT gen_random_uuid(), id, pid, $2, $3, $4, $5,
+                       CASE WHEN $4 = 'revoked' THEN $5 END,
+                       CASE WHEN $4 = 'revoked' THEN now() END
+                FROM events WHERE pid = $1",
+                vec![Uuid::parse_str(&pid).unwrap().into(), assignee.into(), role.into(), assignment.into(), admin.id.into()],
+            ).await;
+            pids.push(pid);
+        }
+
+        let path = "/api/v1/me/staff-events";
+        let mut seen = Vec::new();
+        let mut default_order = Vec::new();
+        for page in 1..=4 {
+            for (sort, output) in [("check_in_priority", &mut seen), ("", &mut default_order)] {
+                let mut req = request.get(path).with_session(&session)
+                    .add_query_param("page", page).add_query_param("page_size", 2);
+                if !sort.is_empty() {
+                    req = req.add_query_param("sort", sort);
+                }
+                let response = req.await;
+                assert_eq!(response.status_code(), 200, "{}", response.text());
+                let body = response.json::<Value>();
+                assert_eq!(body["meta"], json!({"page":page, "page_size":2, "total_pages":4, "total_items":7}));
+                for row in body["data"].as_array().unwrap() {
+                    let id = row["id"].as_str().unwrap().to_owned();
+                    assert_eq!(row["pending_application_count"].is_number(), id == pids[2]);
+                    output.push(id);
+                }
+            }
+        }
+        assert_eq!(seen, [0, 2, 1, 3, 4, 5, 6].map(|i| pids[i].clone()));
+        assert_eq!(default_order[0], pids[5]);
+        assert!(default_order.iter().position(|id| id == &pids[0]).unwrap() >= 4);
+
+        let filtered = request.get(path).with_session(&session)
+            .add_query_param("sort", "check_in_priority").add_query_param("q", "Priority gate")
+            .add_query_param("status", "published").add_query_param("staff_role", "co_organizer").await;
+        assert_eq!(filtered.status_code(), 200, "{}", filtered.text());
+        let body = filtered.json::<Value>();
+        assert_eq!(body["meta"]["total_items"], 1);
+        assert_eq!(body["data"][0]["id"], pids[2]);
+        assert_eq!(request.get(path).with_session(&session).add_query_param("sort", "bad_priority").await.status_code(), 400);
+
+        execute(&ctx, "UPDATE users SET email_verified_at = NULL, email_ownership_verified_at = NULL, account_verification_method = NULL WHERE id = $1",
+            vec![staff.id.into()]).await;
+        let unverified = request.get(path).with_session(&session).add_query_param("sort", "check_in_priority").await;
+        assert_eq!(unverified.status_code(), 200);
+        assert_eq!(unverified.json::<Value>()["data"], json!([]));
+    }).await;
+}

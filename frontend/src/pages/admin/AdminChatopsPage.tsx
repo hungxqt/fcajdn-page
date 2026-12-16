@@ -272,6 +272,16 @@ export function AdminChatopsPage() {
 
   const autoDisabledEndpoints = endpoints.filter((ep) => Boolean(ep.auto_disabled_reason));
   const atEndpointCap = endpoints.length >= maxEndpoints && !eventFilter && !providerFilter;
+  const createDisabled = endpointsLoading || Boolean(endpointsError) || !chatopsEnabled || atEndpointCap;
+  const createHelp = endpointsLoading
+    ? 'Checking whether webhook endpoints can be added…'
+    : endpointsError
+      ? 'Retry loading the endpoints to check whether you can add one.'
+      : !chatopsEnabled
+        ? <>ChatOps webhook delivery is disabled. Set <code className="wrap-anywhere">CHATOPS_ENABLED=true</code> and configure <code className="wrap-anywhere">CHATOPS_ENCRYPTION_KEY</code> to add an endpoint.</>
+        : atEndpointCap
+          ? `Maximum limit of ${maxEndpoints} ChatOps endpoints reached. Remove an existing endpoint to add another.`
+          : null;
 
   const deliveryFilters: ChatopsDeliveryFilters = {
     endpoint_id: deliveryEndpointId,
@@ -294,24 +304,23 @@ export function AdminChatopsPage() {
           </span>
         }
         actions={
-          <Button
-            type="button"
-            size="lg"
-            disabled={!chatopsEnabled || atEndpointCap}
-            onClick={openCreateModal}
-          >
-            <Plus size={16} aria-hidden="true" />
-            Add webhook endpoint
-          </Button>
+          <div className="grid min-w-0 justify-items-start gap-2">
+            <Button
+              type="button"
+              size="lg"
+              disabled={createDisabled}
+              aria-describedby={createHelp ? 'chatops-create-help' : undefined}
+              onClick={openCreateModal}
+            >
+              <Plus size={16} aria-hidden="true" />
+              Add webhook endpoint
+            </Button>
+            <div role="status">
+              {createHelp ? <p id="chatops-create-help" className="m-0 max-w-xs text-sm text-text-muted">{createHelp}</p> : null}
+            </div>
+          </div>
         }
       />
-
-      {!chatopsEnabled ? (
-        <Alert tone="warning" title="ChatOps webhook delivery is disabled">
-          Set <code>CHATOPS_ENABLED=true</code> and configure <code>CHATOPS_ENCRYPTION_KEY</code>{' '}
-          to enable outbound webhook notifications. Existing configurations stay paused safely.
-        </Alert>
-      ) : null}
 
       {autoDisabledEndpoints.length > 0 ? (
         <Alert
@@ -329,13 +338,6 @@ export function AdminChatopsPage() {
           }
         >
           {autoDisabledEndpoints[0].name}: {autoDisabledEndpoints[0].auto_disabled_reason}
-        </Alert>
-      ) : null}
-
-      {atEndpointCap ? (
-        <Alert tone="info">
-          Maximum limit of {maxEndpoints} ChatOps endpoints reached. Remove an existing endpoint to
-          add another.
         </Alert>
       ) : null}
 

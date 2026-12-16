@@ -33,10 +33,8 @@ import type {
 import {
   addDuration,
   compareInstants,
-  formatMoment,
   rescheduleChanges,
   scheduleOrderErrors,
-  scheduleSummary,
   type ScheduleField,
   type ScheduleInstants,
 } from "./eventFormSchedule";
@@ -48,6 +46,47 @@ const endDurations = [
   [null, "Custom end"],
 ] as const;
 type EndDuration = (typeof endDurations)[number][0];
+
+function localScheduleMoment(iso: string, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "shortOffset",
+  }).formatToParts(new Date(iso));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((value) => value.type === type)?.value;
+  return {
+    date: `${part("month")} ${part("day")}, ${part("year")}`,
+    time: `${part("hour")}:${part("minute")}`,
+    offset: part("timeZoneName"),
+  };
+}
+
+function formatScheduleMoment(iso: string, zone: string) {
+  const { date, time, offset } = localScheduleMoment(iso, zone);
+  return `${date}, ${time} (${offset})`;
+}
+
+function scheduleSummary(start: string | null, end: string | null, zone: string) {
+  if (!start || !end || compareInstants(end, start) <= 0) return "";
+  const from = localScheduleMoment(start, zone);
+  const to = localScheduleMoment(end, zone);
+  const fromOffset = from.offset === to.offset ? "" : ` (${from.offset})`;
+  const toDate = from.date === to.date ? "" : `${to.date}, `;
+  const minutes = Math.floor((Date.parse(end) - Date.parse(start)) / 60_000);
+  const units = [["hour", Math.floor(minutes / 60)], ["minute", minutes % 60]] as const;
+  const durationParts = units.flatMap(([unit, value]) => value
+    ? [new Intl.NumberFormat("en-US", { style: "unit", unit, unitDisplay: "long" }).format(value)]
+    : []);
+  const duration = minutes
+    ? new Intl.ListFormat("en-US", { type: "conjunction" }).format(durationParts)
+    : "less than a minute";
+  return `The event runs ${from.date}, ${from.time}${fromOffset} to ${toDate}${to.time} (${to.offset}) for ${duration}.`;
+}
 
 function capacityFloorError(count: number) {
   return `Target capacity must be at least ${count}.`;
@@ -479,8 +518,8 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     setValidateOrder(true);
   };
 
-  const summary = scheduleSummary(startIso, endIso, timezone);
   const effectiveZone = timezone.trim() || DEFAULT_DISPLAY_TIME_ZONE;
+  const summary = scheduleSummary(startIso, endIso, effectiveZone);
   const location: EventMutationPayload["location"] = {
     type: locationType,
     venue_name: locationType === "online" ? null : venueName.trim() || null,
@@ -492,14 +531,19 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     : [];
 
   const openSummary = parsedSchedule.registration_opens_at
-    ? `Opens ${formatMoment(parsedSchedule.registration_opens_at, effectiveZone)}`
+    ? `Opens ${formatScheduleMoment(parsedSchedule.registration_opens_at, effectiveZone)}`
     : registrationOpensAt ? "Check opening time" : "Opens on publication";
   const closeSummary = parsedSchedule.registration_closes_at
-    ? `Closes ${formatMoment(parsedSchedule.registration_closes_at, effectiveZone)}`
+    ? `Closes ${formatScheduleMoment(parsedSchedule.registration_closes_at, effectiveZone)}`
     : registrationClosesAt ? "Check deadline" : "Closes at event start";
   const registrationError = [errors.registration_opens_at, errors.registration_closes_at]
     .filter(Boolean).join("\n");
   const seriesError = errors.series_id || errors.topic_tags;
+  const participationError = errors.rsvp_reconfirmation_lead_hours || errors.rsvp_reconfirmation_deadline_hours;
+  const speakerSummary = [
+    parsedSchedule.speaker_application_closes_at && `Proposals close ${formatScheduleMoment(parsedSchedule.speaker_application_closes_at, effectiveZone)}`,
+    parsedSchedule.speaker_materials_closes_at && `Slides due ${formatScheduleMoment(parsedSchedule.speaker_materials_closes_at, effectiveZone)}`,
+  ].filter(Boolean).join(" · ");
   const speakerError = [errors.speaker_application_closes_at, errors.speaker_materials_closes_at, errors.max_speakers]
     .filter(Boolean).join("\n");
 
@@ -518,8 +562,11 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     if (!invalidFields?.length) return;
 
     for (const field of invalidFields) {
-      const section = field.closest("details");
-      if (section) section.open = true;
+      let section = field.closest("details");
+      while (section) {
+        section.open = true;
+        section = section.parentElement?.closest("details") ?? null;
+      }
     }
     const field = invalidFields[0];
     const time =
@@ -792,9 +839,14 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             error={fieldErrors.description}
           />
 
+          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">Schedule</h2>
+          <p id="ev-schedule-zone" className="ui-m-0 text-sm text-text-muted">
+            Time zone <span className="font-mono wrap-anywhere">{effectiveZone}</span>. Previews use the 24-hour clock.
+          </p>
           <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
             <TextInput
               id="ev-starts-at"
+              aria-describedby="ev-schedule-zone"
               type="datetime-local"
               step="any"
               label="Start time"
@@ -806,6 +858,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
             <TextInput
               id="ev-ends-at"
+              aria-describedby="ev-schedule-zone"
               type="datetime-local"
               step="any"
               label="End time"
@@ -860,6 +913,39 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           <div role="status" aria-label="Schedule summary" data-slot="schedule-summary" className="ui-text-sm text-text-subtle empty:absolute">
             {summary}
           </div>
+
+          <OptionalEventFields
+            title="Registration window"
+            summary={`${openSummary} · ${closeSummary}`}
+            hasValue={Boolean(registrationOpensAt || registrationClosesAt)}
+            error={registrationError}
+          >
+            <p id="ev-registration-zone" className="mb-3 mt-0 text-sm text-text-muted">
+              Time zone <span className="font-mono wrap-anywhere">{effectiveZone}</span>
+            </p>
+            <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
+              <TextInput
+                id="ev-reg-open"
+                aria-describedby="ev-registration-zone"
+                type="datetime-local"
+                step="any"
+                label="Registration opens (optional)"
+                value={registrationOpensAt}
+                onChange={(e) => changeDeadline("registration_opens_at", setRegistrationOpensAt, e.target.value)}
+                error={errors.registration_opens_at}
+              />
+              <TextInput
+                id="ev-reg-close"
+                aria-describedby="ev-registration-zone"
+                type="datetime-local"
+                step="any"
+                label="Registration deadline (optional)"
+                value={registrationClosesAt}
+                onChange={(e) => changeDeadline("registration_closes_at", setRegistrationClosesAt, e.target.value)}
+                error={errors.registration_closes_at}
+              />
+            </div>
+          </OptionalEventFields>
 
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
@@ -978,159 +1064,138 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             hint="Explain how attendee applications will be reviewed."
           />
 
-          <div className="ui-flex ui-flex-col ui-gap-3">
-            <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
-              <input
-                type="checkbox"
-                data-slot="checkbox"
-                className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
-                checked={qaEnabled}
-                onChange={(e) => setQaEnabled(e.target.checked)}
-              />
-              Enable live event &amp; session Q&amp;A
-            </label>
-            {qaEnabled ? (
-              <label className="ui-flex ui-items-center ui-gap-3 pl-6 text-sm font-medium text-text-default">
-                <input
-                  type="checkbox"
-                  data-slot="checkbox"
-                  className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
-                  checked={qaRequireCheckIn}
-                  onChange={(e) => setQaRequireCheckIn(e.target.checked)}
-                />
-                Require event check-in before posting Q&amp;A questions
-              </label>
-            ) : null}
-            <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
-              <input
-                type="checkbox"
-                data-slot="checkbox"
-                className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
-                checked={networkingDirectoryEnabled}
-                onChange={(e) => setNetworkingDirectoryEnabled(e.target.checked)}
-              />
-              Enable opt-in Attendee Networking Directory
-            </label>
-          </div>
-
-          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
-
-          <div className="ui-flex ui-flex-col ui-gap-3">
-            <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-              RSVP reconfirmation
-            </h2>
-            {mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0 ? (
-              <Alert tone="info">
-                RSVP reconfirmation requests have already been sent for the current schedule, so timing settings are locked unless you reschedule the event.
-              </Alert>
-            ) : null}
-            <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
-              <Checkbox
-                id="ev-rsvp-reconfirmation-enabled"
-                checked={rsvpReconfirmationEnabled}
-                disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
-                onCheckedChange={(checked) => {
-                  setReconfirmTouched(true);
-                  setRsvpReconfirmationEnabled(checked === true);
-                  clearFieldErrors("rsvp_reconfirmation_lead_hours", "rsvp_reconfirmation_deadline_hours");
-                }}
-              />
-              <label htmlFor="ev-rsvp-reconfirmation-enabled">
-                Ask approved attendees to confirm their attendance before the event
-              </label>
-            </div>
-            {rsvpReconfirmationEnabled ? (
-              <div className="ui-flex ui-flex-col ui-gap-3 pl-0 sm:pl-6">
-                <TextInput
-                  id="ev-rsvp-lead-hours"
-                  type="number"
-                  min={12}
-                  max={168}
-                  label="Send confirmation prompt (hours before start)"
-                  disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
-                  value={rsvpReconfirmationLeadHours}
-                  onChange={(e) => {
-                    setRsvpReconfirmationLeadHours(e.target.value);
-                    clearFieldErrors("rsvp_reconfirmation_lead_hours", "rsvp_reconfirmation_deadline_hours");
-                  }}
-                  error={fieldErrors.rsvp_reconfirmation_lead_hours}
-                  hint="Sent 12 to 168 hours before event start (default 48h). Non-responders keep their seats unless auto-release is enabled below."
-                />
-                <OptionalEventFields
-                  title="Opt-in auto-release (advanced, optional)"
-                  hasValue={Boolean(rsvpReconfirmationAutoReleaseEnabled || fieldErrors.rsvp_reconfirmation_deadline_hours)}
-                  error={fieldErrors.rsvp_reconfirmation_deadline_hours}
-                >
-                  <div className="ui-flex ui-flex-col ui-gap-3">
-                    <Alert tone="warning">
-                      Safest default is off. When enabled, attendees who have not confirmed before the cutoff have their registrations automatically canceled and tickets invalidated so pending applicants can attend.
-                    </Alert>
-                    <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
-                      <Checkbox
-                        id="ev-rsvp-auto-release-enabled"
-                        checked={rsvpReconfirmationAutoReleaseEnabled}
-                        disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
-                        onCheckedChange={(checked) => {
-                          setRsvpReconfirmationAutoReleaseEnabled(checked === true);
-                          clearFieldErrors("rsvp_reconfirmation_deadline_hours");
-                        }}
-                      />
-                      <label htmlFor="ev-rsvp-auto-release-enabled">
-                        Automatically release unconfirmed seats after deadline
-                      </label>
-                    </div>
-                    {rsvpReconfirmationAutoReleaseEnabled ? (
-                      <TextInput
-                        id="ev-rsvp-deadline-hours"
-                        type="number"
-                        min={2}
-                        max={48}
-                        label="Auto-release cutoff (hours before start)"
-                        disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
-                        value={rsvpReconfirmationDeadlineHours}
-                        onChange={(e) => {
-                          setRsvpReconfirmationDeadlineHours(e.target.value);
-                          clearFieldErrors("rsvp_reconfirmation_deadline_hours");
-                        }}
-                        error={fieldErrors.rsvp_reconfirmation_deadline_hours}
-                        hint="Between 2 and 48 hours before start, leaving at least 12 hours after the confirmation prompt is sent."
-                      />
-                    ) : null}
-                  </div>
-                </OptionalEventFields>
+          <OptionalEventFields
+            title="Participation options"
+            summary="Q&A, networking and RSVP reconfirmation"
+            hasValue={false}
+            error={participationError}
+          >
+            <div className="grid gap-4">
+              <div className="ui-flex ui-flex-col ui-gap-3">
+                <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+                  <input
+                    type="checkbox"
+                    data-slot="checkbox"
+                    className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+                    checked={qaEnabled}
+                    onChange={(e) => setQaEnabled(e.target.checked)}
+                  />
+                  Enable live event &amp; session Q&amp;A
+                </label>
+                {qaEnabled ? (
+                  <label className="ui-flex ui-items-center ui-gap-3 pl-6 text-sm font-medium text-text-default">
+                    <input
+                      type="checkbox"
+                      data-slot="checkbox"
+                      className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+                      checked={qaRequireCheckIn}
+                      onChange={(e) => setQaRequireCheckIn(e.target.checked)}
+                    />
+                    Require event check-in before posting Q&amp;A questions
+                  </label>
+                ) : null}
+                <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+                  <input
+                    type="checkbox"
+                    data-slot="checkbox"
+                    className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+                    checked={networkingDirectoryEnabled}
+                    onChange={(e) => setNetworkingDirectoryEnabled(e.target.checked)}
+                  />
+                  Enable opt-in Attendee Networking Directory
+                </label>
               </div>
-            ) : null}
-          </div>
+
+              <div className="ui-flex ui-flex-col ui-gap-3">
+                <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+                  RSVP reconfirmation
+                </h2>
+                {mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0 ? (
+                  <Alert tone="info">
+                    RSVP reconfirmation requests have already been sent for the current schedule, so timing settings are locked unless you reschedule the event.
+                  </Alert>
+                ) : null}
+                <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+                  <Checkbox
+                    id="ev-rsvp-reconfirmation-enabled"
+                    checked={rsvpReconfirmationEnabled}
+                    disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                    onCheckedChange={(checked) => {
+                      setReconfirmTouched(true);
+                      setRsvpReconfirmationEnabled(checked === true);
+                      clearFieldErrors("rsvp_reconfirmation_lead_hours", "rsvp_reconfirmation_deadline_hours");
+                    }}
+                  />
+                  <label htmlFor="ev-rsvp-reconfirmation-enabled">
+                    Ask approved attendees to confirm their attendance before the event
+                  </label>
+                </div>
+                {rsvpReconfirmationEnabled ? (
+                  <div className="ui-flex ui-flex-col ui-gap-3 pl-0 sm:pl-6">
+                    <TextInput
+                      id="ev-rsvp-lead-hours"
+                      type="number"
+                      min={12}
+                      max={168}
+                      label="Send confirmation prompt (hours before start)"
+                      disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                      value={rsvpReconfirmationLeadHours}
+                      onChange={(e) => {
+                        setRsvpReconfirmationLeadHours(e.target.value);
+                        clearFieldErrors("rsvp_reconfirmation_lead_hours", "rsvp_reconfirmation_deadline_hours");
+                      }}
+                      error={fieldErrors.rsvp_reconfirmation_lead_hours}
+                      hint="Sent 12 to 168 hours before event start (default 48h). Non-responders keep their seats unless auto-release is enabled below."
+                    />
+                    <OptionalEventFields
+                      title="Opt-in auto-release (advanced, optional)"
+                      hasValue={Boolean(rsvpReconfirmationAutoReleaseEnabled || fieldErrors.rsvp_reconfirmation_deadline_hours)}
+                      error={fieldErrors.rsvp_reconfirmation_deadline_hours}
+                    >
+                      <div className="ui-flex ui-flex-col ui-gap-3">
+                        <Alert tone="warning">
+                          Safest default is off. When enabled, attendees who have not confirmed before the cutoff have their registrations automatically canceled and tickets invalidated so pending applicants can attend.
+                        </Alert>
+                        <div className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+                          <Checkbox
+                            id="ev-rsvp-auto-release-enabled"
+                            checked={rsvpReconfirmationAutoReleaseEnabled}
+                            disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                            onCheckedChange={(checked) => {
+                              setRsvpReconfirmationAutoReleaseEnabled(checked === true);
+                              clearFieldErrors("rsvp_reconfirmation_deadline_hours");
+                            }}
+                          />
+                          <label htmlFor="ev-rsvp-auto-release-enabled">
+                            Automatically release unconfirmed seats after deadline
+                          </label>
+                        </div>
+                        {rsvpReconfirmationAutoReleaseEnabled ? (
+                          <TextInput
+                            id="ev-rsvp-deadline-hours"
+                            type="number"
+                            min={2}
+                            max={48}
+                            label="Auto-release cutoff (hours before start)"
+                            disabled={Boolean(mode === "edit" && originalEvent?.rsvp_reconfirmation_sent_at && scheduleChanges.length === 0)}
+                            value={rsvpReconfirmationDeadlineHours}
+                            onChange={(e) => {
+                              setRsvpReconfirmationDeadlineHours(e.target.value);
+                              clearFieldErrors("rsvp_reconfirmation_deadline_hours");
+                            }}
+                            error={fieldErrors.rsvp_reconfirmation_deadline_hours}
+                            hint="Between 2 and 48 hours before start, leaving at least 12 hours after the confirmation prompt is sent."
+                          />
+                        ) : null}
+                      </div>
+                    </OptionalEventFields>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </OptionalEventFields>
 
           <div className="ui-flex-col ui-gap-2">
-            <OptionalEventFields
-              title="Registration window"
-              summary={`${openSummary} · ${closeSummary}`}
-              hasValue={Boolean(registrationOpensAt || registrationClosesAt)}
-              error={registrationError}
-            >
-              <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
-                <TextInput
-                  id="ev-reg-open"
-                  type="datetime-local"
-                  step="any"
-                  label="Registration opens (optional)"
-                  value={registrationOpensAt}
-                  onChange={(e) => changeDeadline("registration_opens_at", setRegistrationOpensAt, e.target.value)}
-                  error={errors.registration_opens_at}
-                />
-                <TextInput
-                  id="ev-reg-close"
-                  type="datetime-local"
-                  step="any"
-                  label="Registration deadline (optional)"
-                  value={registrationClosesAt}
-                  onChange={(e) => changeDeadline("registration_closes_at", setRegistrationClosesAt, e.target.value)}
-                  error={errors.registration_closes_at}
-                />
-              </div>
-            </OptionalEventFields>
-
             <OptionalEventFields
               title="Series &amp; tags"
               hasValue={Boolean(seriesId || topicTagsRaw.trim())}
@@ -1205,12 +1270,17 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           {speakerApplicationsEnabled || speakerError ? (
             <OptionalEventFields
               title="Speaker settings"
+              summary={speakerSummary || undefined}
               hasValue={Boolean(speakerAppClosesAt || speakerMaterialsClosesAt || maxSpeakers)}
               error={speakerError}
             >
+              <p id="ev-speaker-zone" className="mb-3 mt-0 text-sm text-text-muted">
+                Time zone <span className="font-mono wrap-anywhere">{effectiveZone}</span>
+              </p>
               <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
                 <TextInput
                   id="ev-spk-close"
+                  aria-describedby="ev-speaker-zone"
                   type="datetime-local"
                   step="any"
                   label="Speaker proposal deadline"
@@ -1221,6 +1291,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
                 />
                 <TextInput
                   id="ev-mat-close"
+                  aria-describedby="ev-speaker-zone"
                   type="datetime-local"
                   step="any"
                   label="Slide submission and edit deadline"

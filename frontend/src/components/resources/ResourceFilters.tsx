@@ -79,7 +79,7 @@ export function ResourceFilters({
             value={searchDraft}
             maxLength={100}
             onChange={(e) => onSearchDraftChange(e.target.value)}
-            placeholder="Search guides, talk titles, speakers (e.g. bảo mật, serverless)..."
+            placeholder="Search guides, talks, and speakers"
             aria-invalid={searchError ? 'true' : undefined}
             aria-describedby={searchError ? 'resource-search-error' : undefined}
           />
@@ -93,18 +93,16 @@ export function ResourceFilters({
           <Search size={15} aria-hidden="true" />
           Search
         </Button>
-        {hasActiveFilters ? (
-          <Button type="button" variant="outline" size="md" onClick={onResetFilters}>
-            <RotateCcw size={14} aria-hidden="true" />
-            Reset filters
-          </Button>
-        ) : null}
+        <Button type="button" variant="outline" size="md" disabled={!hasActiveFilters} onClick={onResetFilters}>
+          <RotateCcw size={14} aria-hidden="true" />
+          Reset filters
+        </Button>
       </form>
 
       <div
         role="group"
         aria-label="Filter by resource kind"
-        className="ui-flex items-center gap-2 overflow-x-auto pb-1"
+        className="ui-flex flex-wrap items-center gap-2 p-1"
       >
         {KIND_OPTIONS.map((option) => {
           const isSelected = kind === option.value;
@@ -115,7 +113,7 @@ export function ResourceFilters({
               type="button"
               aria-pressed={isSelected}
               onClick={() => onKindChange(option.value)}
-              className="ui-inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus aria-[pressed=true]:border-border-strong aria-[pressed=true]:bg-surface-strong aria-[pressed=true]:text-text-inverted"
+              className="ui-inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-1.5 text-xs font-medium text-text-default transition-colors hover:border-border-default hover:bg-surface-hover focus-visible:outline-none focus-visible:shadow-focus aria-pressed:border-action-primary aria-pressed:bg-action-primary aria-pressed:text-text-inverse! aria-pressed:hover:bg-action-primary-hover motion-reduce:transition-none"
             >
               <span>{option.label}</span>
               {typeof count === 'number' ? (
@@ -186,7 +184,7 @@ export function ResourceFilters({
             type="button"
             aria-pressed={featuredOnly}
             onClick={() => onFeaturedChange(!featuredOnly)}
-            className="ui-inline-flex min-h-control-md w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-2 text-xs font-medium text-text-default transition-colors hover:border-border-default focus-visible:outline-none focus-visible:shadow-focus aria-[pressed=true]:border-border-strong aria-[pressed=true]:bg-surface-strong aria-[pressed=true]:text-text-inverted"
+            className="ui-inline-flex min-h-control-md w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-solid border-border-hairline bg-surface-muted px-3 py-2 text-xs font-medium text-text-default transition-colors hover:border-border-default focus-visible:outline-none focus-visible:shadow-focus aria-pressed:border-action-primary aria-pressed:bg-action-primary aria-pressed:text-text-inverse! aria-pressed:hover:bg-action-primary-hover motion-reduce:transition-none"
           >
             <Star size={14} aria-hidden="true" />
             Featured picks only

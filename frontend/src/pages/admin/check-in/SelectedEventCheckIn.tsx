@@ -172,11 +172,9 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
               <h2 id="checkin-selected-event-heading" className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">{selectedEvent.title}</h2>
             </div>
             <div className="flex flex-wrap gap-2">
-              {isGlobalAdmin ? (
-                <Button asChild variant="outline" size="lg"><Link to={`/admin/events/${encodeURIComponent(selectedEvent.id)}`}>Event details</Link></Button>
-              ) : (
+              {!isGlobalAdmin ? (
                 <Button asChild variant="outline" size="lg"><Link to={`/events/${encodeURIComponent(selectedEvent.id)}`}>Public page</Link></Button>
-              )}
+              ) : null}
               <Button
                 ref={changeEventButtonRef}
                 variant="outline"

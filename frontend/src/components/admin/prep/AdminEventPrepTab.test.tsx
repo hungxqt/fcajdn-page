@@ -255,8 +255,12 @@ describe('AdminEventPrepTab', () => {
     expect(screen.getByText('Confirm venue access')).toBeInTheDocument();
     expect(screen.queryByText('Test HDMI projector')).not.toBeInTheDocument();
 
-    // Clear filters & test assignee filter ("mine")
-    fireEvent.change(screen.getByLabelText(/^Status$/i), { target: { value: 'all' } });
+    fireEvent.click(screen.getByRole('button', { name: /AV & Tech \(1\)/i }));
+    expect(screen.getByText('No matching prep tasks')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('Test HDMI projector')).toBeVisible();
+
+    // Test assignee filter ("mine")
     fireEvent.change(screen.getByLabelText(/^Assignee$/i), { target: { value: 'mine' } });
     expect(screen.getByText('Confirm venue access')).toBeInTheDocument();
     expect(screen.queryByText('Test HDMI projector')).not.toBeInTheDocument();
@@ -370,8 +374,12 @@ describe('AdminEventPrepTab', () => {
       </MemoryRouter>,
     );
 
-    // Apply template from empty state CTA
-    fireEvent.click(await screen.findByRole('button', { name: /Apply Standard AWS Meetup Template/i }));
+    const applyTemplate = await screen.findByRole('button', { name: /Apply Standard AWS Meetup Template/i });
+    expect(screen.getByRole('button', { name: 'Add custom task' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Manage templates' })).toHaveAttribute('href', '/admin/events/prep-templates');
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.queryByText('0/0')).not.toBeInTheDocument();
+    fireEvent.click(applyTemplate);
     const applyDialog = await screen.findByRole('dialog');
     expect(await within(applyDialog).findByText('Collect speaker slides')).toBeInTheDocument();
     fireEvent.click(within(applyDialog).getByRole('button', { name: /Apply template/i }));
@@ -408,6 +416,49 @@ describe('AdminEventPrepTab', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Move Collect speaker slides up' }));
     await waitFor(() => expect(reorderBody).toEqual({ task_ids: ['t-b', 't-a', 't-custom'] }));
+  });
+
+  it.each([
+    { canManageTemplates: true, eventStatus: 'published' as const },
+    { canManageTemplates: false, eventStatus: 'published' as const },
+    { canManageTemplates: true, eventStatus: 'cancelled' as const },
+    { canManageTemplates: false, eventStatus: 'cancelled' as const },
+  ])('keeps empty checklist actions matched to template permissions and event status (%o)', async ({
+    canManageTemplates, eventStatus,
+  }) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => jsonResponse(makeChecklistResponse([])));
+    render(
+      <MemoryRouter>
+        <AdminEventPrepTab
+          eventId="ev-1"
+          eventStartsAt="2026-08-20T09:00:00Z"
+          eventTimezone="Asia/Ho_Chi_Minh"
+          eventStatus={eventStatus}
+          canManageTemplates={canManageTemplates}
+        />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', {
+      name: 'Internal Event Prep Checklist',
+      level: 2,
+    })).toBeVisible();
+    expect(screen.getByText('No prep tasks yet')).toBeVisible();
+    const manageLink = screen.queryByRole('link', { name: 'Manage templates' });
+    const applyButton = screen.queryByRole('button', { name: 'Apply Standard AWS Meetup Template' });
+    const addButton = screen.queryByRole('button', { name: 'Add custom task' });
+    if (canManageTemplates) {
+      expect(manageLink).toHaveAttribute('href', '/admin/events/prep-templates');
+    } else {
+      expect(manageLink).not.toBeInTheDocument();
+    }
+    if (eventStatus === 'published') {
+      expect(applyButton).toBeVisible();
+      expect(addButton).toBeVisible();
+    } else {
+      expect(applyButton).not.toBeInTheDocument();
+      expect(addButton).not.toBeInTheDocument();
+    }
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 
   it('controls "Prep checklist" tab visibility by role on AdminEventDetailPage', async () => {

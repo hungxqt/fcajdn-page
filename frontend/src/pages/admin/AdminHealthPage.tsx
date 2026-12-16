@@ -237,6 +237,7 @@ export function AdminHealthPage() {
 
   const loadHealth = useCallback(
     async (externalSignal?: AbortSignal, isManualRefresh = false) => {
+      if (isManualRefresh && activeControllerRef.current) return;
       activeControllerRef.current?.abort();
       const controller = new AbortController();
       activeControllerRef.current = controller;
@@ -316,6 +317,7 @@ export function AdminHealthPage() {
           <Button
             variant="outline"
             size="lg"
+            loading={refreshing}
             onClick={() => void loadHealth(undefined, true)}
           >
             <RotateCw size={14} aria-hidden="true" />
@@ -329,6 +331,7 @@ export function AdminHealthPage() {
             <Button
               size="sm"
               variant="secondary"
+              disabled={refreshing}
               onClick={() => void loadHealth(undefined, true)}
             >
               Try again
@@ -382,25 +385,24 @@ export function AdminHealthPage() {
   return (
     <div className="ui-flex-col ui-gap-6 min-w-0">
       <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-        <div>
-          <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
-            System status
-          </h1>
-          <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted tabular-nums">
+        <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+          System status
+        </h1>
+        <div className="grid gap-2 justify-items-start sm:justify-items-end">
+          <Button
+            variant="outline"
+            size="lg"
+            loading={refreshing}
+            onClick={() => void loadHealth(undefined, true)}
+          >
+            <RotateCw size={14} aria-hidden="true" />
+            Refresh
+          </Button>
+          <p role="status" className="ui-m-0 text-sm text-text-muted tabular-nums">
             Last checked:{" "}
-            <strong>{formatEventDateTime(data.generated_at)}</strong>
+            <time className="font-mono font-semibold" dateTime={data.generated_at}>{formatEventDateTime(data.generated_at)}</time>
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="lg"
-          loading={refreshing}
-          disabled={refreshing}
-          onClick={() => void loadHealth(undefined, true)}
-        >
-          <RotateCw size={14} aria-hidden="true" />
-          Refresh
-        </Button>
       </div>
 
       {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}

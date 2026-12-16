@@ -703,3 +703,67 @@ async fn registered_count_helpers_and_lifecycle_active_model_helpers() {
         Some("Venue unavailable")
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn check_in_priority_includes_opening_instant_and_excludes_closing_instant() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let owner = create_user(ctx, "priority-model@example.test", TEST_PASSWORD, true).await;
+    let txn = ctx.db.begin().await.unwrap();
+    // CURRENT_TIMESTAMP is constant for both fixture inserts and the sort inside this transaction.
+    for (title, start, end) in [
+        (
+            "'At opening'",
+            "now() + interval '2 hours'",
+            "now() + interval '3 hours'",
+        ),
+        (
+            "'Before opening'",
+            "now() + interval '2 hours 1 second'",
+            "now() + interval '3 hours'",
+        ),
+        ("'At closing'", "now() - interval '1 hour'", "now()"),
+        (
+            "'Still open'",
+            "now() - interval '2 hours'",
+            "now() + interval '1 second'",
+        ),
+    ] {
+        txn.execute_unprepared(&event_insert_sql(
+            owner.id,
+            &[
+                ("status", "'published'"),
+                ("published_at", "now()"),
+                ("title", title),
+                ("starts_at", start),
+                ("ends_at", end),
+                ("registration_opens_at", "NULL"),
+                ("registration_closes_at", "NULL"),
+                ("speaker_materials_closes_at", "NULL"),
+            ],
+        ))
+        .await
+        .unwrap();
+    }
+    let filter = EventFilter::parse(
+        ListScope::Own,
+        RawEventFilter {
+            sort: Some("check_in_priority".to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let result = EventModel::find_list_page(&txn, ListScope::Own, filter, &PageParams::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        result
+            .page
+            .iter()
+            .map(|event| event.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Still open", "At opening", "Before opening", "At closing"]
+    );
+    txn.rollback().await.unwrap();
+}

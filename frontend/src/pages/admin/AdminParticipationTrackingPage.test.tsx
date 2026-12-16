@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import App from '../../App';
 import { AdminParticipationTrackingPage } from './AdminParticipationTrackingPage';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -101,4 +103,29 @@ describe('AdminParticipationTrackingPage', () => {
     expect(await screen.findAllByText('Cloud day')).toHaveLength(2);
     expect(consoleError.mock.calls.some((call) => String(call[0]).includes('same key'))).toBe(false);
   });
+});
+
+it('updates the title from Analytics to Participation tracking while loading and restores it on Back', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const { pathname } = new URL(String(input), 'https://example.test');
+    if (pathname === '/api/v1/me') {
+      return Response.json({ id: 'admin', name: 'Admin', role: 'admin', status: 'active', email_verified: true });
+    }
+    if (pathname === '/api/v1/admin/participation-tracking') return new Promise<Response>(() => {});
+    return Response.json({}, { status: 404 });
+  });
+  const router = createMemoryRouter([{ path: '*', element: <App /> }], {
+    initialEntries: ['/admin/analytics'],
+  });
+  render(<RouterProvider router={router} />);
+  await screen.findByRole('heading', { name: 'Longitudinal analytics' });
+  expect(document.title).toBe('Analytics overview — FCAJ Da Nang');
+
+  fireEvent.click(screen.getAllByRole('link', { name: 'Participation tracking' })[0]);
+  await screen.findByText('Loading participation history...');
+  expect(document.title).toBe('Participation tracking — FCAJ Da Nang');
+
+  await act(() => router.navigate(-1));
+  await screen.findByRole('heading', { name: 'Longitudinal analytics' });
+  expect(document.title).toBe('Analytics overview — FCAJ Da Nang');
 });

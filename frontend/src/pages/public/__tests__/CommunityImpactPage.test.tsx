@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { CommunityImpactPage } from '../CommunityImpactPage';
 import type { PublicCommunityImpactView } from '../../../types/api';
@@ -145,6 +145,12 @@ describe('CommunityImpactPage', () => {
 
     expect(screen.getByText('Pending')).toBeTruthy();
     expect(screen.getByText('Timezone: Asia/Ho_Chi_Minh')).toBeTruthy();
+    const period = screen.getByRole('group', { name: 'Period' });
+    const groupBy = screen.getByRole('group', { name: 'Group by' });
+    expect(within(period).getByRole('button', { pressed: true })).toBeInTheDocument();
+    expect(within(groupBy).getByRole('button', { pressed: true })).toBeInTheDocument();
+    const updated = screen.getByText(/Updated/, { selector: 'p' });
+    expect(updated.querySelector('time')).toHaveAttribute('datetime', '2026-12-06T09:00:00Z');
     expect(screen.getByText('Cloud Systems Da Nang')).toBeTruthy();
     expect(screen.getByText('#rust')).toBeTruthy();
 

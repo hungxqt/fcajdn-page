@@ -33,6 +33,8 @@ test.describe('P1-F04: RSVP reconfirmation organizer defaults, attendee filters 
     try {
       await loginViaUi(adminPage, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
       await adminPage.goto('/admin/events/new');
+      const participationOptions = adminPage.locator('summary', { hasText: 'Participation options' });
+      await participationOptions.click();
 
       // In-person defaults RSVP reconfirmation on (48h) with opt-in auto-release off.
       const reconfirmCheckbox = adminPage.locator('#ev-rsvp-reconfirmation-enabled');
@@ -71,6 +73,7 @@ test.describe('P1-F04: RSVP reconfirmation organizer defaults, attendee filters 
 
       // Edit page preserves saved 36h lead time & allows inspecting collapsible opt-in auto-release.
       await adminPage.goto(`/admin/events/${eventId}/edit`);
+      await participationOptions.click();
       await expect(adminPage.locator('#ev-rsvp-lead-hours')).toHaveValue('36');
       await adminPage
         .locator('summary', { hasText: 'Opt-in auto-release' })

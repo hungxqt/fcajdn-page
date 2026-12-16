@@ -597,6 +597,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/me/participations?tab=history', 'My events — FCAJ Da Nang'],
     ['/me/participations/part-1/ticket', 'Workshop Rust Cơ Bản — My events — FCAJ Da Nang'],
     ['/me/participations/part-spk-1/ticket', 'Event ticket: Community Rust & React Sharing — FCAJ Da Nang'],
+    ['/me/engagement', 'Community hub — FCAJ Da Nang'],
     ['/me/submissions/sub-1', 'Loco Framework Patterns — My submission — FCAJ Da Nang'],
   ];
 
@@ -630,7 +631,7 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/admin/submissions/sub-admin-1', 'Review speaker: Loco Framework Patterns — FCAJ Da Nang'],
     ['/admin/users', 'Manage users — FCAJ Da Nang'],
     ['/admin/users/user-target-1', 'User: Nguyễn Minh Quân — FCAJ Da Nang'],
-    ['/admin/notifications', 'Email notifications — FCAJ Da Nang'],
+    ['/admin/notifications', 'Email log — FCAJ Da Nang'],
     ['/admin/sponsors', 'Sponsors & partners — FCAJ Da Nang'],
     ['/admin/resources', 'Resource library management — FCAJ Da Nang'],
     ['/admin/chatops', 'ChatOps webhooks — FCAJ Da Nang'],

@@ -475,7 +475,6 @@ export function EventsCalendar({
         </div>
 
         <h2 className="events-cal-heading">{formatMonthHeading(month)}</h2>
-
       </div>
 
       {effectiveStatus === 'loading' ? <LoadingState label="Loading event calendar…" /> : null}
@@ -497,7 +496,9 @@ export function EventsCalendar({
       {isEmptyLoaded ? (
         <EmptyState
           title="No events in this date range"
-          description="Reset the current filters or go to the next month to see more events."
+          description={onResetFilters
+            ? 'Reset the current filters or view the next month.'
+            : 'View the next month to see more events.'}
           action={
             <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
               {onResetFilters ? (

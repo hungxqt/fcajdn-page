@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AdminFilterBar,
@@ -36,6 +36,7 @@ import {
 import { ApiError } from '../../lib/apiError';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminEventSummaryView,
@@ -81,10 +82,13 @@ export function AdminTopicBankPage() {
   const mobile = useAdminMobileLayout();
   const [searchParams, setSearchParams] = useSearchParams();
   const listKey = searchParams.toString();
-  const query = searchParams.get('q') ?? '';
+  const rawQuery = searchParams.get('q')?.trim() ?? '';
+  const query = hasMinSearchTermLength(rawQuery) ? rawQuery : '';
   const rawStatus = searchParams.get('status') as TopicRequestStatus | null;
   const status = rawStatus && FILTER_STATUSES.includes(rawStatus) ? rawStatus : undefined;
   const sort = searchParams.get('sort') === 'recent' ? 'recent' : 'top';
+  const filterCount = Number(Boolean(query)) + Number(Boolean(status)) + Number(sort !== 'top');
+  const searchRef = useRef<HTMLFormElement>(null);
   const rawPage = Number(searchParams.get('page'));
   const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
 
@@ -182,13 +186,20 @@ export function AdminTopicBankPage() {
     if (key !== 'page') next.delete('page');
     if (value) next.set(key, value);
     else next.delete(key);
-    setSearchParams(next);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
+  }
+
+  function clearFilters() {
+    searchRef.current?.reset();
+    const next = new URLSearchParams(searchParams);
+    for (const key of ['q', 'status', 'sort', 'page']) next.delete(key);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next);
   }
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = String(new FormData(event.currentTarget).get('q') ?? '').trim();
-    updateParam('q', value);
+    if (!value || hasMinSearchTermLength(value)) updateParam('q', value);
   }
 
   function closeConfirm() {
@@ -416,7 +427,7 @@ export function AdminTopicBankPage() {
       ) : null}
 
       <search>
-        <form onSubmit={handleSearch}>
+        <form ref={searchRef} onSubmit={handleSearch}>
           <AdminFilterBar gridClassName="xl:grid-cols-3">
             <AdminFilterField label="Search topic titles" htmlFor="admin-topic-search">
               <div className="ui-flex ui-gap-2">
@@ -452,13 +463,19 @@ export function AdminTopicBankPage() {
               <NativeSelect
                 id="admin-topic-sort"
                 value={sort}
-                onChange={(event) => updateParam('sort', event.target.value)}
+                onChange={(event) => updateParam('sort', event.target.value === 'top' ? '' : event.target.value)}
               >
                 <option value="top">Most voted</option>
                 <option value="recent">Newest first</option>
               </NativeSelect>
             </AdminFilterField>
           </AdminFilterBar>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 pt-2">
+            <span role="status" className="text-sm text-text-muted">{filterCount} {filterCount === 1 ? "filter" : "filters"} applied</span>
+            <Button type="button" variant="secondary" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          </div>
         </form>
       </search>
 
@@ -488,17 +505,6 @@ export function AdminTopicBankPage() {
         {rows?.length === 0 ? (
           <EmptyState
             title="No matching topic requests"
-            action={
-              status || query ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setSearchParams(sort === 'recent' ? { sort } : {})}
-                >
-                  Clear filters
-                </Button>
-              ) : undefined
-            }
           />
         ) : null}
         {current?.result && rows?.length ? (
