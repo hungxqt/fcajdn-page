@@ -66,13 +66,16 @@ function attemptUnload() {
 const SLOW = { timeout: 15000 };
 let patchBody: Record<string, unknown> | null = null;
 
-function mockApi(initial: UserView, { publicProfile = false, rejectLinkedIn = false } = {}) {
+function mockApi(initial: UserView, { publicProfile = false, rejectLinkedIn = false, rejectName = false, rejectSpeaker = false } = {}) {
   let current = initial;
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input.toString();
     if (url === '/api/v1/me' && init?.method === 'PATCH') {
       const patch = JSON.parse(String(init.body));
       patchBody = patch;
+      if ((rejectName && patch.name) || (rejectSpeaker && patch.default_speaker_bio)) {
+        return Response.json({ error: 'forbidden' }, { status: 403 });
+      }
       if (rejectLinkedIn && patch.linkedin_url) {
         return Response.json({
           error: 'validation_failed',
@@ -93,6 +96,12 @@ function mockApi(initial: UserView, { publicProfile = false, rejectLinkedIn = fa
       return Response.json(current);
     }
     if (url === '/api/v1/me') return Response.json(current);
+    if (url === '/api/v1/me/member-profile') {
+      return Response.json({
+        public_profile_enabled: false,
+        member_bio: init?.method === 'PATCH' ? JSON.parse(String(init.body)).member_bio : 'Saved community bio',
+      });
+    }
     if (publicProfile && url === '/api/v1/speakers/' + current.id) return Response.json({ id: current.id });
     if (url.startsWith('/api/v1/me/registrations')) return new Response(JSON.stringify({ data: [], page: 1, page_size: 100, total: 0, total_pages: 0 }), { status: 200 });
     if (url === '/api/v1/me/notification-preferences') return new Response(JSON.stringify({ data: [] }), { status: 200 });
@@ -193,8 +202,12 @@ describe('applicant profile lives in the account settings page', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Edit LinkedIn URL' }));
     expect(linkedin).toHaveFocus();
 
+    expect(screen.getByText('Unsaved applicant profile changes')).toBeInTheDocument();
+    expect(screen.getByText('Unsaved speaker profile changes')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save applicant profile' }));
-    expect(await screen.findByText('Profile saved.')).toBeInTheDocument();
+    expect(await screen.findByText('Applicant profile saved.')).toBeInTheDocument();
+    expect(screen.queryByText('Unsaved applicant profile changes')).not.toBeInTheDocument();
+    expect(screen.getByText('Unsaved speaker profile changes')).toBeInTheDocument();
     expect(linkedin).toHaveValue('https://www.linkedin.com/in/new');
     expect(screen.getByText('https://www.linkedin.com/in/new')).toBeInTheDocument();
     expect(bio).toHaveValue('This bio is still a draft.');
@@ -209,6 +222,46 @@ describe('applicant profile lives in the account settings page', () => {
     await waitFor(() => expect(attemptUnload()).toBe(true));
     fireEvent.change(bio, { target: { value: 'This bio is still a draft.  ' } });
     expect(attemptUnload()).toBe(true);
+  });
+
+  it('saves only the display name and keeps the applicant draft until it is saved separately', async () => {
+    mockApi(completeUser());
+    renderAt('/me/profile');
+    const display = within(await screen.findByRole('form', { name: 'Display name' }));
+    const applicant = within(screen.getByRole('region', { name: 'Applicant profile' }));
+    const linkedin = applicant.getByLabelText(/^LinkedIn URL/);
+    fireEvent.change(display.getByRole('textbox', { name: 'Full name' }), { target: { value: 'Lan Builder' } });
+    fireEvent.change(linkedin, { target: { value: 'https://www.linkedin.com/in/draft' } });
+    expect(display.getByText('Unsaved display name')).toBeInTheDocument();
+    expect(applicant.getByText('Unsaved applicant profile changes')).toBeInTheDocument();
+    fireEvent.click(display.getByRole('button', { name: 'Save display name' }));
+    expect(await display.findByText('Display name updated.')).toBeInTheDocument();
+    expect(patchBody).toEqual({ name: 'Lan Builder' });
+    expect(display.queryByText('Unsaved display name')).not.toBeInTheDocument();
+    expect(linkedin).toHaveValue('https://www.linkedin.com/in/draft');
+    expect(applicant.getByText('Unsaved applicant profile changes')).toBeInTheDocument();
+    expect(attemptUnload()).toBe(false);
+    fireEvent.click(applicant.getByRole('button', { name: 'Save applicant profile' }));
+    expect(await applicant.findByText('Applicant profile saved.')).toBeInTheDocument();
+    expect(patchBody).toMatchObject({ linkedin_url: 'https://www.linkedin.com/in/draft' });
+    expect(patchBody).not.toHaveProperty('name');
+    await waitFor(() => expect(attemptUnload()).toBe(true));
+  });
+
+  it.each([
+    { section: 'Display name', field: 'Full name', value: 'Lan Builder', button: 'Save display name', rejectName: true },
+    { section: 'Default speaker profile', field: 'Default speaker bio', value: 'My draft speaker bio', button: 'Save speaker profile', rejectSpeaker: true },
+  ])('shows a failed save in the $section form and keeps its draft', async ({ section, field, value, button, ...options }) => {
+    mockApi(completeUser(), options);
+    renderAt('/me/profile');
+    if (options.rejectSpeaker) fireEvent.click(await screen.findByRole('button', { name: 'Edit speaker profile' }));
+    const form = within(await screen.findByRole('form', { name: section }));
+    const input = form.getByRole('textbox', { name: field });
+    fireEvent.change(input, { target: { value } });
+    fireEvent.click(form.getByRole('button', { name: button }));
+    expect(await form.findByRole('alert')).toHaveTextContent('You do not have permission to do this.');
+    expect(input).toHaveValue(value);
+    expect(attemptUnload()).toBe(false);
   });
 
   it('focuses an API-invalid applicant field and clears its error when corrected', async () => {
@@ -265,6 +318,46 @@ describe('applicant profile lives in the account settings page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save applicant profile' }));
     expect(await screen.findByRole('heading', { name: 'Application resumed' })).toBeInTheDocument();
     expect(router.state.location).toMatchObject({ pathname: '/events/e1', search: '?apply=1' });
+  });
+
+  it.each(['save', 'discard'])('guards the return to the application until the member chooses to %s the community draft', async (action) => {
+    const fetchSpy = mockApi(completeUser());
+    const router = createMemoryRouter([
+      { path: '/me/profile', element: <AuthProvider><AccountPage /></AuthProvider> },
+      { path: '/events/e1', element: <h1>Application resumed</h1> },
+    ], { initialEntries: [profileRedirectPath('/events/e1?apply=1')] });
+    render(<RouterProvider router={router} />);
+    const community = within(await screen.findByRole('region', { name: 'Community membership profile' }));
+    const bio = community.getByLabelText('Member bio');
+    await waitFor(() => expect(bio).toHaveValue('Saved community bio'));
+    const draft = 'My community bio draft';
+    const communityWrites = () => fetchSpy.mock.calls.filter(([path, init]) =>
+      path === '/api/v1/me/member-profile' && init?.method === 'PATCH',
+    );
+    fireEvent.change(bio, { target: { value: draft } });
+    expect(community.getByRole('status')).toHaveTextContent('Unsaved community profile changes');
+    expect(attemptUnload()).toBe(false);
+    fireEvent.change(screen.getByLabelText(/^LinkedIn URL/), { target: { value: 'https://www.linkedin.com/in/new' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save applicant profile' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Leave without saving?' }));
+    expect(router.state.location.pathname).toBe('/me/profile');
+    expect(patchBody).toMatchObject({ linkedin_url: 'https://www.linkedin.com/in/new' });
+    expect(patchBody).not.toHaveProperty('member_bio');
+    expect(communityWrites()).toHaveLength(0);
+    if (action === 'save') {
+      fireEvent.click(dialog.getByRole('button', { name: 'Stay on page' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(await screen.findByText('Applicant profile saved.')).toBeInTheDocument();
+      expect(bio).toHaveValue(draft);
+      expect(attemptUnload()).toBe(false);
+      fireEvent.click(community.getByRole('button', { name: 'Save community profile' }));
+    } else {
+      fireEvent.click(dialog.getByRole('button', { name: 'Leave page' }));
+    }
+    expect(await screen.findByRole('heading', { name: 'Application resumed' })).toBeInTheDocument();
+    expect(router.state.location).toMatchObject({ pathname: '/events/e1', search: '?apply=1' });
+    expect(communityWrites()).toHaveLength(action === 'save' ? 1 : 0);
   });
 
   it('shows the incomplete-profile notice and sends applicants to the account page', async () => {

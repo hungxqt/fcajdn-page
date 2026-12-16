@@ -2,4 +2,6 @@
 *.conf text eol=lf
 Dockerfile text eol=lf
 *.sql text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
 frontend/src/types/generated/*.ts text eol=lf

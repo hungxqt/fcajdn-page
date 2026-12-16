@@ -10,14 +10,14 @@ Tài liệu này phân tách rõ ràng giữa:
 
 | # | Hạng mục | Tệp / Thay đổi | Trạng thái |
 |---|---|---|---|
-| A1 | Kiến trúc phân tách Compose không dùng `.env` | [deploy/docker-compose.prod.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.prod.yml), [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml), [deploy/docker-compose.dev.secrets.example.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.secrets.example.yml) | Đã viết & kiểm tra `docker compose config` |
+| A1 | Kiến trúc phân tách Compose không dùng `.env` | [deploy/docker-compose.prod.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.prod.yml) (`${VAR:?...}` fail-closed), standalone [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml), [deploy/docker-compose.dev.secrets.example.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.secrets.example.yml) | Đã viết & kiểm tra `docker compose config` |
 | A2 | Render secrets nguyên tử `0600` không `.env` | [deploy/ci/render-dev-secrets.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/render-dev-secrets.sh), [.gitignore](file:///C:/cmd-folder/fcajdn-page/.gitignore) | Đã viết (`bash -n` xác minh) |
 | A3 | Tắt Google OAuth & dùng Mailpit trên Dev | [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml) (`GOOGLE_OAUTH_ENABLED="false"`, `ALLOW_INSECURE_LOCAL_TRANSPORT="true"`, `mailpit:1025`, `127.0.0.1:28025`) | Đã kiểm chứng qua `docker compose config --format json` |
 | A4 | Công cụ cấp phát tài khoản Dev an toàn | [deploy/provision-dev-account.sh](file:///C:/cmd-folder/fcajdn-page/deploy/provision-dev-account.sh) | Không hardcode mật khẩu |
 | A5 | Reusable CD workflow + tách Dev/Prod | [reusable-deploy.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/reusable-deploy.yml), [deploy-dev.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/deploy-dev.yml), [deploy.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/deploy.yml) | Đã viết đầy đủ |
 | A6 | CI & cache parity cho nhánh `develop` | [ci.yaml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/ci.yaml), [cache-warm.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/cache-warm.yml), [ci-paths.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/ci-paths.sh), [test-ci-paths.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/test-ci-paths.sh) | Đã chạy `test-ci-paths.sh` pass |
-| A7 | Build-Once-Deploy-Many (`deployable_hash` & promotion) | [deploy-paths.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/deploy-paths.sh), [deploy-plan.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/deploy-plan.sh), [run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh) | Đã kiểm tra `--tree-hash` deterministic |
-| A8 | Host-level `flock` lock & bảo vệ image chéo Dev/Prod | [run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh) (`/tmp/fcajdn-docker-deploy.lock`, `PEER_STATE_FILE`) | Đã cài đặt |
+| A7 | Tách build, tag (`dev-<sha12>` vs `<sha12>`) & cache scope (Cách B) | [reusable-deploy.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/reusable-deploy.yml), [deploy-plan.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/deploy-plan.sh), [run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh) | Cô lập tag/cache, `publish_latest` gắn `environment: production` |
+| A8 | Khóa theo môi trường, dọn image theo namespace & fail-closed smoke URL | [run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh) (`.deploy-state/.deploy.lock`, `dev-*` vs `<sha12>`, `DEPLOY_BASE_URL` bắt buộc trên Dev) | Đã cài đặt |
 | A9 | Cập nhật scripts vận hành hỗ trợ không `.env` | [smoke.sh](file:///C:/cmd-folder/fcajdn-page/deploy/smoke.sh), [backup.sh](file:///C:/cmd-folder/fcajdn-page/deploy/backup.sh), [backup-app.sh](file:///C:/cmd-folder/fcajdn-page/deploy/backup-app.sh), [restore.sh](file:///C:/cmd-folder/fcajdn-page/deploy/restore.sh), [m5_gate.sh](file:///C:/cmd-folder/fcajdn-page/deploy/m5_gate.sh) | Đã kiểm tra `bash -n` |
 | A10 | Cập nhật tài liệu vận hành tiếng Việt | [docs/CI_CD_PIPELINE.md](file:///C:/cmd-folder/fcajdn-page/docs/CI_CD_PIPELINE.md) & `docs/environments/*` | Hoàn chỉnh |
 
@@ -34,8 +34,8 @@ Tài liệu này phân tách rõ ràng giữa:
 
 ### B.2. Giai đoạn 6 — Khởi tạo `/opt/fcajdn-page-dev` & Runner `dev` trên VM (`100.74.1.52`)
 
-- [ ] Tạo `/opt/fcajdn-page-dev` với quyền sở hữu thuộc group dùng chung giữa runner `dev` và `production` (hoặc cùng user deploy) để đọc `.deploy-state/releases/*.json` an toàn (mode `0750`/`0640`).
-- [ ] Đăng ký self-hosted GitHub Actions runner nhãn `self-hosted, linux, dev`.
+- [ ] Tạo user không đặc quyền `devci` + Docker Rootless (bật cgroup v2 delegation & `user-<DEV_UID>.slice`), cấp quyền `/opt/fcajdn-page-dev` riêng cho `devci` (`0750`, `.deploy-state` `0700`) mà không chia sẻ group hay quyền đọc sang `/opt/fcajdn-page`.
+- [ ] Đăng ký self-hosted GitHub Actions runner nhãn `self-hosted, linux, dev` chạy dưới `devci` với systemd drop-in `DOCKER_HOST=unix:///run/user/<DEV_UID>/docker.sock`.
 - [ ] Kiểm tra trước khi deploy Dev: Production stack `event-platform-prod` đang chạy bình thường (`docker ps`), các port `18080`, `18443`, `19443`, `28025` đang rỗi (`ss -tulpn`).
 - [ ] Kích hoạt pipeline `Deploy Dev` lần đầu trên nhánh `develop`: kiểm tra build/pull image, Postgres init (`event_platform_dev`), MinIO bucket `event-platform-dev-slides`, migrations, smoke test + Mailpit và tạo `/opt/fcajdn-page-dev/.deploy-state/dev.json`.
 - [ ] Tạo bộ tài khoản QA Dev bằng `deploy/provision-dev-account.sh` (không dùng tài khoản/hash Production).
@@ -56,8 +56,8 @@ Tài liệu này phân tách rõ ràng giữa:
 - [ ] Kiểm tra Production container logs, MinIO buckets, Nginx ports (`80/443/9443`), `.deploy-state/production.json` hoàn toàn không bị Dev chạm vào.
 
 #### CI/CD & Backup/Restore
-- [ ] PR vào `develop` chạy full `ci.yaml`; merge vào `develop` tự deploy Dev (`dev.json`); tag `:latest` trên Docker Hub không bị Dev di chuyển.
-- [ ] Release PR `develop -> main` tự động promote đúng `sha256` digest từ `.deploy-state/releases/<deployable_hash>.json` (xác nhận log `Reused existing image: true (promoted: true)`).
+- [ ] PR vào `develop` chạy full `ci.yaml`; merge vào `develop` tự deploy Dev (`dev.json`) từ package `ghcr.io/hungxqt/fcajdn-page-dev`; tag `:latest` trên package Production (`ghcr.io/hungxqt/fcajdn-page`) không bị Dev chạm tới.
+- [ ] Release PR `develop -> main` build & deploy Production `:<sha12>@sha256:...` từ commit `main` (cache scope `event-platform-prod`, `publish_latest` trong `environment: production`) mà không đọc chéo Dev state.
 - [ ] Thử rollback độc lập trên Dev (`workflow_dispatch` với `ref=<sha_cũ>`) -> Production không bị ảnh hưởng.
-- [ ] Kiểm tra đồng thời / host lock (`/tmp/fcajdn-docker-deploy.lock`) khi hai workflow chạy sát nhau.
+- [ ] Kiểm tra cô lập runner `devci`: không truy cập được `/run/docker.sock`, `docker ps` chỉ thấy container Dev, memory cgroup khớp Compose limits.
 - [ ] Chạy `deploy/backup.sh`, `deploy/backup-app.sh` và `deploy/restore.sh` (restore drill) trên Dev mà không có bất kỳ file `.env` nào.

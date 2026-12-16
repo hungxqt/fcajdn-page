@@ -38,6 +38,7 @@ export function ProfileSettings() {
   const [nameRequestError, setNameRequestError] = useState<string | null>(null);
   const [applicantDirty, setApplicantDirty] = useState(false);
   const [speakerDirty, setSpeakerDirty] = useState(false);
+  const [communityDirty, setCommunityDirty] = useState(false);
   const [draftInterests, setDraftInterests] = useState<string[] | null>(null);
   const [tagSuggestions, setTagSuggestions] = useState<TagSuggestionView[]>([]);
   const [interestsMsg, setInterestsMsg] = useState<string | null>(null);
@@ -50,12 +51,12 @@ export function ProfileSettings() {
   const savingRef = useRef(false);
   const { formRef, focusFirstError } = useProfileErrorFocus();
   const name = draftName ?? user?.name ?? '';
+  const nameDirty = name.trim() !== (user?.name ?? '');
   const baselineInterests = user?.technical_interests ?? [];
   const interests = draftInterests ?? baselineInterests;
   const interestsDirty = JSON.stringify(interests) !== JSON.stringify(baselineInterests);
-  const { dialog } = useUnsavedChangesGuard(
-    name.trim() !== (user?.name ?? '') || applicantDirty || speakerDirty || interestsDirty,
-  );
+  const hasUnsavedChanges = nameDirty || applicantDirty || speakerDirty || interestsDirty || communityDirty;
+  const { dialog } = useUnsavedChangesGuard(hasUnsavedChanges);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,7 +71,9 @@ export function ProfileSettings() {
   }, []);
 
   useEffect(() => {
-    if (!returnTo || applicantDirty || attemptedReturn.current === returnTo) return;
+    if (!returnTo || applicantDirty) return;
+    // Ask once while drafts remain, then resume the application when they are saved or reverted.
+    if (hasUnsavedChanges && attemptedReturn.current === returnTo) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -78,7 +81,7 @@ export function ProfileSettings() {
       void navigate(returnTo.path, { replace: true });
     });
     return () => { cancelled = true; };
-  }, [applicantDirty, navigate, returnTo]);
+  }, [applicantDirty, hasUnsavedChanges, navigate, returnTo]);
 
   // PATCH returns the whole user. Serialize profile writes so older responses cannot replace newer data.
   const saveProfile = async (body: ProfileUpdatePayload & UpdateMeProfilePayload) => {
@@ -165,8 +168,8 @@ export function ProfileSettings() {
         <a href="#member-profile" onClick={handleAccountSectionLink}>Community profile</a>
       </nav>
       <Card>
-        <h2 className="section-title">Display name</h2>
-        <form ref={formRef} className="ui-flex-col ui-gap-4" onSubmit={handleSaveName} noValidate>
+        <h2 id="display-name-heading" className="section-title">Display name</h2>
+        <form ref={formRef} aria-labelledby="display-name-heading" className="ui-flex-col ui-gap-4" onSubmit={handleSaveName} noValidate>
           <TextInput
             id="profile-name"
             label="Full name"
@@ -177,14 +180,18 @@ export function ProfileSettings() {
               const value = event.target.value;
               setDraftName(value === user?.name ? null : value);
               setNameMsg(null);
+              setNameRequestError(null);
               if (nameError && !validateName(value)) setNameError(null);
             }}
             error={nameError ?? undefined}
           />
           {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
           {nameRequestError ? <Alert tone="destructive">{nameRequestError}</Alert> : null}
-          <div className="ui-flex ui-justify-end">
-            <Button type="submit" disabled={saving}>Save changes</Button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span role="status" className="text-sm text-text-muted">
+              {nameDirty ? 'Unsaved display name' : ''}
+            </span>
+            <Button type="submit" disabled={saving}>Save display name</Button>
           </div>
         </form>
         {user ? (
@@ -220,7 +227,10 @@ export function ProfileSettings() {
               hint="Press Enter or comma to add custom tags, or pick suggested AWS domains."
             />
             {interestsMsg ? <Alert tone="success">{interestsMsg}</Alert> : null}
-            <div className="ui-flex ui-justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span role="status" className="text-sm text-text-muted">
+                {interestsDirty ? 'Unsaved technical interests' : ''}
+              </span>
               <Button type="submit" disabled={saving || !interestsDirty}>
                 Save technical interests
               </Button>
@@ -279,18 +289,24 @@ export function ProfileSettings() {
         saveProfile={saveProfile}
         saveBlocked={saving}
       />
-      <SpeakerProfileCard
-        user={user}
-        onUserUpdated={setUserDirectly}
-        onDirtyChange={setSpeakerDirty}
-        fieldFragmentKey={speakerFieldFragments.has(hash) ? key : undefined}
-        saveProfile={saveProfile}
-        saveBlocked={saving}
-      />
+      <section aria-labelledby="speaker-profile-heading">
+        <SpeakerProfileCard
+          user={user}
+          onUserUpdated={setUserDirectly}
+          onDirtyChange={setSpeakerDirty}
+          fieldFragmentKey={speakerFieldFragments.has(hash) ? key : undefined}
+          saveProfile={saveProfile}
+          saveBlocked={saving}
+        />
+        <p role="status" className="m-0 mt-2 text-sm text-text-muted empty:m-0">
+          {speakerDirty ? 'Unsaved speaker profile changes' : ''}
+        </p>
+      </section>
       <MemberProfileSettingsSection
         user={user}
         tagSuggestions={tagSuggestions}
         saveBlocked={saving}
+        onDirtyChange={setCommunityDirty}
       />
       {dialog}
     </section>

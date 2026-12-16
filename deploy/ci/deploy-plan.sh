@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Plan job logic for reusable-deploy.yml (Dev & Production).
-# Evaluates ancestry, deployment state, path changes, nginx/postgres changes, and
-# Build-Once-Deploy-Many digest promotion eligibility.
+# Evaluates ancestry, deployment state, path changes, and nginx/postgres changes.
 set -euo pipefail
 
 resolve_path() {
@@ -27,30 +26,16 @@ json_get() {
   fi
 }
 
-json_get_bool() {
-  local file="$1" key="$2"
-  if command -v jq >/dev/null 2>&1; then
-    jq -r --arg k "$key" 'if .[$k] == true then "true" else "false" end' "$file"
-  elif command -v python3 >/dev/null 2>&1; then
-    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("true" if d.get(sys.argv[2]) is True else "false")' "$file" "$key"
-  else
-    echo "false"
-  fi
-}
-
 environment="${ENVIRONMENT:?ENVIRONMENT is required}"
 target_branch="${TARGET_BRANCH:?TARGET_BRANCH is required}"
 compose_project="${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME is required}"
 deploy_dir_raw="${DEPLOY_DIR:?DEPLOY_DIR is required}"
 state_file_raw="${DEPLOY_STATE_FILE:-.deploy-state/${environment}.json}"
-peer_state_raw="${PEER_STATE_FILE:-}"
-enable_promote="${ENABLE_PROMOTE:-false}"
 publish_latest_allowed="${PUBLISH_LATEST_ALLOWED:-false}"
 
 maintenance="${INPUT_MAINTENANCE:-false}"
 force="${INPUT_FORCE:-false}"
 input_ref="${INPUT_REF:-}"
-input_promote_digest="${INPUT_PROMOTE_DIGEST:-}"
 default_sha="${DEFAULT_SHA:?DEFAULT_SHA is required}"
 manual="${MANUAL:-false}"
 
@@ -62,18 +47,10 @@ case "$force" in
   true|false) ;;
   *) echo "::error::Invalid force input: '$force'" >&2; exit 1 ;;
 esac
-case "$enable_promote" in
-  true|false) ;;
-  *) echo "::error::Invalid enable_promote input: '$enable_promote'" >&2; exit 1 ;;
-esac
 case "$publish_latest_allowed" in
   true|false) ;;
   *) echo "::error::Invalid publish_latest_allowed input: '$publish_latest_allowed'" >&2; exit 1 ;;
 esac
-if [ -n "$input_promote_digest" ] && [[ ! "$input_promote_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-  echo "::error::Invalid promote_digest format (expected sha256:<64-hex>): '$input_promote_digest'" >&2
-  exit 1
-fi
 
 target="$default_sha"
 if [ -n "$input_ref" ]; then
@@ -89,7 +66,11 @@ sha="$(git rev-parse --verify "${target}^{commit}")"
 git merge-base --is-ancestor "$sha" "origin/${target_branch}" \
   || { echo "::error::$sha is not reachable from origin/${target_branch}" >&2; exit 1; }
 branch_head="$(git rev-parse --verify "origin/${target_branch}^{commit}")"
-tag="${sha:0:12}"
+if [ "$environment" = "dev" ]; then
+  tag="dev-${sha:0:12}"
+else
+  tag="${sha:0:12}"
+fi
 deployable_hash="$(bash deploy/ci/deploy-paths.sh --tree-hash "$sha")"
 
 deploy_dir="$(resolve_path "$deploy_dir_raw" "$HOME")"
@@ -199,43 +180,6 @@ if [ "$deploy" = "true" ] && [ -n "$last" ] && git cat-file -e "${last}^{commit}
   fi
 fi
 
-promote_digest=""
-expected_image_revision="$sha"
-promotion_source="none"
-
-if [ "$deploy" = "true" ] && [ "$enable_promote" = "true" ] && [ "$is_rollback" != "true" ]; then
-  if [ -n "$input_promote_digest" ]; then
-    promote_digest="$input_promote_digest"
-    promotion_source="manual-input"
-  elif [ -n "$peer_state_raw" ]; then
-    peer_state_path="$(resolve_path "$peer_state_raw" "$deploy_dir_abs")"
-    peer_state_dir="$(dirname "$peer_state_path")"
-    manifest_file="${peer_state_dir}/releases/${deployable_hash}.json"
-    candidate_file=""
-    if [ -r "$manifest_file" ]; then
-      candidate_file="$manifest_file"
-    elif [ -r "$peer_state_path" ]; then
-      candidate_file="$peer_state_path"
-    fi
-    if [ -n "$candidate_file" ]; then
-      cand_hash="$(json_get "$candidate_file" "deployable_hash" 2>/dev/null || true)"
-      cand_digest="$(json_get "$candidate_file" "image_digest" 2>/dev/null || true)"
-      cand_src_sha="$(json_get "$candidate_file" "source_commit_sha" 2>/dev/null || true)"
-      [ -n "$cand_src_sha" ] || cand_src_sha="$(json_get "$candidate_file" "commit_sha" 2>/dev/null || true)"
-      cand_smoke="$(json_get_bool "$candidate_file" "smoke_passed" 2>/dev/null || echo "false")"
-      if [ "$cand_hash" = "$deployable_hash" ] \
-         && [ "$cand_smoke" = "true" ] \
-         && [[ "$cand_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        promote_digest="$cand_digest"
-        if [[ "$cand_src_sha" =~ ^[0-9a-f]{40}$ ]]; then
-          expected_image_revision="$cand_src_sha"
-        fi
-        promotion_source="$(basename "$candidate_file")"
-      fi
-    fi
-  fi
-fi
-
 {
   echo "deploy=$deploy"
   echo "sha=$sha"
@@ -248,9 +192,6 @@ fi
   echo "force=$force"
   echo "update_nginx=$update_nginx"
   echo "update_postgres=$update_postgres"
-  echo "promote_digest=$promote_digest"
-  echo "expected_image_revision=$expected_image_revision"
-  echo "promotion_source=$promotion_source"
 } >> "$GITHUB_OUTPUT"
 
 {
@@ -260,6 +201,5 @@ fi
   echo "- last deployed: \`${last:-none}\` (source: \`$state_source\`)"
   echo "- deploy: **$deploy**"
   echo "- rollback: \`$is_rollback\` (publish \`:latest\`: \`$publish_latest\`)"
-  echo "- promote digest: \`${promote_digest:-none}\` (source: \`$promotion_source\`)"
   echo "- update nginx: \`$update_nginx\` | update postgres image: \`$update_postgres\`"
 } >> "$GITHUB_STEP_SUMMARY"

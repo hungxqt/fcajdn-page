@@ -1,16 +1,12 @@
 # Hướng dẫn Deployment, Rollback, Runner Management & Troubleshooting
 
-## 1. Quy trình Deployment chuẩn & Host-Level Locking
+## 1. Quy trình Deployment chuẩn & Khóa theo Môi trường
 
 Cả Dev (`deploy-dev.yml`) và Production (`deploy.yml`) đều sử dụng [reusable-deploy.yml](file:///C:/cmd-folder/fcajdn-page/.github/workflows/reusable-deploy.yml) và [run-deploy.sh](file:///C:/cmd-folder/fcajdn-page/deploy/ci/run-deploy.sh):
 
 1. **GitHub Concurrency riêng từng môi trường**: `deploy-dev` và `deploy-production` đều đặt `cancel-in-progress: false` để không cắt ngang một bản triển khai đang migration.
-2. **Host-level Lock (`flock`)**: trước khi `docker pull` cho tới khi hoàn tất cleanup image, `run-deploy.sh` giữ khóa độc quyền tại `/tmp/fcajdn-docker-deploy.lock` (timeout mặc định `900s`). Nếu Dev và Production cùng chạy một lúc trên VM, job đến sau sẽ chờ tuần tự an toàn, không tranh chấp Docker daemon hoặc `docker rmi`.
-3. **Bảo vệ Image chéo môi trường**: khi dọn dẹp image cũ, script thu thập danh sách ID cần giữ từ:
-   - Toàn bộ container đang tồn tại (`docker ps -a` ở cả `event-platform-prod` và `event-platform-dev`)
-   - `image_ref`, `previous_image_ref`, `retained_images` trong state hiện tại
-   - `image_ref`, `previous_image_ref`, `retained_images` trong **peer state file** của môi trường kia
-   - Tối thiểu 3 tag app gần nhất (`KEEP_IMAGES >= 3`).
+2. **Per-Environment Lock (`flock`)**: trước khi `docker pull` cho tới khi hoàn tất cleanup image, `run-deploy.sh` giữ khóa độc quyền trong thư mục riêng của từng môi trường tại `${DEPLOY_DIR}/.deploy-state/.deploy.lock` (`umask 077`, mode `0600`, timeout mặc định `900s`). Hai môi trường chạy trên daemon tách biệt (rootless `devci` vs rootful `hungqt`) và không dùng lock chung trong `/tmp`.
+3. **Dọn Image an toàn theo Namespace**: khi dọn dẹp image cũ, script chỉ thao tác trong namespace tag của chính môi trường (`dev-*` cho Dev, `<sha12>` cho Production), luôn bảo vệ `:latest`, toàn bộ container đang tồn tại trong Docker context hiện tại, và tối thiểu 3 bản gần nhất trong state hiện tại (`KEEP_IMAGES >= 3`, `image_ref`, `previous_image_ref`, `retained_images`).
 
 ---
 
@@ -40,9 +36,9 @@ Thực hiện độc lập hoàn toàn giữa Dev và Production qua GitHub Acti
 2. Kiểm tra chéo SHA-256 (`sha256sum -c <file>.dump.sha256`).
 3. Dừng ứng dụng của **đúng môi trường gặp sự cố** (`api`, `worker`, `scheduler`), **không dừng môi trường còn lại**:
    ```bash
-   # Ví dụ trên Dev:
+   # Ví dụ trên Dev (chạy dưới user devci):
    cd /opt/fcajdn-page-dev
-   docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.dev.yml -f docker-compose.dev.secrets.yml \
+   docker compose -f deploy/docker-compose.dev.yml -f docker-compose.dev.secrets.yml \
      stop -t 45 api worker scheduler
    ```
 4. Thực hiện restore có kiểm chứng vào DB đích (xem hướng dẫn chi tiết ở mục 3 của `backup-and-restore-guide.md`).
@@ -57,11 +53,12 @@ Trên VM `100.74.1.52`, hai runner cần tách thư mục cài đặt và nhãn 
 
 | Thuộc tính | Runner Production | Runner Dev |
 |---|---|---|
+| User & Docker daemon | User vận hành Prod + Docker rootful | User không đặc quyền `devci` + **Docker Rootless** (`DOCKER_HOST=unix:///run/user/<DEV_UID>/docker.sock`) |
 | Labels bắt buộc | `self-hosted`, `linux`, `production` | `self-hosted`, `linux`, `dev` |
-| Group / quyền Docker | Có quyền Docker socket (`docker` group) | Có quyền Docker socket (`docker` group) |
-| Thư mục deploy sở hữu | `/opt/fcajdn-page` | `/opt/fcajdn-page-dev` |
-| Quyền đọc chéo release manifest | Cần quyền đọc `/opt/fcajdn-page-dev/.deploy-state` (mode `0750`/`0640` theo group chung) | Cần quyền đọc `/opt/fcajdn-page/.deploy-state/production.json` (bảo vệ image cleanup) |
-| Khóa host-level | Ghi & flock trên `/tmp/fcajdn-docker-deploy.lock` | Ghi & flock trên `/tmp/fcajdn-docker-deploy.lock` |
+| Giới hạn tài nguyên cgroup | Theo host mặc định | `user-<DEV_UID>.slice` (`MemoryHigh=2560M`, `MemoryMax=3G`, `CPUQuota=200%`, `TasksMax=2048`) |
+| Thư mục deploy sở hữu | `/opt/fcajdn-page` | `/opt/fcajdn-page-dev` (`0750`, thuộc riêng `devci`) |
+| Cô lập trạng thái `.deploy-state` | Mode `0700` / `0600` (không chia sẻ sang Dev) | Mode `0700` / `0600` (không đọc được `/opt/fcajdn-page` hay `/run/docker.sock`) |
+| Khóa đồng bộ (`flock`) | `/opt/fcajdn-page/.deploy-state/.deploy.lock` (`0600`) | `/opt/fcajdn-page-dev/.deploy-state/.deploy.lock` (`0600`) |
 
 ### Lệnh kiểm tra nhanh trên VM (chỉ đọc)
 
@@ -72,8 +69,9 @@ systemctl list-units 'actions.runner*' --all
 # Xem log live của runner cụ thể
 sudo journalctl -u actions.runner.<org>-<repo>.<runner-name>.service -n 100 --no-pager
 
-# Kiểm tra các container và Compose projects đang chạy
+# Kiểm tra các container và Compose projects đang chạy (từng daemon riêng biệt)
 docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+sudo -u devci XDG_RUNTIME_DIR=/run/user/$(id -u devci) DOCKER_HOST=unix:///run/user/$(id -u devci)/docker.sock docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
 docker compose ls
 ```
 
@@ -81,9 +79,9 @@ docker compose ls
 
 ## 4. Troubleshooting (Xử lý sự cố thường gặp)
 
-### Lỗi: `Timed out waiting for host deployment lock /tmp/fcajdn-docker-deploy.lock`
-- **Nguyên nhân:** Môi trường kia đang thực hiện build infra/migrate kéo dài quá 15 phút, hoặc một tiến trình bị treo giữ FD lock.
-- **Kiểm tra:** `lsof /tmp/fcajdn-docker-deploy.lock` hoặc `fuser /tmp/fcajdn-docker-deploy.lock`, đối chiếu GitHub Actions đang chạy trên cả `Deploy` và `Deploy Dev`.
+### Lỗi: `Timed out waiting for environment deployment lock .../.deploy-state/.deploy.lock`
+- **Nguyên nhân:** Một lượt deploy trước của chính môi trường đó đang thực hiện pull/migrate kéo dài quá 15 phút, hoặc một tiến trình trước đó bị treo giữ FD lock.
+- **Kiểm tra:** `lsof <DEPLOY_DIR>/.deploy-state/.deploy.lock` hoặc `fuser <DEPLOY_DIR>/.deploy-state/.deploy.lock`, đối chiếu các run GitHub Actions đang chạy của cùng workflow.
 
 ### Lỗi: `Incomplete GitHub Environment 'dev' secrets` hoặc `docker-compose.dev.secrets.yml does not exist`
 - **Nguyên nhân:** Chưa khai báo đủ 11 secrets `DEV_*` trong GitHub Environment `dev`.
@@ -93,10 +91,10 @@ docker compose ls
 - **Nguyên nhân:** Có migration breaking nhưng workflow được trigger bằng `push` thường (`maintenance=false`).
 - **Khắc phục:** Chạy lại qua **Actions -> workflow_dispatch** với `maintenance=true`.
 
-### Lỗi: Production không promote digest từ Dev mà build lại từ đầu
+### Lỗi: `DEPLOY_BASE_URL must be configured for dev` hoặc runner Dev không kết nối được Docker Rootless
 - **Kiểm tra:**
-  1. Commit trên `main` có khác nội dung file `is_deployable()` nào so với bản đã deploy Dev không (ví dụ chỉnh sửa `frontend/src/*`, `src/*`, `config/production.yaml` hay `Dockerfile`)? Kiểm tra `deploy/ci/deploy-paths.sh --tree-hash HEAD`.
-  2. File `/opt/fcajdn-page-dev/.deploy-state/releases/<deployable_hash>.json` có tồn tại, có `smoke_passed: true`, và runner `production` có quyền đọc (`0640`/`0750` qua group dùng chung) hay không?
+  1. Biến `DEV_DEPLOY_BASE_URL` / input `base_url` không được để trống trên Dev (pipeline fail-closed, từ chối fallback `https://localhost:443`).
+  2. Dịch vụ `actions.runner.hungxqt-fcajdn-page.fcajdn-dev.service` có drop-in `DOCKER_HOST=unix:///run/user/<DEV_UID>/docker.sock`, `XDG_RUNTIME_DIR=/run/user/<DEV_UID>` và `user@<DEV_UID>.service` (lingering) đang chạy hay không.
 
 ### Lỗi: Dev gửi email nhưng không thấy trong Mailpit
 - Kiểm tra `docker compose ... logs -n 50 worker mailpit`.

@@ -36,7 +36,7 @@ export function ActiveTicketHero({
   headingLevel?: 'h1' | 'h2';
   /** Inside the event view the page already shows the event title and link, so the ticket omits them. */
   embedded?: boolean;
-  /** Event location; the ticket shows the venue with map and copy actions unless the event is online. */
+  /** Event location, when available from the event details. */
   location?: LocationView | null;
 }) {
   const qrRef = useRef<SVGSVGElement>(null);
@@ -57,7 +57,7 @@ export function ActiveTicketHero({
   }, []);
 
   const copyAddress = async () => {
-    if (!venue) return;
+    if (!venue?.address) return;
     try {
       await navigator.clipboard.writeText(venue.query);
       setAddressCopyState('done');
@@ -223,31 +223,38 @@ export function ActiveTicketHero({
               </div>
             </dl>
 
-            {venue ? (
+            {!embedded && location?.type === 'online' ? (
+              <div className="text-sm font-medium text-text-strong">Online</div>
+            ) : null}
+            {location && location.type !== 'online' ? (
               <div className="ui-flex ui-flex-col ui-gap-3" data-slot="ticket-venue">
                 <div className="ui-flex ui-items-start ui-gap-2">
                   <MapPin className="mt-0.5 size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
                   <div className="min-w-0">
                     <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Venue</div>
-                    {venue.name ? <div className="ui-mt-1 break-words text-sm font-medium text-text-strong">{venue.name}</div> : null}
-                    {venue.address ? <div className="ui-mt-1 break-words text-sm text-text-default">{venue.address}</div> : null}
+                    {venue?.name ? <div className="ui-mt-1 break-words text-sm font-medium text-text-strong">{venue.name}</div> : null}
+                    <div className="ui-mt-1 break-words text-sm text-text-default">{venue?.address ?? 'Address unavailable.'}</div>
                   </div>
                 </div>
-                <div className="ui-flex ui-flex-wrap ui-gap-3">
-                  <Button asChild variant="outline" size="sm" className="min-h-ext-48">
-                    <a href={mapsSearchUrl(venue.query)} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink className="size-ext-16" aria-hidden="true" />
-                      Open in Maps
-                    </a>
-                  </Button>
-                  <Button variant="outline" size="sm" className="min-h-ext-48" onClick={() => void copyAddress()}>
-                    {addressCopyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
-                    {addressCopyState === 'done' ? 'Address copied' : 'Copy address'}
-                  </Button>
-                </div>
-                <div role="status" aria-live="polite" className="text-xs text-text-muted empty:hidden">
-                  {addressCopyState === 'done' ? 'Address copied.' : addressCopyState === 'error' ? 'Could not copy automatically. Select the address and copy it manually.' : ''}
-                </div>
+                {venue?.address ? (
+                  <div className="ui-flex ui-flex-col ui-gap-3">
+                    <div className="ui-flex ui-flex-wrap ui-gap-3">
+                      <Button asChild variant="outline" size="sm" className="min-h-ext-48">
+                        <a href={mapsSearchUrl(venue.query)} target="_blank" rel="noopener noreferrer">
+                          <ExternalLink className="size-ext-16" aria-hidden="true" />
+                          Open in Maps
+                        </a>
+                      </Button>
+                      <Button variant="outline" size="sm" className="min-h-ext-48" onClick={() => void copyAddress()}>
+                        {addressCopyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
+                        {addressCopyState === 'done' ? 'Address copied' : 'Copy address'}
+                      </Button>
+                    </div>
+                    <div role="status" aria-live="polite" className="text-xs text-text-muted empty:hidden">
+                      {addressCopyState === 'done' ? 'Address copied.' : addressCopyState === 'error' ? 'Could not copy automatically. Select the address and copy it manually.' : ''}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
