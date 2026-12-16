@@ -6,7 +6,7 @@ import { useAdminCheckIn } from './useAdminCheckIn';
 import { ApiError } from '../../../lib/api';
 import { useEventStream } from '../../../hooks/useEventStream';
 
-vi.mock('../../../hooks/useEventStream', () => ({ useEventStream: vi.fn() }));
+vi.mock('../../../hooks/useEventStream', () => ({ useEventStream: vi.fn(), useEventStreamSubscriptions: vi.fn() }));
 
 const mocks = vi.hoisted(() => ({
   apiFetch: vi.fn(),
