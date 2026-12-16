@@ -30,6 +30,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   application_not_pending: 'This application is no longer pending review.',
 
   not_found: 'The requested resource could not be found.',
+  export_count_changed: 'The number of matching registrations has changed. Review the updated count and confirm the export again.',
   event_not_found: 'This event does not exist or has been removed.',
   event_not_open_for_registration: 'Registration is not open for this event.',
   registration_window_closed: 'The registration deadline has passed.',

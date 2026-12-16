@@ -102,7 +102,19 @@ async function mockApi(page: Page, role: 'admin' | 'user' | 'guest' = 'admin') {
       approved = true;
       return json({ ...registration, status: 'registered', effective_status: 'registered' });
     }
-    if (path === '/api/v1/admin/events/' + eventId + '/registrations') return json({ data: [], summary, meta: meta(1, 0) });
+    if (path === '/api/v1/admin/events/' + eventId + '/registrations') {
+      const confirmed = query.get('reconfirmation_status') === 'confirmed';
+      const data = confirmed ? [{
+        id: registration.id, attendee: applicant, status: 'registered',
+        reconfirmation_status: 'confirmed', applied_at: now,
+      }] : [];
+      return json({ data, summary, meta: { ...meta(1, confirmed ? 27 : 0, confirmed ? 3 : 1), page_size: 10 } });
+    }
+    if (path === '/api/v1/admin/events/' + eventId + '/registrations.csv') return route.fulfill({
+      contentType: 'text/csv; charset=utf-8',
+      headers: { 'Content-Disposition': `attachment; filename="event-${eventId}-registrations.csv"` },
+      body: 'name,status\nSample,registered\n',
+    });
     if (path.endsWith('/notification-summary')) return json({
       event_id: eventId, total: 5, sent: 4, failed: 1, skipped: 0, pending: 0, sending: 0, outbox_status: 'completed',
     });
@@ -227,7 +239,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect(back).toHaveAttribute('href', '/admin/registrations');
     });
 
-    test('03–05 reach pending work, isolate risky actions, and export by scope', async ({ page }) => {
+    test('03–05 reach pending work, isolate risky actions, and confirm filtered CSV', async ({ page }) => {
       const { requests } = await mockApi(page);
       await page.goto('/admin/events');
       const pending = page.getByRole('link', { name: '12 attendee applications pending' });
@@ -263,13 +275,26 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       await expect.poll(() => rosterRequests().at(-1)?.query.get('status')).toBe('pending');
       await page.getByLabel('Reconfirmation', { exact: true }).selectOption('confirmed');
       await expect.poll(() => rosterRequests().at(-1)?.query.get('reconfirmation_status')).toBe('confirmed');
-      const csvRegion = page.getByRole('region', { name: 'Export roster' });
-      await expect(csvRegion.getByText(/Table filters, RSVP reconfirmation, and pagination do not affect/)).toBeVisible();
-      await csvRegion.getByRole('button', { name: 'Export confirmed roster CSV' }).click();
-      await expect.poll(() => requests.filter((item) => item.path.endsWith('roster.csv')).map((item) => item.query.toString())).toEqual(['include=confirmed']);
-      await csvRegion.getByLabel('CSV export scope').selectOption('all');
-      await csvRegion.getByRole('button', { name: 'Export all statuses CSV' }).click();
-      await expect.poll(() => requests.filter((item) => item.path.endsWith('roster.csv')).map((item) => item.query.toString())).toEqual(['include=confirmed', 'include=all']);
+      const csvRequests = () => requests.filter((item) => item.path === '/api/v1/admin/events/' + eventId + '/registrations.csv');
+      const exportButton = page.getByRole('button', { name: 'Export filtered CSV (27)' });
+      const exportDialog = page.getByRole('dialog', { name: 'Export filtered registrations' });
+      await exportButton.click();
+      await expect(exportDialog).toContainText('Download 27 matching registrations across all pages.');
+      await expect(exportDialog.getByText('Approved', { exact: true })).toBeVisible();
+      await expect(exportDialog.getByText('Seat confirmed', { exact: true })).toBeVisible();
+      await expect(exportDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+      expect(csvRequests()).toHaveLength(0);
+      await page.keyboard.press('Escape');
+      await expect(exportDialog).not.toBeVisible();
+      await expect(exportButton).toBeFocused();
+      expect(csvRequests()).toHaveLength(0);
+      await exportButton.click();
+      const download = page.waitForEvent('download');
+      await exportDialog.getByRole('button', { name: 'Download CSV' }).click();
+      expect((await download).suggestedFilename()).toBe(`event-${eventId}-registrations.csv`);
+      expect(csvRequests().map((item) => Object.fromEntries(item.query))).toEqual([{
+        status: 'registered', reconfirmation_status: 'confirmed', sort: '-applied_at', expected_count: '27',
+      }]);
       await cleanLayout(page);
     });
 

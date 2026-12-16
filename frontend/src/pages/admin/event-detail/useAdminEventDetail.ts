@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { useEventStream, useEventStreamSubscriptions } from '../../../hooks/useEventStream';
 import { useRefreshCoordinator } from '../../../hooks/useRefreshCoordinator';
-import { apiFetch, deleteAdminEvent, downloadApiFile } from '../../../lib/api';
+import { apiFetch, deleteAdminEvent } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
 import type {
@@ -62,6 +62,24 @@ function normalizeInitialTab(raw: string | null): AdminEventTab {
   }
   return 'attendees';
 }
+
+function buildAttendeeFilters(
+  status: RegistrationStatus,
+  reconfirmationStatus: ReconfirmationStatus | '',
+  staleOnly: boolean,
+  q: string,
+  sort: 'applied_at' | '-applied_at',
+) {
+  return {
+    status,
+    reconfirmation_status: reconfirmationStatus || undefined,
+    stale_hours: status === 'pending' && staleOnly ? 48 : undefined,
+    q: q || undefined,
+    sort,
+  };
+}
+
+export type AttendeeFilters = Readonly<ReturnType<typeof buildAttendeeFilters>>;
 
 export function useAdminEventDetail() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -132,12 +150,13 @@ export function useAdminEventDetail() {
     setAttendeeSort('applied_at');
     setAttendeePage(1);
   }, []);
-  const [attendees, setAttendees] = useState<AttendeeListResponse | null>(null);
+  const [attendeeResult, setAttendeeResult] = useState<{
+    key: string;
+    response: AttendeeListResponse;
+  } | null>(null);
+  const attendees = attendeeResult?.response ?? null;
   const [attendeesLoading, setAttendeesLoading] = useState(false);
   const [attendeesError, setAttendeesError] = useState<string | null>(null);
-  const [csvInclude, setCsvInclude] = useState<'confirmed' | 'all'>('confirmed');
-  const [exportingCsv, setExportingCsv] = useState(false);
-  const exportInFlight = useRef(false);
   // Submissions for this event
   const [submissions, setSubmissions] =
     useState<ListResponse<AdminSpeakerSubmissionSummaryView> | null>(null);
@@ -322,27 +341,29 @@ export function useAdminEventDetail() {
     return () => window.clearTimeout(timer);
   }, [attendeeSearchInput, attendeeQ]);
   const canLoadOrganizerData = isGlobalAdmin || event?.viewer?.staff_role === 'co_organizer';
+  const attendeeFilters = useMemo(
+    () => buildAttendeeFilters(attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort),
+    [attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort],
+  );
+  const attendeeRequestKey = JSON.stringify([eventId, attendeeFilters, attendeePage, canLoadOrganizerData]);
+  const currentAttendeeRequestKey = useRef(attendeeRequestKey);
+  useLayoutEffect(() => {
+    currentAttendeeRequestKey.current = attendeeRequestKey;
+  }, [attendeeRequestKey]);
+
   const loadAttendees = useCallback(async (silent = false) => {
-    if (!eventId || !canLoadOrganizerData) return;
-    const query = {
-      status: attendeeStatus,
-      reconfirmation_status: reconfirmationStatus || undefined,
-      stale_hours: attendeeStatus === 'pending' && attendeeStaleOnly ? 48 : undefined,
-      q: attendeeQ || undefined,
-      sort: attendeeSort,
-      page: attendeePage,
-      page_size: 10,
-    };
+    if (!eventId || !canLoadOrganizerData || currentAttendeeRequestKey.current !== attendeeRequestKey) return;
+    const query = { ...attendeeFilters, page: attendeePage, page_size: 10 };
+    const path = `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`;
+    const isCurrentRequest = () =>
+      isCurrentEvent(eventId) && currentAttendeeRequestKey.current === attendeeRequestKey;
 
     if (silent && attendeesRef.current !== null) {
       attendeesCoordinator.requestSilent(async (handle) => {
         try {
-          const res = await apiFetch<AttendeeListResponse>(
-            `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`,
-            { query, signal: handle.signal },
-          );
-          if (handle.isCurrent() && isCurrentEvent(eventId)) {
-            setAttendees(res);
+          const res = await apiFetch<AttendeeListResponse>(path, { query, signal: handle.signal });
+          if (handle.isCurrent() && isCurrentRequest()) {
+            setAttendeeResult({ key: attendeeRequestKey, response: res });
             setAttendeesError(null);
           }
         } catch {
@@ -356,15 +377,12 @@ export function useAdminEventDetail() {
     setAttendeesLoading(true);
     setAttendeesError(null);
     try {
-      const res = await apiFetch<AttendeeListResponse>(
-        `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`,
-        { query, signal: handle.signal },
-      );
-      if (handle.isCurrent() && isCurrentEvent(eventId)) {
-        setAttendees(res);
+      const res = await apiFetch<AttendeeListResponse>(path, { query, signal: handle.signal });
+      if (handle.isCurrent() && isCurrentRequest()) {
+        setAttendeeResult({ key: attendeeRequestKey, response: res });
       }
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError') && handle.isCurrent() && isCurrentEvent(eventId)) {
+      if (!(err instanceof DOMException && err.name === 'AbortError') && handle.isCurrent() && isCurrentRequest()) {
         setAttendeesError(getFriendlyErrorMessage(err));
       }
     } finally {
@@ -372,29 +390,22 @@ export function useAdminEventDetail() {
       handle.finish();
       if (shouldClear) setAttendeesLoading(false);
     }
-  }, [attendeesCoordinator, eventId, isCurrentEvent, canLoadOrganizerData, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
-  const handleExportRosterCsv = async () => {
-    if (!eventId || exportInFlight.current) return;
-    exportInFlight.current = true;
-    setExportingCsv(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await downloadApiFile(
-        `/api/v1/admin/events/${encodeURIComponent(eventId)}/roster.csv`,
-        `event-${eventId}-roster.csv`,
-        {
-          query: { include: csvInclude },
-          accept: 'text/csv, application/json',
-        },
-      );
-    } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
-    } finally {
-      exportInFlight.current = false;
-      setExportingCsv(false);
-    }
-  };
+  }, [attendeesCoordinator, eventId, isCurrentEvent, canLoadOrganizerData, attendeeFilters, attendeePage, attendeeRequestKey]);
+
+  const total = attendees?.meta?.total_items;
+  const hasAppliedAttendeeResult =
+    attendeeResult?.key === attendeeRequestKey &&
+    !attendeesLoading &&
+    !attendeesError &&
+    attendeeSearchInput.trim() === attendeeQ;
+  const rosterExport = user?.role === 'admin' && eventId ? {
+    eventId,
+    filters: attendeeFilters,
+    count: hasAppliedAttendeeResult && typeof total === 'number' &&
+      Number.isSafeInteger(total) && total >= 0 ? total : null,
+    refreshAttendees: loadAttendees,
+  } : null;
+
   const loadEventSubmissions = useCallback(async (silent = false) => {
     if (!eventId || !canLoadOrganizerData) return;
     const query = {
@@ -616,11 +627,11 @@ export function useAdminEventDetail() {
     setAttendeeStatus, reconfirmationStatus, setReconfirmationStatus, openFreedSeatPendingQueue,
     attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
     setAttendeeSearchInput, attendeeSort, setAttendeeSort,
-    setAttendeePage, attendees, attendeesLoading, attendeesError, loadAttendees, loadEvent, csvInclude, setCsvInclude,
-    exportingCsv, submissions, setSubPage, subsLoading, notifSummary, loadNotificationSummary, publishOpen,
+    setAttendeePage, attendees, attendeesLoading, attendeesError, loadAttendees, loadEvent, rosterExport,
+    submissions, setSubPage, subsLoading, notifSummary, loadNotificationSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
-    setManualEmailOpen, busyAction, actionError, actionSuccess, handleExportRosterCsv,
+    setManualEmailOpen, busyAction, actionError, actionSuccess,
     handlePublish, handleCancelEvent, handleDeleteDraft, refreshAfterBatchReview,
     prepOverdueCount, setPrepOverdueCount,
   };
