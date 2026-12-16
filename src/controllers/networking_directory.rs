@@ -15,7 +15,7 @@ use crate::{
     extractors::{
         current_user::{CurrentUser, OptionalUser},
         listing::lenient_u64,
-        valid_json::{single_line_opt, ValidJson, ValidQuery},
+        valid_json::{present, single_line_opt, ValidJson, ValidQuery},
     },
     models::event_directory_opt_ins::{DirectoryQueryFilter, DEFAULT_DIRECTORY_PAGE_SIZE},
     services::{
@@ -67,8 +67,8 @@ pub struct EventDirectoryQueryParams {
 #[serde(deny_unknown_fields)]
 pub struct UpsertDirectoryConsentParams {
     pub opted_in: bool,
-    #[serde(default = "default_true")]
-    pub show_linkedin: bool,
+    #[serde(default, deserialize_with = "present")]
+    pub show_linkedin: Option<bool>,
     #[serde(default = "default_true")]
     pub show_github: bool,
     #[serde(default)]

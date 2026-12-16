@@ -17,7 +17,7 @@ use axum::{
 };
 use event_platform::{
     app::App,
-    models::_entities::users,
+    models::{_entities::users, event_directory_opt_ins::Model as DirectoryConsent},
     settings::{AppSettings, BucketRule},
 };
 use image::{codecs::png::PngEncoder, ColorType, ImageEncoder};
@@ -423,6 +423,112 @@ async fn directory_authz_matrix_draft_cancelled_and_toggle_gates() {
             .await;
         assert_eq!(withdraw_cancelled_put.status_code(), 200);
         assert_eq!(json_body(&withdraw_cancelled_put.text())["opted_in"], false);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn directory_linkedin_requires_new_consent_after_an_invalid_or_missing_link() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "dir-link-consent-admin@example.test").await;
+        let member = create_user(&ctx, "dir-link-consent@example.test", TEST_PASSWORD, true).await;
+        let session = login(&request, &member.email, TEST_PASSWORD).await;
+        let valid_link = "https://www.linkedin.com/in/directory-member";
+        let patch_profile = |url| {
+            request
+                .patch("/api/v1/me")
+                .with_session(&session)
+                .json(&json!({"linkedin_url": url}))
+        };
+        let share = json!({"opted_in": true, "show_linkedin": true});
+        let omit = json!({"opted_in": true});
+
+        for (withdrawn, broken_link, input) in [
+            (false, Some("https://n/a"), &share),
+            (false, None, &omit),
+            (true, None, &share),
+            (true, Some("https://n/a"), &omit),
+        ] {
+            let event_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+            let event = row(&ctx, &event_pid).await;
+            execute(
+                &ctx,
+                &registration_insert_sql(event.id, member.id, &[]),
+                vec![],
+            )
+            .await;
+
+            let list_path = format!("/api/v1/events/{event_pid}/directory");
+            let consent_path = format!("{list_path}/me");
+            let put = |input: &Value| {
+                request
+                    .put(&consent_path)
+                    .with_session(&session)
+                    .json(input)
+            };
+            let stored = || DirectoryConsent::find_by_event_user(&ctx.db, event.id, member.id);
+            assert!(stored().await.unwrap().is_none());
+
+            if withdrawn {
+                assert_eq!(patch_profile(valid_link).await.status_code(), 200);
+                let active = put(&share).await;
+                assert_eq!(active.status_code(), 200, "{}", active.text());
+                assert_eq!(json_body(&active.text())["show_linkedin"], true);
+                let reply = request.delete(&consent_path).with_session(&session).await;
+                assert_eq!(reply.status_code(), 200, "{}", reply.text());
+                let inactive = stored().await.unwrap().unwrap();
+                assert!(!inactive.opted_in);
+                assert!(inactive.show_linkedin);
+            }
+
+            execute(
+                &ctx,
+                "UPDATE users SET linkedin_url = $1 WHERE id = $2",
+                vec![broken_link.map(str::to_owned).into(), member.id.into()],
+            )
+            .await;
+            let initial = request.get(&consent_path).with_session(&session).await;
+            assert_eq!(initial.status_code(), 200, "{}", initial.text());
+            let initial = json_body(&initial.text());
+            assert_eq!(initial["opted_in"], false);
+            assert_eq!(initial["show_linkedin"], false);
+            assert_eq!(initial["profile_preview"]["linkedin_url"], Value::Null);
+            assert_eq!(initial["profile_preview"]["has_linkedin_url"], false);
+
+            let opt_in = put(input).await;
+            assert_eq!(opt_in.status_code(), 200, "{}", opt_in.text());
+            let opt_in = json_body(&opt_in.text());
+            assert_eq!(opt_in["opted_in"], true);
+            assert_eq!(opt_in["show_linkedin"], false);
+            assert!(!stored().await.unwrap().unwrap().show_linkedin);
+
+            let repair = patch_profile(valid_link).await;
+            assert_eq!(repair.status_code(), 200, "{}", repair.text());
+            let list = || async {
+                let response = request.get(&list_path).with_session(&session).await;
+                assert_eq!(response.status_code(), 200, "{}", response.text());
+                let data = json_body(&response.text());
+                assert_eq!(data["data"].as_array().unwrap().len(), 1);
+                data["data"][0]["linkedin_url"].clone()
+            };
+            assert_eq!(list().await, Value::Null);
+            let unchanged = put(&omit).await;
+            assert_eq!(unchanged.status_code(), 200, "{}", unchanged.text());
+            assert_eq!(json_body(&unchanged.text())["show_linkedin"], false);
+            assert_eq!(list().await, Value::Null);
+
+            let enabled = put(&share).await;
+            assert_eq!(enabled.status_code(), 200, "{}", enabled.text());
+            assert_eq!(list().await, valid_link);
+            let unchanged = put(&omit).await;
+            assert_eq!(unchanged.status_code(), 200, "{}", unchanged.text());
+            assert_eq!(json_body(&unchanged.text())["show_linkedin"], true);
+
+            let disabled = put(&json!({"opted_in": true, "show_linkedin": false})).await;
+            assert_eq!(disabled.status_code(), 200, "{}", disabled.text());
+            assert_eq!(list().await, Value::Null);
+        }
     })
     .await;
 }

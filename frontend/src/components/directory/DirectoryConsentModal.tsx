@@ -34,8 +34,10 @@ function DirectoryConsentForm({
   suggestions,
   onUpdated,
 }: Omit<DirectoryConsentModalProps, 'open'>) {
+  const linkedinHref = profileLinkHref('linkedin', consent.profile_preview.linkedin_url);
+  const canShareLinkedin = Boolean(linkedinHref) || (consent.opted_in && consent.show_linkedin);
   const [optedIn, setOptedIn] = useState(consent.opted_in);
-  const [showLinkedin, setShowLinkedin] = useState(consent.show_linkedin);
+  const [shareLinkedin, setShareLinkedin] = useState(consent.show_linkedin && canShareLinkedin);
   const [showGithub, setShowGithub] = useState(consent.show_github);
   const [focusTags, setFocusTags] = useState<string[]>(consent.focus_tags);
   const [networkingNote, setNetworkingNote] = useState(consent.networking_note ?? '');
@@ -45,7 +47,7 @@ function DirectoryConsentForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const noteChars = countChars(networkingNote);
-  const linkedinHref = profileLinkHref('linkedin', consent.profile_preview.linkedin_url);
+  const showLinkedin = shareLinkedin && canShareLinkedin;
   const previewMember: DirectoryMemberView = {
     member_id: 'preview',
     name: consent.profile_preview.name,
@@ -164,7 +166,7 @@ function DirectoryConsentForm({
             id="dir-show-linkedin"
             checked={showLinkedin}
             disabled={busy || (!linkedinHref && !showLinkedin)}
-            onCheckedChange={(checked) => setShowLinkedin(checked === true)}
+            onCheckedChange={(checked) => setShareLinkedin(checked === true)}
           />
           <label htmlFor="dir-show-linkedin" className="text-sm text-text-default">
             Show my LinkedIn link
