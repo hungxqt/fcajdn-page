@@ -123,15 +123,20 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       // 3. Admin opens Prep checklist tab and applies the seeded Standard In-Person AWS Meetup template.
       await loginViaUi(adminPage, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
       await adminPage.goto(`/admin/events/${eventId}?tab=prep-checklist`);
+      const checklistHeading = adminPage.getByRole('heading', {
+        name: 'Internal Event Prep Checklist',
+        level: 2,
+      });
+      const progressBar = adminPage.getByRole('progressbar', { name: /Event prep completion/i });
+      await expect(checklistHeading).toBeVisible();
       await expect(adminPage.getByText('No prep tasks yet', { exact: true })).toBeVisible();
+      await expect(progressBar).toHaveCount(0);
 
       await adminPage.getByRole('button', { name: /Apply Standard AWS Meetup Template/i }).click();
       const applyDialog = adminPage.getByRole('dialog', { name: /Apply prep checklist template/i });
       await expect(applyDialog.getByText('15 tasks', { exact: true })).toBeVisible();
       await applyDialog.getByRole('button', { name: /Apply template/i }).click();
-      await expect(
-        adminPage.getByRole('heading', { name: 'Internal Event Prep Checklist' }),
-      ).toBeVisible();
+      await expect(checklistHeading).toBeVisible();
 
       const firstSeededTitle = 'Confirm venue booking, room layout, and seating capacity';
       const secondSeededTitle = 'Verify power strips, extension cords, and seating configuration';
@@ -139,7 +144,6 @@ test.describe('P3-F04 Event Prep Checklist E2E', () => {
       await expect(adminPage.getByText(/0 of 15 done \(0%\)/i)).toBeVisible();
       await expect(adminPage.getByText(/\d+ overdue/i)).toBeVisible();
 
-      const progressBar = adminPage.getByRole('progressbar', { name: /Event prep completion/i });
       await expect(progressBar).toHaveAttribute('value', '0');
       await expect(progressBar).toHaveAttribute('max', '15');
 

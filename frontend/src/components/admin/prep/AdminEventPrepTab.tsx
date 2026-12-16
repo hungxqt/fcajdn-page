@@ -594,6 +594,12 @@ function EventPrepChecklist({
     );
   };
 
+  const checklistHeading = (
+    <h2 className="m-0 text-lg font-semibold text-text-strong">
+      Internal Event Prep Checklist
+    </h2>
+  );
+
   const manageTemplatesLink = canManageTemplates ? (
     <Button asChild variant="outline" size="sm">
       <Link to="/admin/events/prep-templates">Manage templates</Link>
@@ -620,9 +626,7 @@ function EventPrepChecklist({
           <div className="ui-flex-col ui-gap-4">
             <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 flex-wrap">
               <div className="ui-flex-col ui-gap-1">
-                <h2 className="m-0 text-lg font-semibold text-text-strong">
-                  Internal Event Prep Checklist
-                </h2>
+                {checklistHeading}
                 <p className="m-0 text-sm text-text-muted">
                   Organizer-only operational tasks (visible to global admins and assigned
                   co-organizers).
@@ -700,7 +704,7 @@ function EventPrepChecklist({
             </div>
           </div>
         </Card>
-      ) : null}
+      ) : checklistHeading}
 
       {data.tasks.length === 0 ? (
         <EmptyState

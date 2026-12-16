@@ -441,7 +441,11 @@ describe('AdminEventPrepTab', () => {
         />
       </MemoryRouter>,
     );
-    expect(await screen.findByText('No prep tasks yet')).toBeVisible();
+    expect(await screen.findByRole('heading', {
+      name: 'Internal Event Prep Checklist',
+      level: 2,
+    })).toBeVisible();
+    expect(screen.getByText('No prep tasks yet')).toBeVisible();
     const manageLink = screen.queryByRole('link', { name: 'Manage templates' });
     const applyButton = screen.queryByRole('button', { name: 'Apply Standard AWS Meetup Template' });
     const addButton = screen.queryByRole('button', { name: 'Add custom task' });
