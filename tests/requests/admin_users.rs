@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use event_platform::{
     app::App,
-    models::_entities::{account_verification_audits, users},
+    models::{
+        _entities::{account_verification_audits, users},
+        attendee_applications::MANUAL_ADD_REASON,
+    },
     settings::AppSettings,
     workers::auth_email::{AuthEmailArgs, AuthEmailKind, AuthEmailWorker},
 };
@@ -17,8 +20,8 @@ use tokio::sync::Barrier;
 use crate::support::{
     app_server, create_admin, create_legacy_verified_user, create_manual_verified_user,
     create_session_for_user, create_user, execute, fetch_guest_csrf, insert_event, log_capture,
-    login, plant_ownership_token, plant_reset_token, plant_verification_token, reload, row,
-    TestRequestSessionExt, TestSession, TEST_PASSWORD,
+    login, plant_ownership_token, plant_reset_token, plant_verification_token,
+    registration_insert_sql, reload, row, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/users";
@@ -2891,4 +2894,418 @@ async fn tc_acv_04_07_races_demoted_actor_stale_tv_and_generation_overflow() {
         }))
         .await;
     assert_eq!(reg.status_code(), 202, "{}", reg.text());
+}
+
+#[tokio::test]
+#[serial]
+async fn registration_history_requires_global_admin_with_mfa_and_valid_pagination() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin, admin_token) = admin(&request, &ctx, "history-admin@example.test").await;
+        let target = create_user(&ctx, "history-target@example.test", TEST_PASSWORD, true).await;
+        let target_token = create_session_for_user(&ctx, &target).await;
+        let path = format!("{BASE}/{}/registrations", target.pid);
+
+        let anonymous = request.get(&path).await;
+        assert_eq!(anonymous.status_code(), 401);
+        assert_eq!(anonymous.header("cache-control"), "no-store");
+        assert_eq!(get(&request, &target_token, &path).await.0, 403);
+
+        let event = insert_event(&ctx, admin.id, "published", &[]).await;
+        for staff_role in ["co_organizer", "check_in_staff"] {
+            let staff = create_user(
+                &ctx,
+                &format!("history-{staff_role}@example.test"),
+                TEST_PASSWORD,
+                true,
+            )
+            .await;
+            let assignment = request
+                .post(&format!("/api/v1/admin/events/{event}/staff"))
+                .with_session(&admin_token)
+                .json(&json!({ "user_id": staff.pid, "staff_role": staff_role }))
+                .await;
+            assert_eq!(assignment.status_code(), 201, "{}", assignment.text());
+            let staff_token = create_session_for_user(&ctx, &staff).await;
+            assert_eq!(
+                get(&request, &staff_token, &path).await.0,
+                403,
+                "{staff_role}"
+            );
+        }
+
+        for user_pid in [UNKNOWN, "not-a-uuid"] {
+            let (status, body) = get(
+                &request,
+                &admin_token,
+                &format!("{BASE}/{user_pid}/registrations"),
+            )
+            .await;
+            assert_eq!(status, 404, "{body}");
+            assert_eq!(body["error"], "not_found");
+        }
+
+        for query in [
+            "page=0",
+            "page=-1",
+            "page=1000001",
+            "page=1.5",
+            "page=999999999999999999999999",
+            "page=1&page=2",
+            "page_size=0",
+            "page_size=101",
+            "page_size=abc",
+        ] {
+            let (status, body) = get(&request, &admin_token, &format!("{path}?{query}")).await;
+            assert_eq!(status, 400, "{query}: {body}");
+            assert_eq!(body["error"], "validation_failed", "{query}: {body}");
+        }
+
+        let empty = request.get(&path).with_session(&admin_token).await;
+        assert_eq!(empty.status_code(), 200, "{}", empty.text());
+        assert_eq!(empty.header("cache-control"), "no-store");
+        assert_eq!(
+            empty.json::<Value>(),
+            json!({
+                "data": [],
+                "meta": { "page": 1, "page_size": 20, "total_items": 0, "total_pages": 0 }
+            })
+        );
+        let (status, boundary) = get(
+            &request,
+            &admin_token,
+            &format!("{path}?page=1000000&page_size=100"),
+        )
+        .await;
+        assert_eq!(status, 200, "{boundary}");
+        assert_eq!(
+            boundary,
+            json!({
+                "data": [],
+                "meta": { "page": 1000000, "page_size": 100, "total_items": 0, "total_pages": 0 }
+            })
+        );
+
+        execute(
+            &ctx,
+            "INSERT INTO email_ownership_policies
+                 (id, require_email_ownership_for_password_reset,
+                  require_email_ownership_for_event_emails, require_mfa_for_admins)
+             VALUES (1, true, true, true)
+             ON CONFLICT (id) DO UPDATE SET require_mfa_for_admins = true",
+            vec![],
+        )
+        .await;
+        let (status, mfa_block) = get(&request, &admin_token, &path).await;
+        assert_eq!(status, 403, "{mfa_block}");
+        assert_eq!(mfa_block["error"], "admin_mfa_enrollment_required");
+
+        execute(
+            &ctx,
+            "UPDATE users SET mfa_enabled_at = now() WHERE id = $1",
+            vec![admin.id.into()],
+        )
+        .await;
+        assert_eq!(get(&request, &admin_token, &path).await.0, 200);
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'user' WHERE id = $1",
+            vec![admin.id.into()],
+        )
+        .await;
+        let (status, role_block) = get(&request, &admin_token, &path).await;
+        assert_eq!(status, 403, "{role_block}");
+        assert_eq!(role_block["error"], "forbidden");
+    })
+    .await;
+}
+
+async fn seed_history_participation(
+    ctx: &AppContext,
+    event_id: i64,
+    user_id: i64,
+    overrides: &[(&str, &str)],
+) -> (i64, String) {
+    let sql = format!(
+        "{} RETURNING id, pid::text AS pid",
+        registration_insert_sql(event_id, user_id, overrides)
+    );
+    let inserted = ctx
+        .db
+        .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
+        .await
+        .unwrap()
+        .unwrap();
+    (
+        inserted.try_get("", "id").unwrap(),
+        inserted.try_get("", "pid").unwrap(),
+    )
+}
+
+#[tokio::test]
+#[serial]
+async fn registration_history_paginates_attempts_and_exposes_only_viewable_reasons() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin, admin_token) = admin(&request, &ctx, "history-admin@example.test").await;
+        let target = create_user(&ctx, "history-target@example.test", TEST_PASSWORD, true).await;
+        let published_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let published = row(&ctx, &published_pid).await;
+        let completed_pid = insert_event(&ctx, admin.id, "completed", &[]).await;
+        let completed = row(&ctx, &completed_pid).await;
+        let draft_pid = insert_event(&ctx, admin.id, "draft", &[]).await;
+        let draft = row(&ctx, &draft_pid).await;
+
+        let (_, legacy) = seed_history_participation(
+            &ctx,
+            draft.id,
+            target.id,
+            &[("registered_at", "'2025-03-01T08:00:00Z'")],
+        )
+        .await;
+        let (cancelled_id, cancelled) = seed_history_participation(
+            &ctx,
+            published.id,
+            target.id,
+            &[
+                ("status", "'cancelled'"),
+                ("cancelled_at", "'2025-03-02T09:00:00Z'"),
+                ("cancel_reason", "'private cancellation message'"),
+                ("registered_at", "'2025-03-02T08:00:00Z'"),
+            ],
+        )
+        .await;
+        let (rejected_id, rejected) = seed_history_participation(
+            &ctx,
+            completed.id,
+            target.id,
+            &[
+                ("status", "'rejected'"),
+                ("registered_at", "'2025-03-03T08:00:00Z'"),
+            ],
+        )
+        .await;
+        let (pending_id, pending) = seed_history_participation(
+            &ctx,
+            published.id,
+            target.id,
+            &[
+                ("status", "'pending'"),
+                ("registered_at", "'2025-03-04T15:00:00+07:00'"),
+            ],
+        )
+        .await;
+        let (revoked_id, revoked) = seed_history_participation(
+            &ctx,
+            completed.id,
+            target.id,
+            &[
+                ("status", "'revoked'"),
+                ("cancelled_at", "'2025-03-04T09:00:00Z'"),
+                ("cancelled_by", "'admin'"),
+                ("cancelled_from_status", "'registered'"),
+                ("cancel_reason", "'private revocation message'"),
+                ("registered_at", "'2025-03-04T08:00:00Z'"),
+            ],
+        )
+        .await;
+        assert!(revoked_id > pending_id);
+
+        let long_reason = format!("Lý do tham dự\n{}", "ễ".repeat(986));
+        assert_eq!(long_reason.chars().count(), 1000);
+        let cancelled_reason = "Cancelled attempt's original reason";
+        let rejected_reason = "Rejected attempt's original reason";
+        let revoked_reason = "Revoked attempt's original reason";
+        let pending_application_pid = uuid::Uuid::new_v4();
+        for (id, pid, reason) in [
+            (cancelled_id, uuid::Uuid::new_v4(), cancelled_reason),
+            (rejected_id, uuid::Uuid::new_v4(), rejected_reason),
+            (pending_id, pending_application_pid, &long_reason),
+            (revoked_id, uuid::Uuid::new_v4(), revoked_reason),
+        ] {
+            execute(
+                &ctx,
+                "INSERT INTO attendee_applications (pid, participation_id, reason, review_note)
+                 VALUES ($1, $2, $3, 'private review note')",
+                vec![pid.into(), id.into(), reason.into()],
+            )
+            .await;
+        }
+
+        for (event_id, participation_type) in
+            [(published.id, "'speaker'"), (completed.id, "'co_speaker'")]
+        {
+            seed_history_participation(
+                &ctx,
+                event_id,
+                target.id,
+                &[
+                    ("participation_type", participation_type),
+                    ("status", "'approved'"),
+                ],
+            )
+            .await;
+        }
+        seed_history_participation(&ctx, completed.id, admin.id, &[]).await;
+
+        let manual_event = insert_event(&ctx, admin.id, "published", &[]).await;
+        let (status, manual) = post(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/events/{manual_event}/attendees"),
+            &json!({ "user_id": target.pid, "note": "private manual admission note" }),
+        )
+        .await;
+        assert_eq!(status, 200, "{manual}");
+        let manual_pid = manual["registration_id"].as_str().unwrap();
+        let manual_event_row = row(&ctx, &manual_event).await;
+
+        let user_path = format!("{BASE}/{}", target.pid);
+        let history_path = format!("{user_path}/registrations");
+        let (status, user_detail) = get(&request, &admin_token, &user_path).await;
+        assert_eq!(status, 200, "{user_detail}");
+        assert_eq!(user_detail["registration_count"], 6);
+
+        log_capture::start();
+        let response = request.get(&history_path).with_session(&admin_token).await;
+        let logs = log_capture::stop();
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(response.header("cache-control"), "no-store");
+        assert!(!logs.contains("Lý do tham dự"));
+        assert!(!logs.contains(&target.email));
+
+        let history = response.json::<Value>();
+        assert_eq!(
+            history["meta"],
+            json!({ "page": 1, "page_size": 20, "total_items": 6, "total_pages": 1 })
+        );
+        assert_eq!(
+            user_detail["registration_count"],
+            history["meta"]["total_items"]
+        );
+        let history_rows = history["data"].as_array().unwrap();
+        assert_eq!(history_rows.len(), 6);
+        let expected = [
+            (
+                manual_pid,
+                "registered",
+                manual_event.as_str(),
+                None,
+                Some(MANUAL_ADD_REASON),
+            ),
+            (
+                revoked.as_str(),
+                "revoked",
+                completed_pid.as_str(),
+                Some("2025-03-04T08:00:00Z"),
+                Some(revoked_reason),
+            ),
+            (
+                pending.as_str(),
+                "pending",
+                published_pid.as_str(),
+                Some("2025-03-04T08:00:00Z"),
+                Some(long_reason.as_str()),
+            ),
+            (
+                rejected.as_str(),
+                "rejected",
+                completed_pid.as_str(),
+                Some("2025-03-03T08:00:00Z"),
+                Some(rejected_reason),
+            ),
+            (
+                cancelled.as_str(),
+                "cancelled",
+                published_pid.as_str(),
+                Some("2025-03-02T08:00:00Z"),
+                Some(cancelled_reason),
+            ),
+            (
+                legacy.as_str(),
+                "registered",
+                draft_pid.as_str(),
+                Some("2025-03-01T08:00:00Z"),
+                None,
+            ),
+        ];
+        for (item, (pid, status, event, applied_at, reason)) in history_rows.iter().zip(expected) {
+            let (detail_status, registration_detail) = get(
+                &request,
+                &admin_token,
+                &format!("/api/v1/admin/registrations/{pid}"),
+            )
+            .await;
+            assert_eq!(detail_status, 200, "{registration_detail}");
+            assert_eq!(item["registration_id"], registration_detail["id"]);
+            assert_eq!(item["applied_at"], registration_detail["applied_at"]);
+            if let Some(applied_at) = applied_at {
+                assert_eq!(item["applied_at"], applied_at);
+            }
+            assert_eq!(item["reason"], registration_detail["application"]["reason"]);
+            assert!(item["applied_at"].as_str().unwrap().ends_with('Z'));
+            assert_eq!(
+                item,
+                &json!({
+                    "registration_id": pid,
+                    "status": status,
+                    "applied_at": item["applied_at"],
+                    "reason": reason,
+                    "can_view_application": reason.is_some(),
+                    "event": {
+                        "id": event,
+                        "title": registration_detail["event"]["title"],
+                        "status": registration_detail["event"]["status"],
+                        "starts_at": registration_detail["event"]["starts_at"],
+                        "ends_at": item["event"]["ends_at"],
+                    },
+                })
+            );
+            assert!(item["event"]["ends_at"].as_str().unwrap().ends_with('Z'));
+        }
+
+        for (event, history_index) in [
+            (&manual_event_row, 0),
+            (&completed, 1),
+            (&published, 2),
+            (&draft, 5),
+        ] {
+            assert_eq!(
+                history_rows[history_index]["event"]["ends_at"],
+                event
+                    .ends_at
+                    .to_utc()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            );
+        }
+
+        let (status, _) = get(
+            &request,
+            &admin_token,
+            &format!("/api/v1/admin/registrations/{pending_application_pid}"),
+        )
+        .await;
+        assert_eq!(status, 404);
+
+        for (page, expected_rows) in history_rows
+            .chunks(2)
+            .chain(std::iter::once(&[][..]))
+            .enumerate()
+        {
+            let page = page + 1;
+            let (status, result) = get(
+                &request,
+                &admin_token,
+                &format!("{history_path}?page={page}&page_size=2"),
+            )
+            .await;
+            assert_eq!(status, 200, "{result}");
+            assert_eq!(
+                result,
+                json!({
+                    "data": expected_rows,
+                    "meta": { "page": page, "page_size": 2, "total_items": 6, "total_pages": 3 }
+                })
+            );
+        }
+    })
+    .await;
 }

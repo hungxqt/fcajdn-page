@@ -12,6 +12,7 @@ use crate::{
         account_verification_audits::AuditWithActor,
         email_ownership_policy_audits::PolicyAuditWithActor,
         event_check_ins::{UserAttendanceHistoryRow, UserAttendanceSummary},
+        user_registration_history::UserRegistrationHistoryRow,
     },
     services::{
         admin_audit_logs::AuditLogRow, email_ownership_policies::AdminPolicySnapshot,
@@ -123,6 +124,38 @@ impl UserAttendanceHistoryItemView {
                 starts_at: rfc3339(row.event_starts_at),
                 ends_at: rfc3339(row.event_ends_at),
             },
+        }
+    }
+}
+
+/// One row of `GET /api/v1/admin/users/{id}/registrations`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct UserRegistrationHistoryItemView {
+    pub registration_id: Uuid,
+    #[ts(type = "'pending' | 'registered' | 'rejected' | 'cancelled' | 'revoked'")]
+    pub status: String,
+    pub applied_at: String,
+    pub event: UserAttendanceEventBriefView,
+    pub reason: Option<String>,
+    pub can_view_application: bool,
+}
+
+impl UserRegistrationHistoryItemView {
+    #[must_use]
+    pub fn from_row(row: UserRegistrationHistoryRow) -> Self {
+        Self {
+            registration_id: row.registration_pid,
+            status: row.status,
+            applied_at: rfc3339(row.applied_at),
+            event: UserAttendanceEventBriefView {
+                id: row.event_pid,
+                title: row.event_title,
+                status: row.event_status,
+                starts_at: rfc3339(row.event_starts_at),
+                ends_at: rfc3339(row.event_ends_at),
+            },
+            reason: row.reason,
+            can_view_application: row.can_view_application,
         }
     }
 }

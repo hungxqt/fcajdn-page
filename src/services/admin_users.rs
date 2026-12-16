@@ -25,7 +25,9 @@ use crate::{
         event_check_ins::{
             self, UserAttendanceHistoryRow, UserAttendanceOutcomeFilter, UserAttendanceSummary,
         },
-        user_avatars as user_avatars_model, user_totp_credentials,
+        user_avatars as user_avatars_model,
+        user_registration_history::{self, UserRegistrationHistoryRow},
+        user_totp_credentials,
     },
     services::{
         begin_locking_tx, email_ownership_policies, fetch_page, identity,
@@ -407,6 +409,45 @@ pub async fn list_attendance_history(
             .await?;
     tx.commit().await?;
     Ok(res)
+}
+
+/// Paginated attendee registrations for a user, with rows and totals from a single snapshot.
+///
+/// # Errors
+/// `forbidden` for non-admin, `not_found` for an unknown or malformed `user_pid`, database errors.
+pub async fn list_registration_history(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+    page: &PageParams,
+) -> Result<PageResponse<UserRegistrationHistoryRow>, AppError> {
+    require_admin(actor)?;
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    let pid = parse_pid(user_pid)?;
+    let tx = ctx
+        .db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let user_id = users::Entity::find()
+        .select_only()
+        .column(users::Column::Id)
+        .filter(users::Column::Pid.eq(pid))
+        .into_tuple::<i64>()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // API-53 lets an active global Admin view applications on every event, including drafts.
+    let can_view_event_attendees = policies::can_view_event_attendees(actor, false, None);
+    let result =
+        user_registration_history::find_page(&tx, user_id, can_view_event_attendees, page).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 fn extract_active_admin_actor(rows: &[users::Model], actor_id: i64) -> Result<Actor, AppError> {
