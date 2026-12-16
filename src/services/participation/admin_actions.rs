@@ -229,15 +229,8 @@ pub async fn revoke_with_request_id(
     note: &str,
     request_id: Option<String>,
 ) -> Result<AttendeeReviewOutcome, AppError> {
-    revoke_with_expected_status_and_request_id(
-        ctx,
-        admin,
-        registration_pid,
-        note,
-        None,
-        request_id,
-    )
-    .await
+    revoke_with_expected_status_and_request_id(ctx, admin, registration_pid, note, None, request_id)
+        .await
 }
 
 /// [`revoke_with_request_id`] enforcing an optional expected participation status inside the transaction.

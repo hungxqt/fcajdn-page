@@ -16,8 +16,8 @@ mod review;
 mod validation;
 
 pub use admin_actions::{
-    lift_participation_restriction, manual_add, revoke,
-    revoke_with_expected_status_and_request_id, revoke_with_request_id, LiftRestrictionOutcome,
+    lift_participation_restriction, manual_add, revoke, revoke_with_expected_status_and_request_id,
+    revoke_with_request_id, LiftRestrictionOutcome,
 };
 pub use apply::{
     apply, apply_in_tx, apply_in_tx_with_outbox, apply_with_answers,

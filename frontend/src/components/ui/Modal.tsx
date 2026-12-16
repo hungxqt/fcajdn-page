@@ -40,7 +40,8 @@ export function Modal({
   const restoreOpenerFocus = useCallback(() => {
     const opener = openerRef.current;
     openerRef.current = null;
-    if (opener?.isConnected) {
+    if (!opener) return;
+    if (opener.isConnected) {
       opener.focus();
       return;
     }

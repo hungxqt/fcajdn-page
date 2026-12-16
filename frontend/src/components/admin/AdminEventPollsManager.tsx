@@ -80,7 +80,7 @@ export function AdminEventPollsManager({ eventId }: AdminEventPollsManagerProps)
     () => ({
       module: 'realtime.live_qa' as const,
       topics: [`event:${eventId}:polls`],
-      fallbackOnlyWhenRealtimeEnabled: true,
+      fallbackOnlyWhenRealtimeEnabled: false,
     }),
     [eventId],
   );
