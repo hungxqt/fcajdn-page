@@ -56,7 +56,7 @@ Tài liệu này phân tách rõ ràng giữa:
 - [ ] Kiểm tra Production container logs, MinIO buckets, Nginx ports (`80/443/9443`), `.deploy-state/production.json` hoàn toàn không bị Dev chạm vào.
 
 #### CI/CD & Backup/Restore
-- [ ] PR vào `develop` chạy full `ci.yaml`; merge vào `develop` tự deploy Dev (`dev.json`); tag `:latest` trên Docker Hub không bị Dev di chuyển.
+- [ ] PR vào `develop` chạy full `ci.yaml`; merge vào `develop` tự deploy Dev (`dev.json`) từ package `ghcr.io/hungxqt/fcajdn-page-dev`; tag `:latest` trên package Production (`ghcr.io/hungxqt/fcajdn-page`) không bị Dev chạm tới.
 - [ ] Release PR `develop -> main` build & deploy Production `:<sha12>@sha256:...` từ commit `main` (cache scope `event-platform-prod`, `publish_latest` trong `environment: production`) mà không đọc chéo Dev state.
 - [ ] Thử rollback độc lập trên Dev (`workflow_dispatch` với `ref=<sha_cũ>`) -> Production không bị ảnh hưởng.
 - [ ] Kiểm tra cô lập runner `devci`: không truy cập được `/run/docker.sock`, `docker ps` chỉ thấy container Dev, memory cgroup khớp Compose limits.

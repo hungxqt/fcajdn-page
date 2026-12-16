@@ -24,9 +24,9 @@ Pipeline Production trong [.github/workflows/deploy.yml](file:///C:/cmd-folder/f
    - `ci.yaml` kiểm chứng lại toàn bộ CI trên nhánh PR.
 5. Merge vào `main`:
    - `plan` (trên runner `production`) xác định tag `<sha12>` và kiểm tra thay đổi từ `deploy-paths.sh`.
-   - `build` (trên `ubuntu-latest`, cache scope `event-platform-prod`) build và đẩy `tqhung0105/fcajdn-page:<sha12>` từ commit `main` đã checkout, xác minh `BUILT_DIGEST`.
+   - `build` (trên `ubuntu-latest`, cache scope `event-platform-prod`) build và đẩy `ghcr.io/hungxqt/fcajdn-page:<sha12>` từ commit `main` đã checkout, xác minh `BUILT_DIGEST`.
    - `deploy` chạy migrate, `db-grants`, `harden.sql`, `doctor`, cập nhật `worker`/`scheduler`/`api`, reload `proxy` và chạy smoke test.
-   - Chỉ khi `deploy` thành công, job `publish_latest` (trên `ubuntu-latest`, gắn `environment: production`) mới di chuyển tag `tqhung0105/fcajdn-page:latest` sang digest mới.
+   - Chỉ khi `deploy` thành công, job `publish_latest` (trên `ubuntu-latest`, gắn `environment: production`) mới di chuyển tag `ghcr.io/hungxqt/fcajdn-page:latest` sang digest mới.
 
 ---
 
