@@ -4,6 +4,7 @@
 use std::str::FromStr;
 
 use axum::{
+    extract::{rejection::QueryRejection, Query},
     http::{header, StatusCode},
     response::IntoResponse,
     Extension,
@@ -34,7 +35,7 @@ use crate::{
         valid_json::{
             double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_opt,
             multi_line_present, present, single_line, single_line_nonempty_opt, single_line_opt,
-            single_line_present, ValidJson, ValidQuery,
+            single_line_present, ValidJson, ValidQuery, NUL_MARKER,
         },
     },
     models::{
@@ -300,6 +301,24 @@ pub struct AttendeesQuery {
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+struct RegistrationExportQuery {
+    pub status: Option<String>,
+    #[serde(default, deserialize_with = "single_line_opt")]
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "The search query must be between 2 and 100 characters."
+    ))]
+    pub q: Option<String>,
+    #[validate(range(min = 1, max = 720, message = "stale_hours phải từ 1 đến 720."))]
+    pub stale_hours: Option<u32>,
+    pub reconfirmation_status: Option<String>,
+    pub sort: Option<String>,
+    pub expected_count: u64,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -872,6 +891,47 @@ async fn attendees(
     })
 }
 
+/// `GET /api/v1/admin/events/{event_id}/registrations.csv`.
+#[debug_handler]
+async fn registrations_csv(
+    State(ctx): State<AppContext>,
+    _: RequireAdmin,
+    Path(event_id): Path<String>,
+    query: std::result::Result<Query<RegistrationExportQuery>, QueryRejection>,
+) -> Result<Response> {
+    let Query(query) = query.map_err(|rejection| {
+        if rejection.body_text().contains(NUL_MARKER) {
+            return AppError::validation(
+                "q",
+                "contains_nul",
+                "The value must not contain a NUL character.",
+            );
+        }
+        AppError::validation(
+            "query",
+            "invalid_query",
+            "Provide a nonnegative integer expected_count and only supported filters.",
+        )
+    })?;
+    query
+        .validate()
+        .map_err(|e| AppError::from_validation_errors(&e))?;
+    let filter = AttendeeFilter::parse_full_with_reconfirmation(
+        query.status.as_deref(),
+        query.q.as_deref(),
+        query.stale_hours,
+        query.reconfirmation_status.as_deref(),
+        query.sort.as_deref(),
+    )?;
+    let (event_pid, csv) =
+        registrations::export_registrations_csv(&ctx, &event_id, &filter, query.expected_count)
+            .await?;
+    Ok(csv_attachment(
+        csv,
+        format!("event-{event_pid}-registrations.csv"),
+    ))
+}
+
 /// `GET /api/v1/admin/events/{event_id}/roster.csv` (API-97).
 #[debug_handler]
 async fn roster_csv(
@@ -944,9 +1004,15 @@ async fn roster_csv(
         &active_questions,
         &answers_by_application,
     );
-    let disposition = format!(r#"attachment; filename="event-{}-roster.csv""#, event.pid);
+    Ok(csv_attachment(
+        csv,
+        format!("event-{}-roster.csv", event.pid),
+    ))
+}
 
-    Ok((
+fn csv_attachment(csv: String, filename: String) -> Response {
+    let disposition = format!(r#"attachment; filename="{filename}""#);
+    (
         StatusCode::OK,
         [
             (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
@@ -956,7 +1022,7 @@ async fn roster_csv(
         ],
         csv,
     )
-        .into_response())
+        .into_response()
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -1120,6 +1186,10 @@ pub fn routes() -> Routes {
         .add(
             "/{event_id}/registrations",
             get(attendees).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/registrations.csv",
+            get(registrations_csv).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/registrations/batch-review",

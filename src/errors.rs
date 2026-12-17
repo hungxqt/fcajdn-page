@@ -155,6 +155,8 @@ pub enum AppError {
     ApplicantNotActive,
     /// 409 `applicant_not_active` on `API-116` batch review.
     BatchApplicantNotActive { registration_ids: Vec<Uuid> },
+    /// 409 `export_count_changed` for the filtered attendee CSV.
+    ExportCountChanged,
     /// 409 `capacity_below_registrations` (`API-32`).
     CapacityBelowRegistrationsDetail {
         requested_capacity: i32,
@@ -571,6 +573,7 @@ impl AppError {
             | Self::ApplicationNotPending
             | Self::ApplicantNotActive
             | Self::BatchApplicantNotActive { .. }
+            | Self::ExportCountChanged
             | Self::CapacityBelowRegistrationsDetail { .. }
             | Self::AlreadyRegistered { .. }
             | Self::AlreadyApplied { .. }
@@ -779,6 +782,7 @@ impl AppError {
             Self::ApplicantNotActive | Self::BatchApplicantNotActive { .. } => {
                 "applicant_not_active"
             }
+            Self::ExportCountChanged => "export_count_changed",
             Self::CapacityBelowRegistrationsDetail { .. } => "capacity_below_registrations",
             Self::AlreadyRegistered { .. } => "already_registered",
             Self::AlreadyApplied { .. } => "already_applied",
@@ -936,8 +940,10 @@ impl AppError {
         // Keep the stable machine-readable error code and `errors` payload specific. A
         // generic English description avoids leaking legacy, incorrectly encoded Vietnamese
         // strings while callers migrate to code-based messaging.
-        let _ = self;
-        "The request could not be completed."
+        match self {
+            Self::ExportCountChanged => "The number of matching registrations has changed.",
+            _ => "The request could not be completed.",
+        }
     }
 
     /// One field, one error: `{"<field>": [{"code": code, "message": message}]}`.

@@ -1284,3 +1284,292 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
     })
     .await;
 }
+
+async fn assert_csv_matches_attendee_pages(
+    request: &TestServer,
+    token: &TestSession,
+    path: &str,
+    filters: &[(&str, &str)],
+    expected_emails: &[&str],
+) {
+    let mut filters_and_page = filters.to_vec();
+    filters_and_page.push(("page_size", "10"));
+    let (status, first) = get(request, Some(token), path, &filters_and_page).await;
+    assert_eq!(status, 200, "{filters:?}: {first}");
+    let count = first["meta"]["total_items"].as_u64().unwrap();
+    assert_eq!(count, expected_emails.len() as u64, "{filters:?}");
+    let mut api_rows = first["data"].as_array().unwrap().clone();
+    for page in 2..=first["meta"]["total_pages"].as_u64().unwrap() {
+        let page = page.to_string();
+        let mut params = filters_and_page.clone();
+        params.push(("page", &page));
+        let (status, body) = get(request, Some(token), path, &params).await;
+        assert_eq!(status, 200, "{filters:?}: {body}");
+        api_rows.extend(body["data"].as_array().unwrap().iter().cloned());
+    }
+
+    let mut req = request
+        .get(&format!("{path}.csv"))
+        .with_session(token)
+        .add_query_param("expected_count", count.to_string());
+    for (key, value) in filters {
+        req = req.add_query_param(key, value);
+    }
+    let response = req.await;
+    assert_eq!(
+        response.status_code(),
+        200,
+        "{filters:?}: {}",
+        response.text()
+    );
+    let csv = response.text();
+    assert!(csv.starts_with('\u{FEFF}'));
+    let csv_rows: Vec<_> = csv
+        .strip_suffix("\r\n")
+        .unwrap()
+        .split("\r\n")
+        .skip(1)
+        .collect();
+    assert_eq!(csv_rows.len(), api_rows.len(), "{filters:?}");
+    assert_eq!(csv_rows.len(), expected_emails.len(), "{filters:?}");
+    for ((row, api), email) in csv_rows.iter().zip(&api_rows).zip(expected_emails) {
+        // The fixtures in this test use comma-free names and emails.
+        let fields: Vec<_> = row.split(',').collect();
+        assert_eq!(fields[1], *email, "{filters:?}");
+        assert_eq!(fields[1], api["attendee"]["email"], "{filters:?}");
+        assert_eq!(fields[2], "attendee", "{filters:?}");
+        assert_eq!(fields[3], api["status"], "{filters:?}");
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn registrations_csv_matches_all_attendee_pages_and_filter_defaults() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, token) = admin(&request, &ctx, "csv-owner@example.com").await;
+        let event = event_at(&ctx, &owner, "published", 72, &[]).await;
+        let event_id = row(&ctx, &event).await.id;
+        let other = event_at(&ctx, &owner, "published", 72, &[]).await;
+        let other_id = row(&ctx, &other).await.id;
+        let path = format!("/api/v1/admin/events/{event}/registrations");
+
+        // Thirty-four registered attendees span four API-36 pages, all with the same timestamp.
+        execute(
+            &ctx,
+            "WITH seeded_users AS (
+                INSERT INTO users (pid, api_key, email, name, created_at, updated_at)
+                SELECT gen_random_uuid(), gen_random_uuid()::text, 'csv-' || lpad(n::text, 2, '0') || '@example.test',
+                       CASE WHEN n <= 2 THEN 'Đặng Văn Ánh' ELSE 'Export User' END,
+                       now(), now()
+                  FROM generate_series(1, 34) n
+                RETURNING id, email
+             )
+             INSERT INTO event_participations
+                 (pid, event_id, user_id, participation_type, status, registered_at, reconfirmation_status)
+             SELECT gen_random_uuid(), $1, id, 'attendee', 'registered', '2020-01-01T00:00:00Z',
+                    CASE WHEN email = 'csv-01@example.test' THEN 'confirmed'
+                         WHEN email = 'csv-02@example.test' THEN 'pending'
+                         ELSE 'not_requested' END
+               FROM seeded_users ORDER BY email",
+            vec![event_id.into()],
+        )
+        .await;
+        let extra_fixtures = [
+            ("stale_%@example.test", "pending", "not_requested", "'2020-01-01T00:00:00Z'"),
+            ("stale-2@example.test", "pending", "not_requested", "'2020-01-01T00:00:00Z'"),
+            ("stalexa@example.test", "pending", "not_requested", "'2020-01-02T00:00:00Z'"),
+            ("fresh@example.test", "pending", "not_requested", "now()"),
+            ("rejected@example.test", "rejected", "not_requested", "now()"),
+            ("cancelled@example.test", "cancelled", "released", "now()"),
+            ("auto@example.test", "cancelled", "auto_released", "now()"),
+            ("revoked@example.test", "revoked", "not_requested", "now()"),
+        ];
+        for (email, status, reconfirmation, at) in extra_fixtures {
+            let user = create_user(&ctx, email, TEST_PASSWORD, true).await;
+            execute(
+                &ctx,
+                "UPDATE users SET name = 'Đặng Văn Ánh' WHERE id = $1",
+                vec![user.id.into()],
+            )
+            .await;
+            let status_sql = format!("'{status}'");
+            let reconfirmation = format!("'{reconfirmation}'");
+            let mut overrides = vec![
+                ("status", status_sql.as_str()),
+                ("reconfirmation_status", reconfirmation.as_str()),
+                ("registered_at", at),
+            ];
+            if matches!(status, "cancelled" | "revoked") {
+                overrides.push(("cancelled_at", "now()"));
+            }
+            if status == "revoked" {
+                overrides.extend([
+                    ("cancelled_from_status", "'registered'"),
+                    ("cancelled_by", "'admin'"),
+                    ("cancel_reason", "'Revoked for this fixture'"),
+                ]);
+            }
+            execute(&ctx, &registration_insert_sql(event_id, user.id, &overrides), vec![]).await;
+        }
+        let scoped = create_user(&ctx, "outside-csv@example.test", TEST_PASSWORD, true).await;
+        for (id, kind, status) in [
+            (other_id, "'attendee'", "'registered'"),
+            (event_id, "'speaker'", "'pending'"),
+            (event_id, "'co_speaker'", "'approved'"),
+            (event_id, "'co_speaker'", "'revoked'"),
+        ] {
+            execute(
+                &ctx,
+                &registration_insert_sql(
+                    id,
+                    scoped.id,
+                    &[("participation_type", kind), ("status", status)],
+                ),
+                vec![],
+            ).await;
+        }
+
+        let emails: Vec<_> = (1..=34).map(|n| format!("csv-{n:02}@example.test")).collect();
+        let asc: Vec<_> = emails.iter().map(String::as_str).collect();
+        let desc: Vec<_> = asc.iter().rev().copied().collect();
+        assert_csv_matches_attendee_pages(&request, &token, &path, &[], &asc).await;
+        assert_csv_matches_attendee_pages(
+            &request, &token, &path, &[("status", "registered"), ("sort", "-registered_at")], &desc,
+        ).await;
+        for q in ["ĐẶNG Văn Ánh", "dang van anh"] {
+            assert_csv_matches_attendee_pages(&request, &token, &path, &[("q", q)], &asc[..2]).await;
+        }
+        assert_csv_matches_attendee_pages(
+            &request, &token, &path, &[("q", "CSV-03@EXAMPLE.TEST")], &asc[2..3],
+        ).await;
+
+        for (filters, emails) in [
+            (vec![("status", "pending")], vec!["stale_%@example.test", "stale-2@example.test", "stalexa@example.test", "fresh@example.test"]),
+            (vec![("status", "rejected")], vec!["rejected@example.test"]),
+            (vec![("status", "cancelled")], vec!["cancelled@example.test", "auto@example.test"]),
+            (vec![("status", "revoked")], vec!["revoked@example.test"]),
+            (vec![("reconfirmation_status", "not_requested")], asc[2..].to_vec()),
+            (vec![("reconfirmation_status", "pending")], asc[1..2].to_vec()),
+            (vec![("reconfirmation_status", "confirmed")], asc[..1].to_vec()),
+            (vec![("reconfirmation_status", "released")], vec!["cancelled@example.test"]),
+            (vec![("reconfirmation_status", "auto_released")], vec!["auto@example.test"]),
+            (vec![("q", "no matching users")], vec![]),
+            (vec![("status", "pending"), ("q", "STALE_%")], vec!["stale_%@example.test"]),
+            (vec![("stale_hours", "48")], vec!["stale_%@example.test", "stale-2@example.test", "stalexa@example.test"]),
+        ] {
+            assert_csv_matches_attendee_pages(&request, &token, &path, &filters, &emails).await;
+        }
+        for (sort, emails) in [
+            ("applied_at", ["stale_%@example.test", "stale-2@example.test", "stalexa@example.test"]),
+            ("-applied_at", ["stalexa@example.test", "stale-2@example.test", "stale_%@example.test"]),
+        ] {
+            assert_csv_matches_attendee_pages(
+                &request, &token, &path,
+                &[("status", "pending"), ("q", "dang van anh"), ("stale_hours", "48"),
+                  ("reconfirmation_status", "not_requested"), ("sort", sort)], &emails,
+            ).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn registrations_csv_checks_global_admin_and_validates_query_and_count() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, token) = admin(&request, &ctx, "csv-owner@example.com").await;
+        let (_, member) = plain(&request, &ctx, "csv-member@example.com").await;
+        let event = event_at(&ctx, &owner, "published", 24, &[]).await;
+        let event_id = row(&ctx, &event).await.id;
+        let list_path = format!("/api/v1/admin/events/{event}/registrations");
+        let path = format!("{list_path}.csv");
+        let zero = [("expected_count", "0")];
+
+        let (status, body) = get(&request, None, &path, &zero).await;
+        assert_eq!(status, 401, "{body}");
+        let (status, body) = get(&request, Some(&member), &path, &zero).await;
+        assert_eq!(status, 403, "{body}");
+
+        for role in ["check_in_staff", "co_organizer"] {
+            let (staff, session) = plain(&request, &ctx, &format!("{role}@example.com")).await;
+            execute(
+                &ctx,
+                "INSERT INTO event_staff_assignments (pid, event_id, event_pid, user_id, staff_role, status, granted_by)
+                 VALUES (gen_random_uuid(), $1, $2, $3, $4, 'active', $5)",
+                vec![event_id.into(), Uuid::parse_str(&event).unwrap().into(), staff.id.into(),
+                     role.into(), owner.id.into()],
+            ).await;
+            let (status, body) = get(&request, Some(&session), &path, &zero).await;
+            assert_eq!(status, 403, "{body}");
+            if role == "co_organizer" {
+                let (status, body) = get(&request, Some(&session), &list_path, &[]).await;
+                assert_eq!(status, 200, "{body}");
+            }
+        }
+
+        for missing in [UNKNOWN, "not-a-uuid"] {
+            let (status, body) = get(
+                &request, Some(&token),
+                &format!("/api/v1/admin/events/{missing}/registrations.csv"), &zero,
+            ).await;
+            assert_eq!(status, 404, "{body}");
+        }
+
+        for filters in [
+            vec![], vec![("expected_count", "-1")], vec![("expected_count", "1.5")],
+            vec![("expected_count", "bogus")], vec![("expected_count", "0"), ("expected_count", "1")],
+        ] {
+            let (status, body) = get(&request, Some(&token), &path, &filters).await;
+            assert_eq!(status, 400, "{filters:?}: {body}");
+            assert_eq!(body["error"], "validation_failed");
+        }
+        for (field, value) in [
+            ("page", "1"), ("page_size", "25"), ("include", "all"), ("type", "attendee"),
+            ("unknown", "value"), ("status", "approved"), ("sort", "email"), ("q", "x"),
+            ("reconfirmation_status", "bogus"), ("stale_hours", "0"), ("stale_hours", "721"),
+        ] {
+            let (status, body) = get(&request, Some(&token), &path, &[zero[0], (field, value)]).await;
+            assert_eq!(status, 400, "{field}: {body}");
+            assert_eq!(body["error"], "validation_failed");
+        }
+        let (status, body) = get(
+            &request, Some(&token), &path,
+            &[zero[0], ("status", "registered"), ("stale_hours", "48")],
+        ).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["error"], "validation_failed");
+
+        let success = request.get(&path).with_session(&token).add_query_param("expected_count", "0").await;
+        assert_eq!(success.status_code(), 200, "{}", success.text());
+        assert_eq!(success.text().matches("\r\n").count(), 1);
+        let participant = create_user(&ctx, "csv-new@example.com", TEST_PASSWORD, true).await;
+        seed(&ctx, &event, participant.id, "registered", "now()").await;
+        for expected_count in ["0", "2"] {
+            let mismatch = request.get(&path).with_session(&token).add_query_param("expected_count", expected_count).await;
+            assert_eq!(mismatch.status_code(), 409, "{}", mismatch.text());
+            assert!(mismatch.header("content-type").to_str().unwrap().starts_with("application/json"));
+            assert_eq!(mismatch.header("cache-control"), "no-store");
+            let body = mismatch.json::<Value>();
+            assert_eq!(body["error"], "export_count_changed");
+            assert_eq!(body["description"], "The number of matching registrations has changed.");
+        }
+
+        execute(
+            &ctx,
+            "INSERT INTO email_ownership_policies
+             (id, require_email_ownership_for_password_reset, require_email_ownership_for_event_emails, require_mfa_for_admins)
+             VALUES (1, true, true, true)
+             ON CONFLICT (id) DO UPDATE SET require_mfa_for_admins = true",
+            vec![],
+        ).await;
+        let (status, body) = get(&request, Some(&token), &path, &zero).await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"], "admin_mfa_enrollment_required");
+
+        execute(&ctx, "UPDATE users SET role = 'user' WHERE id = $1", vec![owner.id.into()]).await;
+        let (status, body) = get(&request, Some(&token), &path, &zero).await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"], "forbidden");
+    })
+    .await;
+}
