@@ -192,8 +192,7 @@ pub enum AppError {
         to: &'static str,
         conflicts: Vec<BatchStateConflict>,
     },
-    /// 409 `profile_incomplete`. `missing_fields` becomes `errors.missing_fields`
-    /// (API-17 and API-21 require a complete applicant profile).
+    /// 409 `profile_incomplete`. `errors.missing_fields` lists all fields to add or fix.
     ProfileIncomplete { missing_fields: Vec<&'static str> },
     /// 409 `confirmation_required`: the action would exceed a soft limit (target, room or speaker
     /// limit); repeat it with `confirm_over_limit = true`. `warnings` becomes `errors.warnings`.

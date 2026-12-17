@@ -10,6 +10,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
@@ -694,7 +695,7 @@ pub async fn public_program(
                 speaker_bio,
                 speaker_avatar_url,
                 speaker_github_url: user.github_url.clone(),
-                speaker_linkedin_url: user.linkedin_url.clone(),
+                speaker_linkedin_url: ProfilePlatform::LinkedIn.href(user.linkedin_url.as_deref()),
                 speaker_website_url: user.website_url.clone(),
                 speaker_has_portfolio,
                 co_speakers,

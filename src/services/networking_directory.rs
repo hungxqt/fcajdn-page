@@ -9,6 +9,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     authz::{policies, AccountStatus, Actor, EventStaffRole, Role},
     errors::AppError,
@@ -40,7 +41,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct UpsertConsentInput {
     pub opted_in: bool,
-    pub show_linkedin: bool,
+    pub show_linkedin: Option<bool>,
     pub show_github: bool,
     pub focus_tags: Vec<String>,
     pub networking_note: Option<String>,
@@ -304,11 +305,17 @@ pub async fn upsert_my_consent(
                     .await?
             }
         };
+        let shares_linkedin = locked_row.opted_in && locked_row.show_linkedin;
+        let show_linkedin = input.show_linkedin.unwrap_or(shares_linkedin)
+            && (shares_linkedin
+                || ProfilePlatform::LinkedIn
+                    .href(user.linkedin_url.as_deref())
+                    .is_some());
         event_directory_opt_ins::Model::apply_consent_in_tx(
             &tx,
             locked_row,
             true,
-            input.show_linkedin,
+            show_linkedin,
             input.show_github,
             focus_tags.clone(),
             networking_note,
@@ -324,11 +331,12 @@ pub async fn upsert_my_consent(
             }
             None => return Err(AppError::DirectoryIneligible),
         };
+        let show_linkedin = input.show_linkedin.unwrap_or(locked_row.show_linkedin);
         event_directory_opt_ins::Model::apply_consent_in_tx(
             &tx,
             locked_row,
             false,
-            input.show_linkedin,
+            show_linkedin,
             input.show_github,
             focus_tags.clone(),
             networking_note,

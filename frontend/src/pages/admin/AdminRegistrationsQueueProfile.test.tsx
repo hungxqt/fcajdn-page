@@ -87,6 +87,24 @@ it('shows all statuses, clears the pending-only filter, and selects only pending
   expect(screen.getByRole('button', { name: 'Reject selected (1)' })).toBeEnabled();
 });
 
+it('warns about invalid profile links and keeps them out of the applicant dialog', async () => {
+  const legacy = {
+    ...item,
+    applicant: { ...item.applicant, linkedin_url: 'https://n/a', facebook_url: null, invalid_facebook_url: true },
+  };
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+    data: [legacy],
+    meta: { page: 1, page_size: 20, total_items: 1, total_pages: 1 },
+  }));
+  render(<MemoryRouter><AdminRegistrationsQueuePage /></MemoryRouter>);
+
+  fireEvent.click(await screen.findByRole('button', { name: legacy.applicant.name }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Applicant profile' }));
+  expect(dialog.getByText('Invalid LinkedIn link')).toBeInTheDocument();
+  expect(dialog.getByText('Invalid Facebook link')).toBeInTheDocument();
+  expect(dialog.queryByRole('link', { name: /open (LinkedIn|Facebook) profile/i })).toBeNull();
+});
+
 it('restores a scoped page through the detail error view and focuses the nearest remaining row', async () => {
   const next = { ...item, id: 'reg-2', applicant: { ...item.applicant, name: 'Next applicant' } };
   const otherEvent = { ...item.event, id: 'ev-2', title: 'Community day' };

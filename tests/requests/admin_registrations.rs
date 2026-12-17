@@ -1097,6 +1097,7 @@ fn queue_ids(reply: &Reply) -> Vec<String> {
 
 #[tokio::test]
 #[serial]
+#[allow(clippy::too_many_lines)]
 async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
     request::<App, _, _>(|request, ctx| async move {
         let (admin_id, admin_token) = admin(&request, &ctx, "profile-admin@example.com").await;
@@ -1112,8 +1113,8 @@ async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
         execute(
             &ctx,
             "UPDATE users SET occupation_status = 'student', school_name = 'Uni X', \
-             job_title = NULL, cloud_experience_band = 'lt_1', linkedin_url = NULL, \
-             facebook_url = NULL WHERE id = $1",
+             job_title = NULL, cloud_experience_band = 'lt_1', linkedin_url = 'https://n/a', \
+             facebook_url = 'https://facebook.com/groups' WHERE id = $1",
             vec![student_id.into()],
         )
         .await;
@@ -1162,6 +1163,26 @@ async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
         assert_eq!(detail.body["applicant"]["occupation_status"], "student");
         assert_eq!(detail.body["applicant"]["school_name"], "Uni X");
         assert_eq!(detail.body["applicant"]["linkedin_url"], Value::Null);
+        assert_eq!(detail.body["applicant"]["facebook_url"], Value::Null);
+        assert_eq!(detail.body["applicant"]["invalid_linkedin_url"], true);
+        assert_eq!(detail.body["applicant"]["invalid_facebook_url"], true);
+        assert_eq!(detail.body["status"], "pending");
+        assert_eq!(detail.body["review"]["can_approve"], true);
+        assert_eq!(items[0]["applied_at"], detail.body["applied_at"]);
+
+        let people = get(
+            &request,
+            Some(&admin_token),
+            &format!("/api/v1/admin/events/{event}/people-lookup"),
+            &[("q", "student@example.com")],
+        )
+        .await;
+        assert_eq!(people.status, 200, "{}", people.body);
+        let matching = &people.body["data"][0];
+        assert_eq!(matching["linkedin_url"], Value::Null);
+        assert_eq!(matching["facebook_url"], Value::Null);
+        assert_eq!(matching["invalid_linkedin_url"], true);
+        assert_eq!(matching["invalid_facebook_url"], true);
 
         // Non-admins are refused on both endpoints.
         for token in [&student_token, &full_token] {
@@ -1214,6 +1235,27 @@ async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
             by(&[("sort", "links_first")]).await,
             [p_full.clone(), p_partial.clone(), p_student.clone()]
         );
+        let links_first = get(
+            &request,
+            Some(&admin_token),
+            BASE,
+            &[("sort", "links_first"), ("page_size", "1")],
+        )
+        .await;
+        assert_eq!(queue_ids(&links_first), [p_full.as_str()]);
+        assert_eq!(links_first.body["meta"]["total_items"], 3);
+        let with_links = get(
+            &request,
+            Some(&admin_token),
+            BASE,
+            &[("has_links", "true"), ("page", "2"), ("page_size", "1")],
+        )
+        .await;
+        assert_eq!(queue_ids(&with_links), [p_partial.as_str()]);
+        assert_eq!(with_links.body["meta"]["total_items"], 2);
+        assert!(by(&[("q", "student@example.com"), ("has_links", "true")])
+            .await
+            .is_empty());
         // The default order stays by application time.
         assert_eq!(
             by(&[]).await,
@@ -1253,6 +1295,10 @@ async fn admin_queue_and_detail_show_the_applicant_profile_with_filters() {
             assert!(!text.contains("linkedin.com"), "{path} leaks a link");
             assert!(!text.contains("facebook.com"), "{path} leaks a link");
         }
+
+        let approved = approve(&request, Some(&admin_token), &p_student, None).await;
+        assert_eq!(approved.status, 200, "{}", approved.body);
+        assert_eq!(approved.body["status"], "registered");
     })
     .await;
 }

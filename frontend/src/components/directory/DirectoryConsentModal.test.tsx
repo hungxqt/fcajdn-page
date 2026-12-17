@@ -115,6 +115,54 @@ describe('DirectoryConsentModal', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    'saves an invalid LinkedIn link as hidden with previous opt-in set to %s',
+    async (optedIn) => {
+      const consent = makeConsent({ opted_in: optedIn, show_linkedin: true });
+      consent.profile_preview.linkedin_url = 'https://n/a';
+      const upsertSpy = vi.spyOn(api, 'upsertMyDirectoryConsent')
+        .mockResolvedValue(makeConsent({ opted_in: true, show_linkedin: false }));
+      const user = userEvent.setup();
+
+      render(
+        <MemoryRouter>
+          <DirectoryConsentModal
+            open
+            onClose={vi.fn()}
+            eventId="ev-dir-1"
+            eventTitle="AWS Community Day"
+            consent={consent}
+            suggestions={SUGGESTIONS}
+            onUpdated={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+
+      const linkedIn = screen.getByRole('checkbox', { name: /Show my LinkedIn link/i });
+      expect(screen.queryByRole('link', { name: /LinkedIn/i })).toBeNull();
+      expect(screen.getByRole('link', { name: 'Add or fix in Profile' })).toHaveAttribute(
+        'href', '/me/profile#profile-linkedin',
+      );
+
+      if (optedIn) {
+        expect(linkedIn).toBeChecked();
+        expect(linkedIn).toBeEnabled();
+        await user.click(linkedIn);
+      } else {
+        expect(linkedIn).toBeDisabled();
+        await user.click(
+          screen.getByLabelText(/List my profile in this event’s Attendee Networking Directory/i),
+        );
+      }
+      expect(linkedIn).not.toBeChecked();
+
+      await user.click(screen.getByRole('button', { name: 'Save directory settings' }));
+      await waitFor(() => expect(upsertSpy).toHaveBeenCalledWith(
+        'ev-dir-1', expect.objectContaining({ opted_in: true, show_linkedin: false }),
+      ));
+    },
+  );
+
   it('allows immediate withdrawal when already opted in', async () => {
     const withdrawn = makeConsent({ opted_in: false, withdrawn_at: '2026-12-04T12:00:00Z' });
     const withdrawSpy = vi

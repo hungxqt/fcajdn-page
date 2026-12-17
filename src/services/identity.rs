@@ -1507,7 +1507,7 @@ pub async fn update_profile(
     if let Some(name) = name {
         am.name = Set(name);
     }
-    profile.apply(&mut am);
+    profile.apply(&mut am)?;
     if let Some(headline) = speaker.headline.clone() {
         am.headline = Set(headline);
     }

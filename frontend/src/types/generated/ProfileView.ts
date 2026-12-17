@@ -10,6 +10,6 @@ export type ProfileView = { occupation_status: string | null, school_name: strin
  */
 complete: boolean, 
 /**
- * Fields the gate would report as missing.
+ * Fields the gate requires the applicant to add or fix.
  */
 missing_fields: Array<string>, };

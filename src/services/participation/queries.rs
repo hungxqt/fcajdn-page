@@ -6,8 +6,8 @@ use std::{collections::HashMap, str::FromStr};
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::Expr, ColumnTrait, Condition, EntityTrait, JoinType, QueryFilter, QueryOrder,
-    QuerySelect, RelationTrait, Select, TransactionTrait,
+    sea_query::Expr, AccessMode, ColumnTrait, Condition, EntityTrait, IsolationLevel, JoinType,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select, TransactionTrait, Value,
 };
 use uuid::Uuid;
 
@@ -27,6 +27,7 @@ use crate::{
             ReconfirmationStatus, RegistrationStatus, Relation as ParticipationRelation,
         },
         events::{self, EventStatus},
+        profile_links::ProfilePlatform,
         users::{CLOUD_EXPERIENCE_BANDS, OCCUPATION_STATUSES},
     },
     services::fetch_page,
@@ -934,9 +935,8 @@ pub enum AdminQueueSort {
     LinksFirst,
 }
 
-/// SQL predicate: the applicant has a LinkedIn or Facebook link on their profile.
-const HAS_PROFILE_LINK_SQL: &str =
-    r#"(COALESCE("users"."linkedin_url", '') <> '' OR COALESCE("users"."facebook_url", '') <> '')"#;
+/// Match the users whose stored values pass the shared profile link validator.
+const HAS_PROFILE_LINK_SQL: &str = r#""users"."id" = ANY($1::bigint[])"#;
 
 /// Parsed filter for cross-event admin review queue (`GET /api/v1/admin/registrations`, API-52).
 #[derive(Debug)]
@@ -1349,14 +1349,6 @@ pub async fn admin_list_applications(
     if let Some(value) = filter.cloud_experience_band {
         select = select.filter(users::Column::CloudExperienceBand.eq(value));
     }
-    match filter.has_links {
-        Some(true) => select = select.filter(Expr::cust(HAS_PROFILE_LINK_SQL)),
-        Some(false) => {
-            select = select.filter(Expr::cust(format!("NOT ({HAS_PROFILE_LINK_SQL})")));
-        }
-        None => {}
-    }
-
     if let Some(hours) = filter.stale_hours {
         select = select.filter(Expr::cust_with_values(
             r#""event_participations"."registered_at" <= now() - make_interval(hours => $1)"#,
@@ -1383,22 +1375,75 @@ pub async fn admin_list_applications(
         );
     }
 
+    let tx = if filter.has_links.is_some() || filter.sort == AdminQueueSort::LinksFirst {
+        let tx = ctx
+            .db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?;
+        // Only inspect unique, in-scope applicants with a stored link. Keep their
+        // classification and the SQL count/page reads on the same snapshot.
+        let candidates = select
+            .clone()
+            .filter(
+                Condition::any()
+                    .add(users::Column::LinkedinUrl.is_not_null())
+                    .add(users::Column::FacebookUrl.is_not_null()),
+            )
+            .select_only()
+            .column(users::Column::Id)
+            .column(users::Column::LinkedinUrl)
+            .column(users::Column::FacebookUrl)
+            .distinct()
+            .into_tuple::<(i64, Option<String>, Option<String>)>()
+            .all(&tx)
+            .await?;
+        let linked_user_ids: Vec<i64> = candidates
+            .into_iter()
+            .filter_map(|(id, linkedin, facebook)| {
+                (ProfilePlatform::LinkedIn
+                    .href(linkedin.as_deref())
+                    .is_some()
+                    || ProfilePlatform::Facebook
+                        .href(facebook.as_deref())
+                        .is_some())
+                .then_some(id)
+            })
+            .collect();
+
+        if let Some(has_links) = filter.has_links {
+            select = select.filter(Expr::cust_with_values(
+                format!("({HAS_PROFILE_LINK_SQL}) = $2"),
+                [Value::from(linked_user_ids), has_links.into()],
+            ));
+        } else {
+            select = select.order_by_desc(Expr::cust_with_values(
+                HAS_PROFILE_LINK_SQL,
+                [Value::from(linked_user_ids)],
+            ));
+        }
+        Some(tx)
+    } else {
+        None
+    };
+
     let select = match filter.sort {
-        AdminQueueSort::AppliedAtAsc => select
+        AdminQueueSort::AppliedAtAsc | AdminQueueSort::LinksFirst => select
             .order_by_asc(event_participations::Column::RegisteredAt)
             .order_by_asc(event_participations::Column::Id),
         AdminQueueSort::AppliedAtDesc => select
             .order_by_desc(event_participations::Column::RegisteredAt)
             .order_by_desc(event_participations::Column::Id),
-        AdminQueueSort::LinksFirst => select
-            .order_by_asc(Expr::cust(format!(
-                "CASE WHEN {HAS_PROFILE_LINK_SQL} THEN 0 ELSE 1 END"
-            )))
-            .order_by_asc(event_participations::Column::RegisteredAt)
-            .order_by_asc(event_participations::Column::Id),
     };
-
-    let fetched = fetch_page(&ctx.db, select, page).await?;
+    let fetched = if let Some(tx) = tx {
+        let fetched = fetch_page(&tx, select, page).await?;
+        tx.commit().await?;
+        fetched
+    } else {
+        fetch_page(&ctx.db, select, page).await?
+    };
     hydrate_admin_application_rows(ctx, actor, staff_role, &settings, fetched.page)
         .await
         .map(|rows| PageResponse {

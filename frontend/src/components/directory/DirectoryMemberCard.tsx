@@ -1,3 +1,4 @@
+import { profileLinkHref } from '../../lib/profileLinks';
 import { Briefcase, ExternalLink, GraduationCap } from 'lucide-react';
 import { Badge } from '../ui/shadcn/badge';
 import { UserAvatar } from '../ui/UserAvatar';
@@ -52,7 +53,7 @@ export function DirectoryMemberCard({
 }: DirectoryMemberCardProps) {
   const suggestionMap = new Map(suggestions.map((s) => [s.slug, s.label]));
   const avatarView = buildDirectoryAvatar(eventId, member);
-  const linkedInHref = toSafeHttpsHref(member.linkedin_url);
+  const linkedInHref = profileLinkHref('linkedin', member.linkedin_url);
   const gitHubHref = toSafeHttpsHref(member.github_url);
   const expLabel = member.cloud_experience_band
     ? (EXPERIENCE_LABELS[member.cloud_experience_band] ?? null)

@@ -4,4 +4,4 @@ export type AdminApplicantBrief = { id: string, name: string, email: string, sta
 /**
  * Selection profile, visible to Admins only (never to the applicant, public or speaker views).
  */
-occupation_status: string | null, school_name: string | null, job_title: string | null, company_name: string | null, cloud_experience_band: string | null, linkedin_url: string | null, facebook_url: string | null, };
+occupation_status: string | null, school_name: string | null, job_title: string | null, company_name: string | null, cloud_experience_band: string | null, linkedin_url: string | null, facebook_url: string | null, invalid_linkedin_url?: boolean, invalid_facebook_url?: boolean, };
