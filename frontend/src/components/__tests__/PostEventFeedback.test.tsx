@@ -531,11 +531,9 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     expect(
       await screen.findByRole('heading', { name: /Event & session feedback/i }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Event feedback' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-    expect(screen.getByRole('button', { name: /Add to calendar \(\.ics\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to event' })).toHaveAttribute('href', '/events/ev-fb');
+    // The event is over: nothing is left to add to a calendar.
+    expect(screen.queryByRole('button', { name: /Add to calendar/i })).toBeNull();
 
     // Self-rating session is blocked in UI
     expect(

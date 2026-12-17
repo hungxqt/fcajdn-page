@@ -7,7 +7,7 @@ import { UnsubscribePage } from '../../pages/public/UnsubscribePage';
 import { AfterThisEventSection } from '../events/AfterThisEventSection';
 import { AuthProvider } from '../../context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
-import type { EventView, PublicProgramItemView, UserView } from '../../types/api';
+import type { EventView, PublicProgramItemView, UserView, ViewerParticipationView } from '../../types/api';
 
 function jsonResponse(body: unknown, status = 200) {
   return Promise.resolve(
@@ -109,6 +109,7 @@ function buildCompletedEvent(overrides: Partial<EventView> = {}): EventView {
     qa_enabled: true,
     qa_require_check_in: true,
     networking_directory_enabled: true,
+    live_engagement_enabled: true,
     intake_questions: [],
     created_at: relativeIso(-30),
     updated_at: relativeIso(-1),
@@ -250,7 +251,64 @@ describe('After this event & Post-event engagement UI', () => {
     setCsrfToken('csrf-test');
   });
 
-  it('renders consolidated After this event hub for dual attendee + co-speaker with slides download, self-rating guard, dual certificates, and Personal Recap generate/view lifecycle', async () => {
+  const visitorViewer = {
+    participation: null,
+    attendee_participation: null,
+    speaker_participation: null,
+    co_speaker_participation: null,
+    self_service_restricted: false,
+    restriction: null,
+    can_manage: false,
+    staff_role: null,
+  };
+
+  function attendeePart(overrides: Partial<ViewerParticipationView> = {}): ViewerParticipationView {
+    return {
+      type: 'attendee',
+      status: 'registered',
+      effective_status: 'registered',
+      participation_id: 'part-att-1',
+      checked_in: true,
+      registration_id: 'reg-att-1',
+      submission_id: null,
+      reconfirmation_status: 'not_requested',
+      reconfirmation_requested_at: null,
+      reconfirmation_responded_at: null,
+      reconfirmation_open_at: null,
+      reconfirmation_auto_release_deadline_at: null,
+      can_reconfirm: false,
+      ...overrides,
+    };
+  }
+
+  function renderSection(event: EventView, extra: Partial<Parameters<typeof AfterThisEventSection>[0]> = {}) {
+    return render(
+      <MemoryRouter initialEntries={[`/events/${event.id}`]}>
+        <AuthProvider>
+          <Routes>
+            <Route
+              path="/events/:eventId"
+              element={
+                <AfterThisEventSection
+                  event={event}
+                  program={{ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } }}
+                  programLoading={false}
+                  programError={null}
+                  onRetryProgram={() => undefined}
+                  canAccessFeedback
+                  nowMs={Date.now()}
+                  eventPath={`/events/${event.id}`}
+                  {...extra}
+                />
+              }
+            />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it('shows materials and the participation rows for a checked-in attendee who is also a co-speaker', async () => {
     const windowOpenSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     let recapExists = false;
 
@@ -267,39 +325,21 @@ describe('After this event & Post-event engagement UI', () => {
           meta: { page: 1, page_size: 20, total_items: 2, total_pages: 1 },
         });
       }
-      if (url.startsWith('/api/v1/events/ev-after-1/agenda')) {
-        return jsonResponse({ data: [] });
-      }
+      if (url.startsWith('/api/v1/events/ev-after-1/agenda')) return jsonResponse({ data: [] });
       if (url.startsWith('/api/v1/events/ev-after-1/announcements')) {
-        return jsonResponse({
-          data: [],
-          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
-        });
+        return jsonResponse({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
       }
-      if (url === '/api/v1/events/ev-after-1/venue-map') return jsonResponse({}, 404);
       if (url === '/api/v1/events/ev-after-1/reactions') {
-        return jsonResponse({
-          event_id: 'ev-after-1',
-          total_count: 0,
-          counts: {},
-          viewer_reaction: null,
-        });
+        return jsonResponse({ event_id: 'ev-after-1', total_count: 0, counts: {}, viewer_reaction: null });
       }
       if (url.startsWith('/api/v1/events/ev-after-1/questions')) {
-        return jsonResponse({
-          data: [],
-          meta: { page: 1, page_size: 50, total_items: 0, total_pages: 1 },
-        });
+        return jsonResponse({ data: [], meta: { page: 1, page_size: 50, total_items: 0, total_pages: 1 } });
       }
       if (url === '/api/v1/events/ev-after-1/presence') {
         return jsonResponse({ event_id: 'ev-after-1', active_count: 1, typing_count: 0 });
       }
-      if (url === '/api/v1/events/ev-after-1/presence/heartbeat') {
-        return jsonResponse({}, 200);
-      }
-      if (url === '/api/v1/me/ui-hints') {
-        return jsonResponse({ dismissed_keys: [] });
-      }
+      if (url === '/api/v1/events/ev-after-1/presence/heartbeat') return jsonResponse({}, 200);
+      if (url === '/api/v1/me/ui-hints') return jsonResponse({ dismissed_keys: [] });
       if (url === '/api/v1/events/ev-after-1/program/sub-own-1/slides/download-url') {
         return jsonResponse({
           url: 'https://minio.example.test/slides.pdf?X-Amz-Signature=ok',
@@ -324,22 +364,6 @@ describe('After this event & Post-event engagement UI', () => {
           session_feedbacks: {},
         });
       }
-      if (url === '/api/v1/me/participations/part-att-1/certificate' && init?.method === 'POST') {
-        return jsonResponse({
-          id: 'cert-1',
-          participation_id: 'part-att-1',
-          certificate_code: 'ATT-2026-XYZ',
-          role_kind: 'attendee',
-          recipient_name: 'Minh Nguyen',
-          event_id: 'ev-after-1',
-          event_title: completedEvent.title,
-          event_starts_at: completedEvent.starts_at,
-          event_ends_at: completedEvent.ends_at,
-          event_timezone: 'Asia/Ho_Chi_Minh',
-          topic_title: null,
-          issued_at: relativeIso(0),
-        });
-      }
       if (url === '/api/v1/events/ev-after-1/me/recap' && init?.method === 'POST') {
         recapExists = true;
         return jsonResponse({
@@ -361,15 +385,13 @@ describe('After this event & Post-event engagement UI', () => {
           },
         });
       }
-      if (url === '/api/v1/events/ev-after-1/me/recap') {
-        if (!recapExists) {
-          return jsonResponse({ error: 'recap_not_found' }, 404);
-        }
+      if (url === '/api/v1/events/ev-after-1/me/recap' && !recapExists) {
+        return jsonResponse({ error: 'recap_not_found' }, 404);
       }
       return jsonResponse({}, 404);
     });
 
-    const { container } = render(
+    const view = render(
       <MemoryRouter initialEntries={['/events/ev-after-1']}>
         <AuthProvider>
           <Routes>
@@ -380,24 +402,35 @@ describe('After this event & Post-event engagement UI', () => {
     );
 
     const afterSection = await screen.findByRole('region', { name: 'After this event' });
-    expect(afterSection).toBeInTheDocument();
-    // Zero inline style props in After this event section
     expect(afterSection.querySelectorAll('[style]')).toHaveLength(0);
+    expect(within(afterSection).getByRole('heading', { level: 3, name: 'Event materials' })).toBeInTheDocument();
+    expect(within(afterSection).getByRole('heading', { level: 3, name: 'Your participation' })).toBeInTheDocument();
+    // No section jump links, verification form or extra description under the title.
+    expect(within(afterSection).queryByRole('navigation')).not.toBeInTheDocument();
+    expect(within(afterSection).queryByLabelText(/certificate code/i)).not.toBeInTheDocument();
+    expect(within(afterSection).queryByText(/Access post-event materials/i)).not.toBeInTheDocument();
 
-    // Quick-jump navigation links
-    const nav = within(afterSection).getByRole('navigation', { name: 'After this event sections' });
-    expect(within(nav).getByRole('link', { name: 'Event Materials' })).toHaveAttribute('href', '#materials');
-    expect(within(nav).getByRole('link', { name: 'Feedback' })).toHaveAttribute('href', '#feedback');
-    expect(within(nav).getByRole('link', { name: 'Certificate' })).toHaveAttribute('href', '#certificate');
-    expect(within(nav).getByRole('link', { name: 'Personal Recap' })).toHaveAttribute('href', '#personal-recap');
+    // Event materials: organizer recording and recap, per-talk slides, recording and repository.
+    expect(within(afterSection).getByRole('link', { name: /Watch recording of the full event/i })).toHaveAttribute(
+      'href',
+      'https://video.example.test/event-keynote',
+    );
+    const readRecap = within(afterSection).getByRole('button', { name: 'Read recap' });
+    expect(readRecap).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(readRecap);
+    expect(await within(afterSection).findByText('Thank you all for joining us.')).toBeInTheDocument();
+    expect(within(afterSection).getByRole('button', { name: 'Hide recap' })).toHaveAttribute('aria-expanded', 'true');
 
-    // No duplicated Knowledge Hub or Feedback panel outside After this event
-    expect(container.querySelectorAll('[data-slot="event-knowledge-hub"]')).toHaveLength(1);
-    expect(container.querySelectorAll('#feedback')).toHaveLength(1);
-
-    // Event Materials & presigned slide download
-    expect(await within(afterSection).findByText('lock-ordering-slides.pdf')).toBeInTheDocument();
-    fireEvent.click(within(afterSection).getByRole('button', { name: /Download slides/i }));
+    expect(await within(afterSection).findByText(/lock-ordering-slides\.pdf/)).toBeInTheDocument();
+    expect(
+      within(afterSection).getByRole('link', { name: /Watch recording of Deploying Loco on AWS/i }),
+    ).toHaveAttribute('href', 'https://video.example.test/talk-2');
+    expect(
+      within(afterSection).getByRole('link', { name: /View repository for Lock Ordering with Co-Speakers/i }),
+    ).toHaveAttribute('href', 'https://github.com/example/lock-ordering');
+    fireEvent.click(
+      within(afterSection).getByRole('button', { name: /Download slides for Lock Ordering with Co-Speakers/i }),
+    );
     await waitFor(() =>
       expect(windowOpenSpy).toHaveBeenCalledWith(
         'https://minio.example.test/slides.pdf?X-Amz-Signature=ok',
@@ -405,41 +438,80 @@ describe('After this event & Post-event engagement UI', () => {
         'noopener,noreferrer',
       ),
     );
+    expect(within(afterSection).queryByText(/will appear here once published/i)).not.toBeInTheDocument();
 
-    // Feedback status & co-speaker self-rating guard
-    expect(await within(afterSection).findByText('Submitted')).toBeInTheDocument();
-    expect(within(afterSection).getByText('Not submitted')).toBeInTheDocument();
+    // Feedback already submitted and still editable.
+    const feedbackRow = afterSection.querySelector('#feedback') as HTMLElement;
+    expect(within(feedbackRow).getByRole('heading', { level: 4, name: 'Event feedback' })).toBeInTheDocument();
+    expect(await within(feedbackRow).findByText('Submitted')).toBeInTheDocument();
+    expect(within(feedbackRow).getByRole('link', { name: 'Edit feedback' })).toHaveAttribute(
+      'href',
+      '/events/ev-after-1?tab=feedback',
+    );
+
+    // The co-speaker sees the anonymous feedback on their talk in its own row.
+    const talkRow = afterSection.querySelector('#talk-feedback') as HTMLElement;
+    expect(within(talkRow).getByRole('link', { name: 'View talk feedback' })).toHaveAttribute(
+      'href',
+      '/me/submissions/sub-own-1',
+    );
+
+    // Both certificates: attendance (checked in) and speaker (approved co-speaker).
+    const certRow = afterSection.querySelector('#certificate') as HTMLElement;
+    expect(within(certRow).getByRole('link', { name: 'Download attendance certificate' })).toHaveAttribute(
+      'href',
+      '/me/participations/part-att-1/certificate',
+    );
+    expect(within(certRow).getByRole('link', { name: 'Download speaker certificate' })).toHaveAttribute(
+      'href',
+      '/me/participations/part-cospk-1/certificate',
+    );
+
+    // Personal recap: not created yet -> create -> details open.
+    const recapRow = afterSection.querySelector('#personal-recap') as HTMLElement;
+    expect(await within(recapRow).findByText('Personal recap is not yet available')).toBeInTheDocument();
+    fireEvent.click(within(recapRow).getByRole('button', { name: 'Create recap' }));
+    expect(await within(recapRow).findByText('Checked-in attendee & Co-speaker')).toBeInTheDocument();
+    expect(within(recapRow).getByText(/3 questions asked/i)).toBeInTheDocument();
+    expect(within(recapRow).getByText('Lock Ordering with Co-Speakers')).toBeInTheDocument();
+    expect(within(recapRow).getByText('Verified Attendee')).toBeInTheDocument();
+    expect(within(recapRow).getByRole('button', { name: 'Share recap card' })).toBeInTheDocument();
+    expect(within(recapRow).getByRole('button', { name: 'Hide recap' })).toHaveAttribute('aria-expanded', 'true');
+    view.unmount();
+
+    // "Edit feedback" opens the feedback view, which links back to the event.
+    render(
+      <MemoryRouter initialEntries={['/events/ev-after-1?tab=feedback']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/events/:eventId" element={<EventDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: /Event & session feedback/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to event' })).toHaveAttribute('href', '/events/ev-after-1');
     expect(
-      within(afterSection).getByText(/You are the speaker for this session, so you cannot rate it/i),
+      await screen.findByText(/You are the speaker for this session, so you cannot rate it/i),
     ).toBeInTheDocument();
-    // Public scores must never be rendered on public event page
-    expect(within(afterSection).queryByText(/\/ 5$/)).not.toBeInTheDocument();
-
-    // Dual Certificates (Attendance + Speaker)
-    const certSection = afterSection.querySelector('#certificate') as HTMLElement;
-    expect(within(certSection).getByText('Attendance Certificate')).toBeInTheDocument();
-    expect(within(certSection).getByText('Speaker Certificate')).toBeInTheDocument();
-    const issueButtons = within(certSection).getAllByRole('button', { name: /Get verification code/i });
-    expect(issueButtons).toHaveLength(2);
-    fireEvent.click(issueButtons[0]);
-    expect(await within(certSection).findByText('ATT-2026-XYZ')).toBeInTheDocument();
-
-    // Personal Recap: initial 404 unavailable -> generate -> full summary
-    const recapSection = afterSection.querySelector('#personal-recap') as HTMLElement;
-    expect(await within(recapSection).findByText('Personal Recap unavailable')).toBeInTheDocument();
-    fireEvent.click(within(recapSection).getByRole('button', { name: /Generate personal recap/i }));
-    expect(await within(recapSection).findByText('Checked-in attendee & Co-speaker')).toBeInTheDocument();
-    expect(within(recapSection).getByText(/3 questions asked/i)).toBeInTheDocument();
-    expect(within(recapSection).getByText('Lock Ordering with Co-Speakers')).toBeInTheDocument();
-    expect(within(recapSection).getByText('Verified Attendee')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'After this event' })).not.toBeInTheDocument();
   });
 
-  it('handles Materials unavailable, Certificate ineligible, Feedback expired, and Error/Loading states cleanly', async () => {
+  it('handles a closed feedback window, a missing check-in and load errors', async () => {
     const retryFn = vi.fn();
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/me') {
-        return jsonResponse(buildUser({ id: 'user-no-show' }));
+      if (url === '/api/v1/me') return jsonResponse(buildUser({ id: 'user-no-show' }));
+      if (url === '/api/v1/events/ev-empty/my-feedback') {
+        return jsonResponse({
+          event_id: 'ev-empty',
+          can_submit: false,
+          unavailable_reason: 'window_closed',
+          opens_at: relativeIso(-35),
+          closes_at: relativeIso(-5),
+          event_feedback: null,
+          session_feedbacks: {},
+        });
       }
       if (url === '/api/v1/events/ev-empty/me/recap') {
         return jsonResponse({ error: 'internal_error', description: 'Recap service unavailable' }, 500);
@@ -447,81 +519,230 @@ describe('After this event & Post-event engagement UI', () => {
       return jsonResponse({}, 404);
     });
 
-    const ineligibleEvent = buildCompletedEvent({
-      id: 'ev-empty',
-      ends_at: relativeIso(-35),
-      has_recap: false,
-      has_recording: false,
-      recap_markdown: null,
-      recording_url: null,
-      viewer: {
-        participation: {
-          type: 'attendee',
-          status: 'registered',
-          effective_status: 'registered',
-          participation_id: 'part-noshow',
-          checked_in: false,
-          registration_id: 'reg-noshow',
-          submission_id: null,
-          reconfirmation_status: 'not_requested',
-          reconfirmation_requested_at: null,
-          reconfirmation_responded_at: null,
-          reconfirmation_open_at: null,
-          reconfirmation_auto_release_deadline_at: null,
-          can_reconfirm: false,
+    renderSection(
+      buildCompletedEvent({
+        id: 'ev-empty',
+        ends_at: relativeIso(-35),
+        has_recap: false,
+        has_recording: false,
+        recap_markdown: null,
+        recording_url: null,
+        viewer: {
+          ...visitorViewer,
+          participation: attendeePart({ participation_id: 'part-noshow', checked_in: false }),
+          attendee_participation: attendeePart({ participation_id: 'part-noshow', checked_in: false }),
         },
-        attendee_participation: {
-          type: 'attendee',
-          status: 'registered',
-          effective_status: 'registered',
-          participation_id: 'part-noshow',
-          checked_in: false,
-          registration_id: 'reg-noshow',
-          submission_id: null,
-          reconfirmation_status: 'not_requested',
-          reconfirmation_requested_at: null,
-          reconfirmation_responded_at: null,
-          reconfirmation_open_at: null,
-          reconfirmation_auto_release_deadline_at: null,
-          can_reconfirm: false,
-        },
-        speaker_participation: null,
-        co_speaker_participation: null,
-        self_service_restricted: false,
-        restriction: null,
-        can_manage: false,
-        staff_role: null,
-      },
-    });
-
-    render(
-      <MemoryRouter>
-        <AuthProvider>
-          <AfterThisEventSection
-            event={ineligibleEvent}
-            program={{ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } }}
-            programLoading={false}
-            programError="Failed to load talk materials."
-            onRetryProgram={retryFn}
-            canAccessFeedback={false}
-            nowMs={Date.now()}
-            eventPath="/events/ev-empty"
-          />
-        </AuthProvider>
-      </MemoryRouter>,
+      }),
+      { programError: 'Failed to load talk materials.', onRetryProgram: retryFn },
     );
 
-    expect(await screen.findByText('Materials unavailable')).toBeInTheDocument();
-    expect(screen.getByText('Could not load session materials')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load session materials')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retryFn).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/will appear here once published/i)).not.toBeInTheDocument();
 
-    expect(await screen.findByText('Feedback window closed')).toBeInTheDocument();
-    expect(await screen.findByText('Certificate ineligible')).toBeInTheDocument();
+    const feedbackRow = document.getElementById('feedback') as HTMLElement;
+    expect(await within(feedbackRow).findByText('Feedback closed')).toBeInTheDocument();
+    expect(within(feedbackRow).queryByRole('link')).not.toBeInTheDocument();
+
+    const certRow = document.getElementById('certificate') as HTMLElement;
+    expect(within(certRow).getByText(/Only attendees who checked in at the event receive a certificate/i)).toBeInTheDocument();
+    expect(within(certRow).queryByRole('link')).not.toBeInTheDocument();
+
+    const recapRow = document.getElementById('personal-recap') as HTMLElement;
+    expect(await within(recapRow).findByText('Could not load your personal recap.')).toBeInTheDocument();
+    expect(within(recapRow).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('switches the feedback action between submit, edit and view', async () => {
+    let feedback: Record<string, unknown> = {
+      event_id: 'ev-fb',
+      can_submit: true,
+      unavailable_reason: null,
+      opens_at: relativeIso(-1),
+      closes_at: '2027-01-11T05:00:00Z',
+      event_feedback: null,
+      session_feedbacks: {},
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return jsonResponse(buildUser());
+      if (url === '/api/v1/events/ev-fb/my-feedback') return jsonResponse(feedback);
+      return jsonResponse({}, 404);
+    });
+    const event = buildCompletedEvent({
+      id: 'ev-fb',
+      viewer: { ...visitorViewer, participation: attendeePart(), attendee_participation: attendeePart() },
+    });
+
+    const openView = renderSection(event, { nowMs: Date.parse('2026-12-20T00:00:00Z') });
+    const submit = await screen.findByRole('link', { name: 'Submit feedback' });
+    expect(submit).toHaveAttribute('href', '/events/ev-fb?tab=feedback');
+    expect(screen.getByText('Open until Jan 11, 2027, 12:00 PM')).toBeInTheDocument();
+    openView.unmount();
+
+    feedback = {
+      ...feedback,
+      can_submit: false,
+      unavailable_reason: 'window_closed',
+      event_feedback: { id: 'efb-1', overall_rating: 4, comment: null, created_at: relativeIso(-3), updated_at: relativeIso(-3) },
+    };
+    renderSection(event);
+    expect(await screen.findByText('Feedback closed')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View feedback' })).toHaveAttribute('href', '/events/ev-fb?tab=feedback');
+    expect(screen.queryByRole('link', { name: 'Submit feedback' })).not.toBeInTheDocument();
+  });
+
+  it('gives an approved speaker talk feedback and a speaker certificate without the attendee feedback row', async () => {
+    const participantCalls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return jsonResponse(buildUser({ id: 'user-speaker' }));
+      if (url.includes('/my-feedback')) participantCalls.push(url);
+      if (url === '/api/v1/events/ev-spk/me/recap') return jsonResponse({ error: 'recap_not_found' }, 404);
+      return jsonResponse({}, 404);
+    });
+
+    renderSection(
+      buildCompletedEvent({
+        id: 'ev-spk',
+        viewer: {
+          ...visitorViewer,
+          speaker_participation: {
+            ...attendeePart(),
+            type: 'speaker',
+            status: 'approved',
+            effective_status: 'approved',
+            participation_id: 'part-spk-1',
+            checked_in: false,
+            registration_id: null,
+            submission_id: 'sub-spk-1',
+            reconfirmation_status: null,
+          },
+        },
+      }),
+      { canAccessFeedback: false },
+    );
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'Your participation' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Event feedback' })).not.toBeInTheDocument();
+    const talkRow = document.getElementById('feedback') as HTMLElement;
+    expect(within(talkRow).getByRole('link', { name: 'View talk feedback' })).toHaveAttribute('href', '/me/submissions/sub-spk-1');
+    expect(screen.getByRole('link', { name: 'Download certificate' })).toHaveAttribute(
+      'href',
+      '/me/participations/part-spk-1/certificate',
+    );
+    expect(await screen.findByRole('button', { name: 'Create recap' })).toBeInTheDocument();
+    expect(participantCalls).toHaveLength(0);
+  });
+
+  it('shows guests the materials only, without participant requests', async () => {
+    clearCsrfToken();
+    const participantCalls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return jsonResponse({}, 401);
+      if (url.includes('/my-feedback') || url.includes('/me/recap') || url.includes('/certificate')) {
+        participantCalls.push(url);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const guestProgram: PublicProgramItemView[] = PROGRAM_ITEMS.map((item) => ({
+      ...item,
+      shared_slide: item.shared_slide ? { ...item.shared_slide, can_download: false } : null,
+    }));
+
+    renderSection(buildCompletedEvent({ id: 'ev-guest-1', viewer: null }), {
+      program: { data: guestProgram, meta: { page: 1, page_size: 20, total_items: 2, total_pages: 1 } },
+      canAccessFeedback: false,
+    });
+
+    expect(await screen.findByRole('link', { name: 'Sign in to download slides' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Your participation' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sign in for feedback/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/certificate code/i)).not.toBeInTheDocument();
+    expect(document.querySelector('#materials')).not.toBeNull();
+    expect(document.querySelector('#feedback')).toBeNull();
+    expect(document.querySelector('#certificate')).toBeNull();
+    expect(document.querySelector('#personal-recap')).toBeNull();
+    expect(participantCalls).toHaveLength(0);
+  });
+
+  it('shows signed-in members who did not take part only the empty materials message', async () => {
+    const participantCalls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return jsonResponse(buildUser({ id: 'user-visitor' }));
+      if (url.includes('/me/recap') || url.includes('/my-feedback') || url.includes('/certificate')) {
+        participantCalls.push(url);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderSection(
+      buildCompletedEvent({ id: 'ev-visitor', recap_markdown: null, recording_url: null, viewer: visitorViewer }),
+      { canAccessFeedback: false },
+    );
+
     expect(
-      screen.getByText(/Attendance certificates require a recorded check-in/i),
+      await screen.findByText('Slides, recordings, photos and event recap will appear here once published.'),
     ).toBeInTheDocument();
-    expect(await screen.findByText('Could not load Personal Recap')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse resource library' })).toHaveAttribute(
+      'href',
+      '/resources?event_id=ev-visitor',
+    );
+    expect(screen.queryByRole('heading', { name: 'Your participation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Browse upcoming events/i })).not.toBeInTheDocument();
+    expect(participantCalls).toHaveLength(0);
+  });
+
+  it('hides the participation rows from a restricted viewer', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return jsonResponse(buildUser());
+      return jsonResponse({}, 404);
+    });
+
+    renderSection(
+      buildCompletedEvent({
+        id: 'ev-restricted',
+        viewer: {
+          ...visitorViewer,
+          participation: attendeePart(),
+          attendee_participation: attendeePart(),
+          self_service_restricted: true,
+        },
+      }),
+    );
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'Event materials' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Your participation' })).not.toBeInTheDocument();
+  });
+
+  it('renders loading states and the not-yet-available states before the event completes', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') return jsonResponse(buildUser());
+      if (url.endsWith('/me/recap')) return new Promise<Response>(() => undefined);
+      return jsonResponse({}, 404);
+    });
+
+    const notYetView = renderSection(buildCompletedEvent({ status: 'published' }), {
+      program: null,
+      programLoading: true,
+      canAccessFeedback: false,
+    });
+    expect(await screen.findByText('Loading event materials…')).toBeInTheDocument();
+    expect(await screen.findByText('Certificate not yet available')).toBeInTheDocument();
+    expect(screen.getByText('Personal recap is not yet available')).toBeInTheDocument();
+    expect(screen.getByText('Feedback opens when the event ends.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /certificate/i })).not.toBeInTheDocument();
+    notYetView.unmount();
+
+    // Completed event while the personal recap request is still pending.
+    renderSection(buildCompletedEvent(), { canAccessFeedback: false });
+    expect(await screen.findByText('Checking your recap…')).toBeInTheDocument();
   });
 
   it('displays post_event_followup in EmailNotificationSettings and UnsubscribePage cleanly', async () => {
@@ -590,123 +811,5 @@ describe('After this event & Post-event engagement UI', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/post-event follow-up/i)).toBeInTheDocument();
-  });
-
-  it('renders Unauthorized guest state cleanly without unsolicited API calls and supports certificate verification lookup', async () => {
-    clearCsrfToken();
-    const unauthorizedCalls: string[] = [];
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/me') return jsonResponse({}, 401);
-      if (url.includes('/my-feedback') || url.includes('/me/recap') || url.includes('/certificate')) {
-        unauthorizedCalls.push(url);
-      }
-      return jsonResponse({}, 404);
-    });
-
-    const guestProgram: PublicProgramItemView[] = PROGRAM_ITEMS.map((item) => ({
-      ...item,
-      shared_slide: item.shared_slide
-        ? { ...item.shared_slide, can_download: false }
-        : null,
-    }));
-
-    render(
-      <MemoryRouter initialEntries={['/events/ev-guest-1']}>
-        <AuthProvider>
-          <Routes>
-            <Route
-              path="/events/:eventId"
-              element={
-                <AfterThisEventSection
-                  event={buildCompletedEvent({ id: 'ev-guest-1', viewer: null })}
-                  program={{
-                    data: guestProgram,
-                    meta: { page: 1, page_size: 20, total_items: 2, total_pages: 1 },
-                  }}
-                  programLoading={false}
-                  programError={null}
-                  onRetryProgram={() => undefined}
-                  canAccessFeedback={false}
-                  nowMs={Date.now()}
-                  eventPath="/events/ev-guest-1"
-                />
-              }
-            />
-            <Route path="/certificates/:code" element={<div>Certificate verified route</div>} />
-          </Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByRole('link', { name: 'Sign in to download slides' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Sign in for feedback, certificate & recap' })).toBeInTheDocument();
-    expect(screen.getByRole('navigation', { name: 'After this event sections' })).toBeInTheDocument();
-    expect(document.querySelector('#materials')).not.toBeNull();
-    expect(document.querySelector('#feedback')).not.toBeNull();
-    expect(document.querySelector('#certificate')).not.toBeNull();
-    expect(document.querySelector('#personal-recap')).not.toBeNull();
-    expect(unauthorizedCalls).toHaveLength(0);
-
-    // Certificate code lookup validation + navigation
-    fireEvent.click(screen.getByRole('button', { name: /Verify code/i }));
-    expect(await screen.findByText('Enter a certificate code to verify.')).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText('Verify a certificate code'), {
-      target: { value: 'CERT-OK-42' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /Verify code/i }));
-    expect(await screen.findByText('Certificate verified route')).toBeInTheDocument();
-  });
-
-  it('renders Loading states and Certificate not yet available state cleanly', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/me') return jsonResponse(buildUser());
-      if (url.endsWith('/me/recap')) return new Promise<Response>(() => undefined);
-      return jsonResponse({}, 404);
-    });
-
-    const inProgressEvent = buildCompletedEvent({ status: 'published' });
-
-    const notYetView = render(
-      <MemoryRouter>
-        <AuthProvider>
-          <AfterThisEventSection
-            event={inProgressEvent}
-            program={null}
-            programLoading
-            programError={null}
-            onRetryProgram={() => undefined}
-            canAccessFeedback={false}
-            nowMs={Date.now()}
-            eventPath="/events/ev-after-1"
-          />
-        </AuthProvider>
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByText('Loading event materials…')).toBeInTheDocument();
-    expect(await screen.findAllByText('Certificate not yet available')).toHaveLength(2);
-    notYetView.unmount();
-
-    // Completed event with pending Personal Recap fetch displays Personal Recap LoadingState.
-    render(
-      <MemoryRouter>
-        <AuthProvider>
-          <AfterThisEventSection
-            event={buildCompletedEvent()}
-            program={null}
-            programLoading={false}
-            programError={null}
-            onRetryProgram={() => undefined}
-            canAccessFeedback={false}
-            nowMs={Date.now()}
-            eventPath="/events/ev-after-1"
-          />
-        </AuthProvider>
-      </MemoryRouter>,
-    );
-    expect(await screen.findByText('Loading personal recap…')).toBeInTheDocument();
   });
 });

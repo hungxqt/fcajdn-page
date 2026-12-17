@@ -6,12 +6,15 @@ export function SiteFooter() {
       <div className="mx-auto flex w-full max-w-(--layout-container-max) flex-col gap-3 px-ext-16 py-5 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between md:px-7 lg:px-ext-32">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="font-medium text-text-strong">FCAJ Da Nang</span>
-          <span aria-hidden="true">·</span>
+          <span aria-hidden="true" className="hidden sm:inline">·</span>
           <span>AWS First Cloud AI Journey Da Nang community events portal</span>
         </div>
-        <nav aria-label="Legal and policy navigation" className="flex flex-wrap items-center gap-4">
+        <nav aria-label="Footer" className="flex flex-wrap items-center gap-4">
           <Link to="/impact" className="text-text-muted underline hover:text-text-strong">
             Community Impact
+          </Link>
+          <Link to="/certificates" className="text-text-muted underline hover:text-text-strong">
+            Verify certificate
           </Link>
           <Link to="/privacy" className="text-text-muted underline hover:text-text-strong">
             Privacy Policy

@@ -99,7 +99,7 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 37] = [
+const VIEW_KEYS: [&str; 38] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
@@ -113,6 +113,7 @@ const VIEW_KEYS: [&str; 37] = [
     "has_recording",
     "id",
     "intake_questions",
+    "live_engagement_enabled",
     "location",
     "max_speakers",
     "networking_directory_enabled",
@@ -512,6 +513,7 @@ async fn public_list_items_are_summaries() {
                             | "recap_markdown"
                             | "recording_url"
                             | "intake_questions"
+                            | "live_engagement_enabled"
                             | "networking_directory_enabled"
                             | "qa_enabled"
                             | "qa_require_check_in"

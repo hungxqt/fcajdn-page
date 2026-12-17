@@ -221,6 +221,8 @@ pub struct EventView {
     pub qa_enabled: bool,
     pub qa_require_check_in: bool,
     pub networking_directory_enabled: bool,
+    /// Live reactions and presence during the live window (organizer switch).
+    pub live_engagement_enabled: bool,
     pub intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
     pub created_at: String,
     pub updated_at: String,
@@ -297,6 +299,7 @@ impl EventView {
             qa_enabled: event.qa_enabled,
             qa_require_check_in: event.qa_require_check_in,
             networking_directory_enabled: event.networking_directory_enabled,
+            live_engagement_enabled: event.live_engagement_enabled,
             intake_questions: Vec::new(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),

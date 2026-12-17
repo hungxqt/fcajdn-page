@@ -1,33 +1,38 @@
 import { BarChart3, RefreshCw, WifiOff } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchPublicEventPolls } from '../../lib/livePollsApi';
 import { useConditionalPoll } from '../../lib/polling';
 import type { EventPollsListView, PublicEventPollView } from '../../types/generated';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Card';
-import { EmptyState, LoadingState } from '../ui/Feedback';
 import { LiveStatusBadge } from '../ui/LiveStatusBadge';
 import { LivePollCard } from './LivePollCard';
 
 export interface LivePollsPanelProps {
   eventId: string;
-  eventStatus: string;
+  /** `live` during the live window; `archive` shows read-only results after the event. */
+  mode: 'live' | 'archive';
   loginHref: string;
   externalVisible?: boolean;
+  /** Told whether the panel shows anything, so the parent can collapse an empty live area. */
+  onContentChange?: (hasContent: boolean) => void;
 }
 
+/**
+ * Live polls and quizzes opened by the organizer. Renders nothing until a poll exists, so the page
+ * never shows an empty "no polls" block; the list keeps refreshing in the background while live.
+ */
 export function LivePollsPanel({
   eventId,
-  eventStatus,
+  mode,
   loginHref,
   externalVisible = true,
+  onContentChange,
 }: LivePollsPanelProps) {
   const panelRef = useRef<HTMLElement | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
-
-  const enabled = eventStatus !== 'draft' && eventStatus !== 'cancelled';
-  const isCompleted = eventStatus === 'completed';
+  const isArchive = mode === 'archive';
 
   const fetcher = useCallback(
     ({ etag, signal }: { etag: string | null; signal: AbortSignal }) =>
@@ -81,15 +86,15 @@ export function LivePollsPanel({
     refresh,
     updateSnapshot,
   } = useConditionalPoll<EventPollsListView>({
-    enabled,
+    enabled: true,
     fetcher,
     getIntervalMs,
     jitterMs: 500,
     elementRef: panelRef,
-    externalVisible: isCompleted ? true : externalVisible,
-    resetKey: eventId,
+    externalVisible: isArchive ? true : externalVisible,
+    resetKey: `${eventId}:${mode}`,
     onData: handlePollSnapshot,
-    realtime: realtimeConfig,
+    realtime: isArchive ? undefined : realtimeConfig,
   });
 
   const handleVoteRecorded = (updatedPoll: PublicEventPollView, message: string) => {
@@ -101,18 +106,18 @@ export function LivePollsPanel({
     updateSnapshot({ ...data, polls: nextPolls });
   };
 
-  if (!enabled) {
-    return null;
-  }
-
   const polls = data?.polls ?? [];
   const openCount = polls.filter((p) => p.status === 'open').length;
+  const hasContent = polls.length > 0 || Boolean(error && !data && !isArchive);
 
-  if (isCompleted && loading && !data && !error) {
-    return <section ref={panelRef} hidden aria-hidden="true" />;
-  }
-  if (isCompleted && !loading && !error && polls.length === 0) {
-    return null;
+  useEffect(() => {
+    onContentChange?.(hasContent);
+  }, [hasContent, onContentChange]);
+
+  // Nothing to show yet. The empty element stays mounted (and observable) so the list keeps
+  // refreshing and the panel appears as soon as the organizer opens a poll.
+  if (!hasContent) {
+    return <section ref={panelRef} aria-hidden="true" data-slot="live-polls-panel" data-empty="true" />;
   }
 
   return (
@@ -128,14 +133,12 @@ export function LivePollsPanel({
             className="ui-m-0 ui-flex ui-items-center ui-gap-2 text-lg font-semibold tracking-heading text-text-strong"
           >
             <BarChart3 className="size-5" aria-hidden="true" />
-            {isCompleted ? `Event polls & quizzes (${polls.length})` : `Live polls & quizzes (${polls.length})`}
+            {isArchive ? 'Poll and quiz results' : 'Live polls & quizzes'}
           </h2>
-          {!isCompleted ? (
-            <LiveStatusBadge module="realtime.live_qa" showWhenPaused={false} />
-          ) : null}
-          {openCount > 0 ? <Badge tone="ink">{openCount} open now</Badge> : null}
+          {!isArchive ? <LiveStatusBadge module="realtime.live_qa" showWhenPaused={false} /> : null}
+          {!isArchive && openCount > 0 ? <Badge tone="ink">{openCount} open now</Badge> : null}
         </div>
-        {!isCompleted ? (
+        {!isArchive ? (
           <Button
             type="button"
             size="sm"
@@ -149,7 +152,7 @@ export function LivePollsPanel({
         ) : null}
       </div>
 
-      {isOffline || isReconnecting ? (
+      {!isArchive && (isOffline || isReconnecting) ? (
         <Alert
           tone="warning"
           className="ui-mb-4"
@@ -168,9 +171,7 @@ export function LivePollsPanel({
         </Alert>
       ) : null}
 
-      {loading && !data ? (
-        <LoadingState label="Loading live polls…" />
-      ) : error && !data ? (
+      {error && !data ? (
         <Alert
           tone="destructive"
           action={
@@ -181,11 +182,6 @@ export function LivePollsPanel({
         >
           {error}
         </Alert>
-      ) : polls.length === 0 ? (
-        <EmptyState
-          title="No live polls right now"
-          description="Live polls and mini-quizzes opened by the organizer during the event appear here automatically."
-        />
       ) : (
         <div className="ui-flex ui-flex-col ui-gap-4">
           {polls.map((poll) => (

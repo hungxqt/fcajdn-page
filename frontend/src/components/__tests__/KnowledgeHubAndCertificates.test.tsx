@@ -105,16 +105,17 @@ describe('Finding 27: Knowledge Hub & Verifiable Certificates UI', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: /Event recap & recordings/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Watch event recording/i })).toHaveAttribute(
+    expect(await screen.findByRole('heading', { name: 'Event materials' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Watch recording of the full event/i })).toHaveAttribute(
       'href',
       'https://video.example.org/autumn-summit',
     );
-    expect(await screen.findByRole('link', { name: /^Recording$/i })).toHaveAttribute(
-      'href',
-      'https://video.example.org/talk-1',
-    );
-    expect(screen.getByRole('link', { name: /^Repository$/i })).toHaveAttribute(
+    fireEvent.click(screen.getByRole('button', { name: 'Read recap' }));
+    expect(await screen.findByText(/attendance/)).toBeInTheDocument();
+    expect(
+      await screen.findByRole('link', { name: /Watch recording of Zero-Copy Parsers in Rust/i }),
+    ).toHaveAttribute('href', 'https://video.example.org/talk-1');
+    expect(screen.getByRole('link', { name: /View repository for Zero-Copy Parsers in Rust/i })).toHaveAttribute(
       'href',
       'https://github.com/example/zero-copy',
     );

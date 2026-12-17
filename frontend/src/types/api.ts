@@ -531,11 +531,15 @@ export interface EventMutationPayload {
   qa_enabled?: boolean;
   qa_require_check_in?: boolean;
   networking_directory_enabled?: boolean;
+  live_engagement_enabled?: boolean;
   rsvp_reconfirmation_enabled?: boolean;
   rsvp_reconfirmation_lead_hours?: number | null;
   rsvp_reconfirmation_auto_release_enabled?: boolean;
   rsvp_reconfirmation_deadline_hours?: number | null;
 }
+
+/** An edit sends only the fields that changed, so it never overwrites settings saved elsewhere. */
+export type EventPatchPayload = Partial<EventMutationPayload>;
 
 export interface SubmissionPayload {
   topic_title: string;

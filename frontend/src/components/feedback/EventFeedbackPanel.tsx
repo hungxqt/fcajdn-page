@@ -11,7 +11,7 @@ import { TextareaField } from '../ui/FormFields';
 import { StarRatingInput } from './StarRatingInput';
 import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { formatEventDateTime } from '../../lib/format';
+import { formatReadableDateTime } from '../../lib/eventFormat';
 import { countChars } from '../../lib/validation';
 import type {
   ListResponse,
@@ -44,7 +44,7 @@ function formatUnavailableNotice(
     case 'window_closed':
     case 'feedback_window_closed':
       return closesAt
-        ? `The deadline to submit and edit feedback passed at ${formatEventDateTime(closesAt)}. You can still review the feedback you submitted.`
+        ? `The deadline to submit and edit feedback passed at ${formatReadableDateTime(closesAt)}. You can still review the feedback you submitted.`
         : 'The deadline to submit and edit feedback has passed. You can still review the feedback you submitted.';
     case 'attendance_required_for_feedback':
       return 'This event requires check-in to submit feedback.';
@@ -56,7 +56,7 @@ function formatUnavailableNotice(
       return 'Only attendees with a confirmed spot can submit feedback for this event.';
     default:
       return closesAt
-        ? `Feedback submission and editing is closed (deadline: ${formatEventDateTime(closesAt)}).`
+        ? `Feedback submission and editing is closed (deadline: ${formatReadableDateTime(closesAt)}).`
         : 'You cannot submit or edit feedback for this event right now.';
   }
 }
@@ -451,7 +451,7 @@ export function EventFeedbackPanel({
         </div>
         {state.can_submit ? (
           <Badge tone="outline" className="tabular-nums">
-            Feedback deadline: {formatEventDateTime(state.closes_at)}
+            Feedback deadline: {formatReadableDateTime(state.closes_at)}
           </Badge>
         ) : (
           <Badge tone="neutral">View only</Badge>
@@ -532,7 +532,7 @@ export function EventFeedbackPanel({
                 <span>Rated: {state.event_feedback.overall_rating}/5 stars</span>
               </Badge>
               <span className="text-xs text-subtle tabular-nums">
-                Updated at {formatEventDateTime(state.event_feedback.updated_at)}
+                Updated at {formatReadableDateTime(state.event_feedback.updated_at)}
               </span>
             </div>
             {state.event_feedback.comment ? (

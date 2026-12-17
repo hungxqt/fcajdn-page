@@ -10,7 +10,7 @@ import { Badge, Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { ApiError, issueMyCertificate } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatDateRange, formatEventDateTime } from '../../lib/format';
+import { formatReadableDateRange, formatReadableDateTime } from '../../lib/eventFormat';
 import type { ShareCardPayload } from '../../lib/shareCards';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { CertificateOwnerView } from '../../types/api';
@@ -254,7 +254,7 @@ export function MyCertificatePage() {
                     Event schedule
                   </dt>
                   <dd className="ui-m-0 ui-mt-1 text-sm text-text-default tabular-nums">
-                    {formatDateRange(certificate.event_starts_at, certificate.event_ends_at)}
+                    {formatReadableDateRange(certificate.event_starts_at, certificate.event_ends_at)}
                     <div className="text-xs text-text-subtle">{certificate.event_timezone}</div>
                   </dd>
                 </div>
@@ -266,7 +266,7 @@ export function MyCertificatePage() {
                     {certificate.certificate_code}
                   </dd>
                   <div className="text-xs text-text-subtle">
-                    Issued {formatEventDateTime(certificate.issued_at)}
+                    Issued {formatReadableDateTime(certificate.issued_at)}
                   </div>
                 </div>
               </dl>
@@ -284,6 +284,12 @@ export function MyCertificatePage() {
                 className="block size-ext-140"
               />
               <span className="text-xs text-text-subtle">Scan to verify</span>
+              <span
+                className="max-w-ext-188 break-all text-center font-mono text-xs text-text-muted"
+                data-slot="certificate-verify-url"
+              >
+                {verifyUrl.replace(/^https?:\/\//, '')}
+              </span>
             </div>
           </div>
         </Card>

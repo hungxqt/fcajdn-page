@@ -620,6 +620,9 @@ pub async fn update(
     if let Some(networking_directory_enabled) = patch.networking_directory_enabled {
         am.networking_directory_enabled = Set(networking_directory_enabled);
     }
+    if let Some(live_engagement_enabled) = patch.live_engagement_enabled {
+        am.live_engagement_enabled = Set(live_engagement_enabled);
+    }
     am.rsvp_reconfirmation_enabled = Set(new_reconf_enabled);
     am.rsvp_reconfirmation_lead_hours = Set(new_reconf_lead_hours);
     am.rsvp_reconfirmation_auto_release_enabled = Set(new_reconf_auto_release);

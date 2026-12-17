@@ -61,6 +61,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     qa_enabled: true,
     qa_require_check_in: false,
     networking_directory_enabled: true,
+    live_engagement_enabled: true,
     intake_questions: [],
     created_at: '2026-04-01T00:00:00Z',
     updated_at: '2026-05-01T00:00:00Z',

@@ -164,6 +164,7 @@ async fn admin_creates_a_draft() {
                 "has_recording",
                 "id",
                 "intake_questions",
+                "live_engagement_enabled",
                 "location",
                 "max_speakers",
                 "networking_directory_enabled",

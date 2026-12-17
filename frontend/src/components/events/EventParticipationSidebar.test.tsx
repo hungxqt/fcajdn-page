@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { eventTimeline } from '../../lib/eventLifecycle';
 import { attendeeKind } from '../../lib/myEvents';
 import type { EventView, RegistrationView, UserView, ViewerParticipationView } from '../../types/api';
 import { EventParticipationSidebar } from './EventParticipationSidebar';
@@ -9,14 +10,18 @@ const event = {
   id: 'event-1',
   title: 'FCAJ Da Nang',
   status: 'published',
-  starts_at: '2026-12-01T02:00:00Z',
-  ends_at: '2026-12-01T06:00:00Z',
+  starts_at: '2027-12-01T02:00:00Z',
+  ends_at: '2027-12-01T06:00:00Z',
+  registration_opens_at: null,
+  registration_closes_at: null,
   timezone: 'Asia/Ho_Chi_Minh',
   location: { type: 'offline', venue_name: 'Hall', venue_address: 'Da Nang', online_url: null },
   speaker_application_window: { enabled: true, is_open: true },
   viewer: null,
 } as unknown as EventView;
 const user = { id: 'user-1' } as unknown as UserView;
+/** Before the event, while registration is open. */
+const timeline = eventTimeline(event, Date.parse('2027-11-20T00:00:00Z'));
 
 function speaker(status: string): ViewerParticipationView {
   return {
@@ -63,7 +68,7 @@ function renderSidebar(speakerParticipation: ViewerParticipationView | null, las
   return render(
     <MemoryRouter>
       <EventParticipationSidebar
-        event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
+        event={event} user={user} locationPathWithSearch="/events/event-1" timeline={timeline} calendar={null}
         downloadingIcs={false} canCancel canAttend canSpeak={false} actionBusy={false}
         attendee={null} speaker={speakerParticipation} lastClosedReg={lastClosedReg}
         onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
@@ -112,7 +117,7 @@ describe('EventParticipationSidebar speaker conversion', () => {
           }}
           user={user}
           locationPathWithSearch="/events/event-1"
-          canExportIcs={false}
+          timeline={timeline} calendar={null}
           downloadingIcs={false}
           canCancel
           canAttend
@@ -158,7 +163,7 @@ describe('EventParticipationSidebar ticket entry', () => {
     return render(
       <MemoryRouter>
         <EventParticipationSidebar
-          event={event} user={user} locationPathWithSearch="/events/event-1" canExportIcs={false}
+          event={event} user={user} locationPathWithSearch="/events/event-1" timeline={timeline} calendar={null}
           downloadingIcs={false} canCancel={canCancel} canAttend={canAttend} canSpeak={false} actionBusy={false}
           attendee={attendeeKind(attendee)} speaker={null} lastClosedReg={null}
           onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
@@ -186,7 +191,7 @@ describe('EventParticipationSidebar ticket entry', () => {
     render(
       <MemoryRouter>
         <EventParticipationSidebar
-          event={event} user={null} locationPathWithSearch="/events/event-1?tab=x" canExportIcs={false}
+          event={event} user={null} locationPathWithSearch="/events/event-1?tab=x" timeline={timeline} calendar={null}
           downloadingIcs={false} canCancel canAttend canSpeak={false} actionBusy={false}
           attendee={null} speaker={null} lastClosedReg={null}
           onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
@@ -219,5 +224,76 @@ describe('EventParticipationSidebar ticket entry', () => {
     renderWithAttendee('revoked', false);
     expect(screen.getByText('Revoked')).toBeTruthy();
     expect(screen.getByText('Your registration was revoked by an organizer. You cannot apply again for this event.')).toBeTruthy();
+  });
+});
+
+describe('EventParticipationSidebar action hierarchy', () => {
+  const cfpEvent = {
+    ...event,
+    speaker_application_window: { enabled: true, is_open: true, closes_at: '2027-11-25T10:00:00Z' },
+  } as unknown as EventView;
+  const cfpTimeline = eventTimeline(cfpEvent, Date.parse('2027-11-20T00:00:00Z'));
+
+  it('orders register, speaker proposal and calendar from strongest to lightest', () => {
+    const onDownloadIcs = vi.fn();
+    render(
+      <MemoryRouter>
+        <EventParticipationSidebar
+          event={cfpEvent} timeline={cfpTimeline} user={user} locationPathWithSearch="/events/event-1"
+          calendar="add" downloadingIcs={false} canCancel={false} canAttend canSpeak actionBusy={false}
+          attendee={null} speaker={null} lastClosedReg={null}
+          onDownloadIcs={onDownloadIcs} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const register = screen.getByRole('button', { name: 'Apply to attend' });
+    const speakerLink = screen.getByRole('link', { name: 'Submit a speaker proposal' });
+    const calendar = screen.getByRole('button', { name: /Add to calendar/ });
+    expect(register).toHaveClass('bg-action-primary');
+    expect(speakerLink).toHaveAttribute('href', '/events/event-1/apply');
+    expect(speakerLink.className).not.toContain('bg-action-primary');
+    expect(screen.getByText('Proposals close November 25, 2027 at 5:00 PM')).toBeInTheDocument();
+    expect(calendar).toHaveAttribute('data-slot', 'calendar-action');
+    // DOM order follows the visual hierarchy.
+    expect(register.compareDocumentPosition(speakerLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(speakerLink.compareDocumentPosition(calendar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    calendar.click();
+    expect(onDownloadIcs).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends a guest to sign in before the speaker proposal form', () => {
+    render(
+      <MemoryRouter>
+        <EventParticipationSidebar
+          event={cfpEvent} timeline={cfpTimeline} user={null} locationPathWithSearch="/events/event-1"
+          calendar={null} downloadingIcs={false} canCancel={false} canAttend={false} canSpeak actionBusy={false}
+          attendee={null} speaker={null} lastClosedReg={null}
+          onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: 'Submit a speaker proposal' })).toHaveAttribute(
+      'href',
+      '/login?next=%2Fevents%2Fevent-1%2Fapply',
+    );
+    expect(screen.queryByRole('link', { name: 'Apply to attend' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /calendar/ })).toBeNull();
+  });
+
+  it('shows no registration or speaker action once the event is over', () => {
+    const ended = eventTimeline(cfpEvent, Date.parse('2027-12-02T00:00:00Z'));
+    render(
+      <MemoryRouter>
+        <EventParticipationSidebar
+          event={cfpEvent} timeline={ended} user={user} locationPathWithSearch="/events/event-1"
+          calendar={null} downloadingIcs={false} canCancel={false} canAttend={false} canSpeak={false} actionBusy={false}
+          attendee={null} speaker={null} lastClosedReg={null}
+          onDownloadIcs={vi.fn()} onOpenApplyModal={vi.fn()} onCancelAttendee={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('heading', { name: 'Event details' })).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Register|speaker proposal/ })).toBeNull();
   });
 });

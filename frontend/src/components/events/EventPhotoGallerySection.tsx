@@ -106,10 +106,14 @@ function EventPhotoGalleryInner({
   const hasPhotosToShow = Boolean(
     gallery && !hiddenOrNotFound && (gallery.total > 0 || (featuredOnly && knownNonEmptyAlbum)),
   );
+  // Report only once the first request has settled, so the parent can tell "still loading" from
+  // "nothing to show". A load error counts as shown: this section renders the error and retry.
+  const settled = !(loading && !gallery) || hiddenOrNotFound;
+  const showsContent = hasPhotosToShow || (Boolean(error) && !hiddenOrNotFound);
 
   useEffect(() => {
-    onAvailabilityChange?.(hasPhotosToShow);
-  }, [hasPhotosToShow, onAvailabilityChange]);
+    if (settled) onAvailabilityChange?.(showsContent);
+  }, [settled, showsContent, onAvailabilityChange]);
 
   const handleShareAlbum = async () => {
     const url = `${window.location.origin}${window.location.pathname}#photos`;
@@ -150,13 +154,13 @@ function EventPhotoGalleryInner({
       <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
         <div className="ui-flex ui-flex-col ui-gap-1 min-w-0">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            <h3
+            <h4
               id="after-event-photos-heading"
               className="ui-m-0 ui-flex ui-items-center ui-gap-2 text-base font-semibold text-text-strong"
             >
               <Camera size={16} aria-hidden="true" />
               Event photos
-            </h3>
+            </h4>
             {gallery ? (
               <Badge tone="neutral">
                 {gallery.total} {gallery.total === 1 ? 'photo' : 'photos'}

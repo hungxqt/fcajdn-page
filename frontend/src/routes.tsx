@@ -255,6 +255,7 @@ export const pageRoutes: RouteObject[] = [
       { path: '/members/:memberId', element: <MemberProfilePage /> },
       { path: '/impact', element: <CommunityImpactPage /> },
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
+      { path: '/certificates', element: <CertificateVerifyPage /> },
       { path: '/certificates/:certificateCode', element: <CertificateVerifyPage /> },
       { path: '/unsubscribe', element: <UnsubscribePage /> },
       { path: '/rsvp/reconfirm', element: <RsvpReconfirmPage /> },

@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Calendar } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { Card } from '../ui/Card';
 import { downloadSessionIcs } from '../../lib/calendarIcs';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatEventTime } from '../../lib/eventFormat';
+import { formatClockTime } from '../../lib/eventFormat';
 import type { AgendaItemView, ListResponse, PublicProgramItemView } from '../../types/api';
 
 interface AgendaListProps {
@@ -15,6 +14,8 @@ interface AgendaListProps {
   loading: boolean;
   error: string | null;
   onRetry: () => void;
+  /** Offer per-talk calendar files (only useful before the event starts). */
+  allowCalendarExport?: boolean;
 }
 
 interface AgendaEntry {
@@ -56,6 +57,7 @@ export function AgendaList({
   loading,
   error,
   onRetry,
+  allowCalendarExport = true,
 }: AgendaListProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -113,28 +115,28 @@ export function AgendaList({
   }
 
   return (
-    <Card>
-      {downloadError ? <Alert tone="destructive" className="mb-4">{downloadError}</Alert> : null}
-      <ol className="ui-m-0 list-none divide-y divide-border-hairline p-0" data-slot="agenda-list">
+    <div className="ui-flex ui-flex-col ui-gap-3">
+      {downloadError ? <Alert tone="destructive">{downloadError}</Alert> : null}
+      <ol className="ui-m-0 list-none divide-y divide-border-hairline border-0 border-y border-solid border-border-hairline p-0" data-slot="agenda-list">
         {mergeAgenda(program?.data ?? [], agendaItems).map((entry) => {
-          const canExportSession = Boolean(eventId && entry.submissionId && entry.startsAt && entry.endsAt);
+          const canExportSession = Boolean(allowCalendarExport && eventId && entry.submissionId && entry.startsAt && entry.endsAt);
           return (
             <li
               key={entry.key}
-              className="grid grid-cols-1 ui-items-center gap-2 py-4 first:pt-0 last:pb-0 sm:grid-cols-[var(--spacing-ext-220)_minmax(0,1fr)_auto] sm:gap-6"
+              className="grid grid-cols-1 ui-items-center gap-2 py-4 sm:grid-cols-[var(--spacing-ext-188)_minmax(0,1fr)_auto] sm:gap-6"
               data-slot="agenda-row"
             >
-              <span className="font-mono text-base font-semibold tabular-nums text-text-strong">
+              <span className="text-sm font-semibold tabular-nums text-text-strong">
                 {entry.startsAt && entry.endsAt ? (
                   <>
-                    {formatEventTime(entry.startsAt)}
-                    <span className="text-text-muted"> – {formatEventTime(entry.endsAt)}</span>
+                    {formatClockTime(entry.startsAt)}
+                    <span className="text-text-muted"> – {formatClockTime(entry.endsAt)}</span>
                   </>
                 ) : (
                   <span className="text-text-muted">TBA</span>
                 )}
               </span>
-              <h3 className="ui-m-0 break-words text-lg font-semibold leading-heading tracking-heading text-text-strong">
+              <h3 className="ui-m-0 break-words text-base font-semibold leading-heading text-text-strong">
                 {entry.title}
               </h3>
               {canExportSession ? (
@@ -156,6 +158,6 @@ export function AgendaList({
           );
         })}
       </ol>
-    </Card>
+    </div>
   );
 }

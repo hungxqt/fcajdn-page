@@ -40,6 +40,7 @@ import {
   type ScheduleField,
   type ScheduleInstants,
 } from "./eventFormSchedule";
+import { changedEventFields } from "./eventFormPatch";
 
 const endDurations = [
   [60, "1 h"],
@@ -188,6 +189,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
   const [qaEnabled, setQaEnabled] = useState(true);
   const [qaRequireCheckIn, setQaRequireCheckIn] = useState(false);
   const [networkingDirectoryEnabled, setNetworkingDirectoryEnabled] = useState(true);
+  const [liveEngagementEnabled, setLiveEngagementEnabled] = useState(true);
   const [rsvpReconfirmationEnabled, setRsvpReconfirmationEnabled] = useState(true);
   const [rsvpReconfirmationLeadHours, setRsvpReconfirmationLeadHours] = useState("48");
   const [rsvpReconfirmationAutoReleaseEnabled, setRsvpReconfirmationAutoReleaseEnabled] =
@@ -246,6 +248,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
     qaEnabled,
     qaRequireCheckIn,
     networkingDirectoryEnabled,
+    liveEngagementEnabled,
     rsvpReconfirmationEnabled,
     rsvpReconfirmationLeadHours,
     rsvpReconfirmationAutoReleaseEnabled,
@@ -278,6 +281,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
           qaEnabled: true,
           qaRequireCheckIn: false,
           networkingDirectoryEnabled: true,
+          liveEngagementEnabled: true,
           rsvpReconfirmationEnabled: true,
           rsvpReconfirmationLeadHours: "48",
           rsvpReconfirmationAutoReleaseEnabled: false,
@@ -351,12 +355,15 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
     setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : "");
     const loadedSeriesId = ev.series?.id ?? "";
     const loadedTagsRaw = (ev.topic_tags ?? []).join(", ");
-    const loadedQaEnabled = ev.qa_enabled ?? true;
-    const loadedQaRequireCheckIn = ev.qa_require_check_in ?? false;
-    const loadedDirectoryEnabled = ev.networking_directory_enabled ?? true;
-    const loadedReconfirmEnabled = ev.rsvp_reconfirmation_enabled ?? true;
-    const loadedLeadHours = String(ev.rsvp_reconfirmation_lead_hours ?? 48);
-    const loadedAutoRelease = ev.rsvp_reconfirmation_auto_release_enabled ?? false;
+    // The API always returns every flag; read the saved values instead of defaulting a missing
+    // one to "on", which would silently re-enable a feature an organizer turned off.
+    const loadedQaEnabled = ev.qa_enabled;
+    const loadedQaRequireCheckIn = ev.qa_require_check_in;
+    const loadedDirectoryEnabled = ev.networking_directory_enabled;
+    const loadedLiveEngagementEnabled = ev.live_engagement_enabled;
+    const loadedReconfirmEnabled = ev.rsvp_reconfirmation_enabled;
+    const loadedLeadHours = String(ev.rsvp_reconfirmation_lead_hours);
+    const loadedAutoRelease = ev.rsvp_reconfirmation_auto_release_enabled;
     const loadedDeadlineHours =
       ev.rsvp_reconfirmation_deadline_hours != null
         ? String(ev.rsvp_reconfirmation_deadline_hours)
@@ -366,6 +373,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
     setQaEnabled(loadedQaEnabled);
     setQaRequireCheckIn(loadedQaRequireCheckIn);
     setNetworkingDirectoryEnabled(loadedDirectoryEnabled);
+    setLiveEngagementEnabled(loadedLiveEngagementEnabled);
     setRsvpReconfirmationEnabled(loadedReconfirmEnabled);
     setRsvpReconfirmationLeadHours(loadedLeadHours);
     setRsvpReconfirmationAutoReleaseEnabled(loadedAutoRelease);
@@ -401,6 +409,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
         qaEnabled: loadedQaEnabled,
         qaRequireCheckIn: loadedQaRequireCheckIn,
         networkingDirectoryEnabled: loadedDirectoryEnabled,
+        liveEngagementEnabled: loadedLiveEngagementEnabled,
         rsvpReconfirmationEnabled: loadedReconfirmEnabled,
         rsvpReconfirmationLeadHours: loadedLeadHours,
         rsvpReconfirmationAutoReleaseEnabled: loadedAutoRelease,
@@ -771,6 +780,9 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
     showSubmitErrors(errs, hasOrderErrors);
     if (hasOrderErrors || Object.keys(errs).length > 0 || !startIso || !endIso) return;
 
+    // Edits keep hidden settings as saved: turning speaker proposals off leaves their deadlines and
+    // speaker limit in place for when they are turned back on.
+    const sendSpeakerSettings = speakerApplicationsEnabled || mode === "create";
     const payload: EventMutationPayload = {
       title: cleanTitle,
       description: cleanDesc,
@@ -783,9 +795,13 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
       registration_closes_at: parsedSchedule.registration_closes_at,
       selection_criteria_note: selectionCriteriaNote.trim() || null,
       speaker_applications_enabled: speakerApplicationsEnabled,
-      speaker_application_closes_at: speakerApplicationsEnabled ? parsedSchedule.speaker_application_closes_at : null,
-      speaker_materials_closes_at: speakerApplicationsEnabled ? parsedSchedule.speaker_materials_closes_at : null,
-      max_speakers: speakerApplicationsEnabled ? maxSpeakersNum : null,
+      ...(sendSpeakerSettings
+        ? {
+            speaker_application_closes_at: speakerApplicationsEnabled ? parsedSchedule.speaker_application_closes_at : null,
+            speaker_materials_closes_at: speakerApplicationsEnabled ? parsedSchedule.speaker_materials_closes_at : null,
+            max_speakers: speakerApplicationsEnabled ? maxSpeakersNum : null,
+          }
+        : {}),
       series_id: seriesId || null,
       topic_tags: Array.from(
         new Set(
@@ -796,8 +812,10 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
         ),
       ),
       qa_enabled: qaEnabled,
-      qa_require_check_in: qaEnabled ? qaRequireCheckIn : false,
+      // Kept while Q&A is off, so turning Q&A back on restores the organizer's check-in rule.
+      qa_require_check_in: qaRequireCheckIn,
       networking_directory_enabled: networkingDirectoryEnabled,
+      live_engagement_enabled: liveEngagementEnabled,
       ...(reconfirmationPolicyLocked
         ? {}
         : {
@@ -835,7 +853,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
               `/api/v1/admin/events/${encodeURIComponent(eventId!)}`,
               {
                 method: "PATCH",
-                body: payload,
+                body: originalEvent ? changedEventFields(payload, originalEvent) : payload,
               },
             );
       if (!activeForm.current) return;
@@ -870,6 +888,8 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
 
   const backHref =
     mode === "edit" && eventId ? `/admin/events/${eventId}` : "/admin/events";
+  // The API accepts edits to draft and published events only (`invalid_state_transition`).
+  const editLocked = mode === "edit" && (originalEvent?.status === "completed" || originalEvent?.status === "cancelled");
 
   return (
     <AdminPage>
@@ -895,6 +915,13 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
         }}
       />
       {syncError ? <Alert tone="destructive" title="Could not sync event">{syncError}</Alert> : null}
+
+      {editLocked ? (
+        <Alert tone="info" title={originalEvent?.status === "completed" ? "This event is completed" : "This event is canceled"}>
+          Its details and feature switches can no longer be changed. Recap, recording, photos and
+          resources stay editable from the event page.
+        </Alert>
+      ) : null}
 
       {mode === "edit" && originalEvent ? (
         <EventBannerManager
@@ -1160,7 +1187,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
 
           <OptionalEventFields
             title="Participation options"
-            summary="Q&A, networking and RSVP reconfirmation"
+            summary="Q&A, live reactions, networking and RSVP reconfirmation"
             hasValue={false}
             error={participationError}
           >
@@ -1188,6 +1215,16 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
                     Require event check-in before posting Q&amp;A questions
                   </label>
                 ) : null}
+                <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
+                  <input
+                    type="checkbox"
+                    data-slot="checkbox"
+                    className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
+                    checked={liveEngagementEnabled}
+                    onChange={(e) => setLiveEngagementEnabled(e.target.checked)}
+                  />
+                  Enable live reactions and presence
+                </label>
                 <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
                   <input
                     type="checkbox"
@@ -1432,7 +1469,7 @@ function AdminEventForm({ mode, eventId }: { mode: "create" | "edit"; eventId?: 
             <Button asChild variant="secondary" size="lg">
               <Link to={backHref}>Cancel</Link>
             </Button>
-            <Button type="submit" size="lg" loading={submitting}>
+            <Button type="submit" size="lg" loading={submitting} disabled={editLocked}>
               {mode === "create" ? "Create event draft" : "Save changes"}
             </Button>
           </div>

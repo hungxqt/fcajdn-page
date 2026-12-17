@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::EntityTrait;
 use uuid::Uuid;
@@ -28,6 +29,25 @@ use crate::{
 
 const DEFAULT_REACTION_WINDOW_SECS: i64 = 3_600;
 const RECENT_REACTIONS_LIMIT: i64 = 20;
+
+/// New reactions and presence heartbeats need the organizer switch and the live window
+/// (check-in opening to the end). Existing rows stay; turning the switch back on reuses them.
+fn ensure_live_engagement_open(event: &events::Model) -> Result<(), AppError> {
+    match event.status_enum()? {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForRegistration {
+                reason: "cancelled",
+            })
+        }
+        EventStatus::Completed => return Err(AppError::LiveInteractionClosed { reason: "ended" }),
+        EventStatus::Published => {}
+    }
+    if !event.live_engagement_enabled {
+        return Err(AppError::LiveEngagementDisabled);
+    }
+    event.ensure_live_interaction_open(Utc::now())
+}
 
 async fn load_non_draft_or_admin_event(
     ctx: &AppContext,
@@ -114,15 +134,7 @@ pub async fn post_reaction(
     let event = events::Model::find_by_pid(&ctx.db, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    match event.status_enum()? {
-        EventStatus::Draft => return Err(AppError::NotFound),
-        EventStatus::Cancelled => {
-            return Err(AppError::EventNotOpenForRegistration {
-                reason: "cancelled",
-            })
-        }
-        EventStatus::Published | EventStatus::Completed => {}
-    }
+    ensure_live_engagement_open(&event)?;
 
     let user = users::Entity::find_by_id(actor.id)
         .one(&ctx.db)
@@ -186,9 +198,7 @@ pub async fn heartbeat_presence(
     let event = events::Model::find_by_pid(&ctx.db, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    if event.status_enum()? == EventStatus::Draft && actor.role != Role::Admin {
-        return Err(AppError::NotFound);
-    }
+    ensure_live_engagement_open(&event)?;
 
     event_presence::Model::upsert_heartbeat(
         &ctx.db,
