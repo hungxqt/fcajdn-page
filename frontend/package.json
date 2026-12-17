@@ -8,6 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
+    "tokens": "node scripts/build-tokens.ts",
+    "tokens:check": "node scripts/build-tokens.ts --check",
     "test:e2e": "playwright test",
     "preview": "vite preview",
     "visual": "playwright test -c visual/playwright.config.ts",

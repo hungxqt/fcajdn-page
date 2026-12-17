@@ -9,6 +9,7 @@ import '@fontsource/geist-mono/400.css';
 import '@fontsource/geist-mono/500.css';
 import '@fontsource/geist-mono/600.css';
 import './styles/tokens.css';
+import './styles/themes.generated.css';
 import './styles/tailwind.css';
 import './styles/global.css';
 import './styles/feedback.css';

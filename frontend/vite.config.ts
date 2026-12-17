@@ -70,6 +70,9 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       allowedHosts: collectAllowedHosts(env),
+      // Vitest only: the token staleness test reads docs/UI_DESIGN/tokens.json (outside the
+      // frontend root). The dev server keeps Vite's default allow-list.
+      ...(mode === 'test' ? { fs: { allow: ['.', '../docs/UI_DESIGN'] } } : {}),
       proxy: {
         '/api/v1/events/stream': {
           target: 'http://localhost:5150',
@@ -112,6 +115,9 @@ export default defineConfig(({ mode }) => {
       setupFiles: ['./src/test/setup.ts'],
       maxWorkers: 4,
       testTimeout: 30_000,
+      // Token tests (src/styles/tokens) compare generated files as `?raw` text; without
+      // this Vitest returns CSS `?raw` imports as empty strings.
+      css: { include: [/\.css\?raw$/] },
     },
   };
 });

@@ -1,6 +1,8 @@
 /*
- * Tailwind v4 theme generated from docs/UI_DESIGN/tokens.json with:
- * ui tokens compile docs/UI_DESIGN/tokens.json --target tailwind
+ * Tailwind v4 theme built from docs/UI_DESIGN/tokens.json. The color and shadow
+ * lines between the theme-tokens markers are generated (Light values) by
+ * `npm run tokens` (frontend/scripts/build-tokens.ts); edit tokens.json, not them.
+ * Per-theme values live in themes.generated.css.
  *
  * Preflight is intentionally omitted during the legacy migration. Existing
  * unlayered styles load after this file and keep their current precedence.
@@ -12,6 +14,7 @@
 @import "tw-animate-css";
 
 @theme {
+  /* @generated theme-tokens:start */
   --color-surface-base: #ffffff;
   --color-surface-muted: #f5f5f5;
   --color-surface-hover: #ebebeb;
@@ -32,6 +35,7 @@
   --color-status-error-text: #c10007;
   --color-status-error-hover: #9f0712;
   --color-status-error-surface: #fef2f2;
+  --color-status-error-border: #fecaca;
   --color-status-success-text: #008236;
   --color-status-success-surface: #f0fdf4;
   --color-status-success-border: #b9f8cf;
@@ -63,6 +67,16 @@
   --color-glass-dark-fallback: #0a0a0a;
   --color-glass-dark-border: rgba(255, 255, 255, 0.12);
   --color-glass-dark-text: #ffffff;
+  --color-chart-series-2: #0f766e;
+  --color-paper-qr-foreground: #000000;
+  --color-paper-qr-background: #ffffff;
+  --shadow-ring: inset 0 0 0 1px #d4d4d4;
+  --shadow-ring-error: inset 0 0 0 1px #fb2c36;
+  --shadow-focus: 0 0 0 2px #000000;
+  --shadow-focus-inverse: 0 0 0 2px #ffffff;
+  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.12);
+  /* @generated theme-tokens:end */
   --font-family: Geist;
   --typography-display-xl-font-family: Geist;
   --typography-display-xl-font-size: 72px;
@@ -127,12 +141,6 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 9999px;
-  --shadow-ring: inset 0 0 0 1px #d4d4d4;
-  --shadow-ring-error: inset 0 0 0 1px #fb2c36;
-  --shadow-focus: 0 0 0 2px #000000;
-  --shadow-focus-inverse: 0 0 0 2px #ffffff;
-  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0, 0, 0, 0.06);
-  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.12);
   --motion-instant: 150ms;
   --blur-sm: 4px;
   --blur-md: 8px;
@@ -180,8 +188,9 @@
   --duration-instant: var(--motion-instant);
 }
 
-:root {
-  /* shadcn semantic aliases; values remain owned by the FCAJ token set. */
+:root, .theme-paper, .theme-stage {
+  /* shadcn semantic aliases; values remain owned by the FCAJ token set.
+     Redeclared on the paper and stage scopes so they resolve to Light there. */
   --background: var(--color-surface-base);
   --foreground: var(--color-text-default);
   --card: var(--color-surface-base);
