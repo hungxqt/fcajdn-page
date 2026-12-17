@@ -7,7 +7,16 @@ import type { RegistrationWindowView } from "./RegistrationWindowView";
 import type { SpeakerApplicationWindowView } from "./SpeakerApplicationWindowView";
 import type { ViewerView } from "./ViewerView";
 
-export type EventView = { id: string, title: string, description: string, selection_criteria_note: string | null, status: 'draft' | 'published' | 'cancelled' | 'completed', starts_at: string, ends_at: string, timezone: string, location: LocationView, capacity: number, registered_count: number | null, seats_remaining: number | null, registration_opens_at: string | null, registration_closes_at: string | null, registration_window: RegistrationWindowView, speaker_application_window: SpeakerApplicationWindowView, speaker_materials_closes_at: string | null, max_speakers: number | null, approved_speaker_count: number, banner_version: string, banner: EventBannerView | null, published_at: string | null, cancelled_at: string | null, cancellation_reason: string | null, has_recap: boolean, has_recording: boolean, recap_markdown: string | null, recording_url: string | null, series: EventSeriesSummaryView | null, topic_tags: Array<string>, qa_enabled: boolean, qa_require_check_in: boolean, networking_directory_enabled: boolean, 
+export type EventView = { id: string, title: string, description: string, selection_criteria_note: string | null, status: 'draft' | 'published' | 'cancelled' | 'completed', starts_at: string, ends_at: string, timezone: string, location: LocationView, capacity: number, 
+/**
+ * Confirmed attendees. Admins only (`INV-10`); `null` for everyone else.
+ */
+registered_count: number | null, 
+/**
+ * Capacity minus confirmed attendees, never below 0. Admins always; everyone else while a
+ * published event has not reached its registration deadline or start, `null` afterwards.
+ */
+seats_remaining: number | null, registration_opens_at: string | null, registration_closes_at: string | null, registration_window: RegistrationWindowView, speaker_application_window: SpeakerApplicationWindowView, speaker_materials_closes_at: string | null, max_speakers: number | null, approved_speaker_count: number, banner_version: string, banner: EventBannerView | null, published_at: string | null, cancelled_at: string | null, cancellation_reason: string | null, has_recap: boolean, has_recording: boolean, recap_markdown: string | null, recording_url: string | null, series: EventSeriesSummaryView | null, topic_tags: Array<string>, qa_enabled: boolean, qa_require_check_in: boolean, networking_directory_enabled: boolean, 
 /**
  * Live reactions and presence during the live window (organizer switch).
  */

@@ -42,14 +42,14 @@ afterEach(() => {
 
 describe('EventActionCard', () => {
   it('lists date, Vietnam time with its offset, venue, capacity and the deadline without boxed times', () => {
-    renderCard(makeEvent({ type: 'in_person', venue_name: 'Hall A', venue_address: '1 Bach Dang, Da Nang', online_url: null }));
+    renderCard(makeEvent({ type: 'in_person', venue_name: 'Hall A', venue_address: '1 Bach Dang, Da Nang', online_url: null }, { seats_remaining: 75 }));
     const card = document.querySelector('[data-slot="event-action-card"]') as HTMLElement;
     expect(within(card).getByRole('heading', { name: 'Event registration' })).toBeInTheDocument();
     expect(within(card).getByText('Saturday, December 11, 2027')).toBeInTheDocument();
     expect(within(card).getByText('9:00 AM – 1:00 PM (GMT+7)')).toBeInTheDocument();
     expect(within(card).getByText('Hall A')).toBeInTheDocument();
     expect(within(card).getByText('1 Bach Dang, Da Nang')).toBeInTheDocument();
-    expect(within(card).getByText('Event capacity')).toBeInTheDocument();
+    expect(within(card).getByText('Spots remaining').nextElementSibling).toHaveTextContent('75');
     expect(within(card).getByText('Registration closes December 10, 2027 at 5:00 PM')).toBeInTheDocument();
     expect(card.querySelector('.event-time-range')).toBeNull();
     expect(card.querySelector('.font-mono')).toBeNull();
@@ -119,7 +119,34 @@ describe('EventActionCard', () => {
     expect(within(card).getByText('14 - 16 Nguyen Huu Thong')).toBeInTheDocument();
     expect(within(card).queryByRole('link', { name: /on map/ })).toBeNull();
     expect(within(card).queryByRole('button', { name: 'Copy address' })).toBeNull();
-    expect(within(card).queryByText(/Registration closes|Event capacity/)).toBeNull();
+    expect(within(card).queryByText(/Registration closes|Spots remaining|Fully booked/)).toBeNull();
+  });
+
+  it('shows spots remaining only while registration has not closed', () => {
+    const online = { type: 'online' as const, venue_name: null, venue_address: null, online_url: null };
+    const open = renderCard(makeEvent(online, { seats_remaining: 12 }));
+    expect(screen.getByText('Spots remaining').nextElementSibling).toHaveTextContent('12');
+    open.unmount();
+
+    // The deadline has passed: no count that could suggest a seat is still on offer.
+    const closed = renderCard(makeEvent(online, { seats_remaining: 12 }), Date.parse('2027-12-10T12:00:00Z'));
+    expect(screen.queryByText(/Spots remaining|Fully booked/)).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    closed.unmount();
+
+    // No seat data from the backend: the row is left out instead of showing an empty one.
+    const none = renderCard(makeEvent(online));
+    expect(screen.queryByText(/Spots remaining|Fully booked/)).toBeNull();
+    none.unmount();
+
+    // Admins keep their numbers after the deadline, until the event starts.
+    const admin = makeEvent(online, { registered_count: 80, seats_remaining: 40 });
+    const adminClosed = renderCard(admin, Date.parse('2027-12-10T12:00:00Z'));
+    expect(screen.getByText('Confirmed attendees')).toBeInTheDocument();
+    expect(screen.getByText('Spots remaining').nextElementSibling).toHaveTextContent('40');
+    adminClosed.unmount();
+    renderCard(admin, Date.parse('2027-12-11T03:00:00Z'));
+    expect(screen.queryByText(/Spots remaining|Confirmed attendees/)).toBeNull();
   });
 
   it('states when registration opens before it is open', () => {

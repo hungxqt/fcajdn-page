@@ -120,13 +120,19 @@ interface EventActionCardProps {
 }
 
 /**
- * Event details in the sidebar: format, date, time and zone, location, capacity and the
- * registration deadline, then the actions. Rows that no longer apply after the start drop out.
+ * Event details in the sidebar: format, date, time and zone, location, spots remaining and the
+ * registration deadline, then the actions. Rows that no longer apply drop out.
  */
 export function EventActionCard({ event, timeline, children }: EventActionCardProps) {
   const schedule = formatEventSchedule(event.starts_at, event.ends_at);
   const finished = timeline.ended || timeline.phase === 'cancelled';
   const beforeStart = timeline.phase === 'upcoming' || timeline.phase === 'draft';
+  // Public viewers see spots only while registration has not closed (the backend sends them under
+  // the same rule), so a count never suggests a seat is still on offer. Admins keep their numbers
+  // until the start.
+  const adminNumbers = typeof event.registered_count === 'number';
+  const showSeats = typeof event.seats_remaining === 'number'
+    && (adminNumbers ? beforeStart : timeline.phase === 'upcoming' && timeline.registration !== 'closed');
   const { location } = event;
   const venue = ticketVenue(location);
   const usesVenue = location.type !== 'online';
@@ -190,8 +196,8 @@ export function EventActionCard({ event, timeline, children }: EventActionCardPr
           </DetailRow>
         ) : null}
 
-        {beforeStart ? (
-          <DetailRow icon={Users} term="Capacity">
+        {showSeats ? (
+          <DetailRow icon={Users} term="Availability">
             <CapacityMeter event={event} />
           </DetailRow>
         ) : null}

@@ -259,7 +259,8 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
         assert_eq!(body["event"]["title"], "Rust meetup");
         assert_eq!(body["event"]["status"], "published");
 
-        // API-15 still shows registered_count = 0, seats_remaining = 5, viewer pending.
+        // API-15: the pending application holds no seat, so all 5 seats are still left; the count
+        // itself stays admin-only.
         let ev_resp = request
             .get(&format!("/api/v1/events/{event}"))
             .with_session(&token)
@@ -267,7 +268,7 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
         assert_eq!(ev_resp.status_code(), 200);
         let ev_body = json_body(&ev_resp.text());
         assert!(ev_body["registered_count"].is_null());
-        assert!(ev_body["seats_remaining"].is_null());
+        assert_eq!(ev_body["seats_remaining"], 5);
         assert_eq!(ev_body["viewer"]["participation"]["status"], "pending");
         assert_eq!(ev_body["viewer"]["participation"]["registration_id"], id);
 
