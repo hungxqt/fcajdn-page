@@ -60,6 +60,7 @@ pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
 
 pub mod admin_analytics;
+mod admin_event_overlap;
 pub mod analytics_and_engagement;
 pub mod announcements;
 pub mod attribution;

@@ -3,6 +3,7 @@
 pub mod cohorts;
 pub mod csv_export;
 pub mod domains;
+pub mod event_overlap;
 pub mod organizer;
 pub mod public_impact;
 
