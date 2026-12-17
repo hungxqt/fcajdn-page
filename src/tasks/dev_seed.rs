@@ -1,7 +1,10 @@
 use loco_rs::prelude::*;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, Statement};
+use sea_orm::{
+    AccessMode, ConnectionTrait, DatabaseTransaction, DbBackend, IsolationLevel, Statement,
+    TransactionTrait,
+};
 
-use super::seed_d01_d02_app::settings::normalize_origin;
+use super::dev_seed_app::settings::{normalize_origin, AppSettings};
 
 pub(super) const DEV_ORIGIN: &str = "https://dev-page.awsfcaj.tech";
 
@@ -25,7 +28,7 @@ impl Mode {
                 "confirm:dev-page" if !confirm => confirm = true,
                 _ => {
                     return Err(Error::string(
-                        "seed_d01_d02 guard refused: invalid or duplicate arguments",
+                        "Dev seed guard refused: invalid or duplicate arguments",
                     ))
                 }
             }
@@ -35,7 +38,7 @@ impl Mode {
             (None | Some(true), true, false) => Ok(Self::Verify),
             (Some(false), false, true) => Ok(Self::Apply),
             _ => Err(Error::string(
-                "seed_d01_d02 guard refused: conflicting arguments or missing apply confirmation",
+                "Dev seed guard refused: conflicting arguments or missing apply confirmation",
             )),
         }
     }
@@ -52,7 +55,7 @@ impl Mode {
 pub(super) fn check_marker(marker: Option<&str>) -> Result<()> {
     if marker != Some("true") {
         return Err(Error::string(
-            "seed_d01_d02 guard refused: Dev Compose marker must be true",
+            "Dev seed guard refused: Dev Compose marker must be true",
         ));
     }
     Ok(())
@@ -66,7 +69,7 @@ pub(super) fn check_origins(host: &str, frontend: &str) -> Result<()> {
             || normalize_origin(origin).as_deref() != Some(DEV_ORIGIN)
         {
             return Err(Error::string(&format!(
-                "seed_d01_d02 guard refused: effective {label} must match the Dev origin"
+                "Dev seed guard refused: effective {label} must match the Dev origin"
             )));
         }
     }
@@ -81,7 +84,7 @@ pub(super) async fn check_database(tx: &DatabaseTransaction) -> Result<()> {
         ))
         .await
         .map_err(|_| {
-            Error::string("seed_d01_d02 guard refused: could not identify the connected database")
+            Error::string("Dev seed guard refused: could not identify the connected database")
         })?;
     let name = row.and_then(|row| row.try_get::<String>("", "database_name").ok());
     check_database_name(name.as_deref())
@@ -90,10 +93,46 @@ pub(super) async fn check_database(tx: &DatabaseTransaction) -> Result<()> {
 fn check_database_name(name: Option<&str>) -> Result<()> {
     if name != Some("event_platform_dev") {
         return Err(Error::string(
-            "seed_d01_d02 guard refused: connected database must be event_platform_dev",
+            "Dev seed guard refused: connected database must be event_platform_dev",
         ));
     }
     Ok(())
+}
+
+/// Require an explicit Compose opt-in and verify the connected database inside
+/// the same transaction that will inspect or install the fixture.
+pub(super) async fn begin(
+    ctx: &AppContext,
+    vars: &task::Vars,
+    marker_name: &'static str,
+) -> Result<(Mode, DatabaseTransaction)> {
+    let mode = Mode::parse(vars)?;
+    let marker = std::env::var(marker_name).ok();
+    check_marker(marker.as_deref())?;
+    let settings = AppSettings::get(ctx).map_err(|_| {
+        Error::string("Dev seed guard refused: could not read effective frontend origin")
+    })?;
+    check_origins(&ctx.config.server.host, &settings.frontend_url)?;
+
+    let access_mode = if mode == Mode::Apply {
+        AccessMode::ReadWrite
+    } else {
+        AccessMode::ReadOnly
+    };
+    // Apply uses READ COMMITTED: after waiting for the transaction lock, the next
+    // statement must see the previous installer commit. Verify uses one snapshot.
+    let isolation = if mode == Mode::Apply {
+        IsolationLevel::ReadCommitted
+    } else {
+        IsolationLevel::RepeatableRead
+    };
+    let tx = ctx
+        .db
+        .begin_with_config(Some(isolation), Some(access_mode))
+        .await
+        .map_err(|_| Error::string("Dev seed could not start a database transaction"))?;
+    check_database(&tx).await?;
+    Ok((mode, tx))
 }
 
 #[cfg(test)]
