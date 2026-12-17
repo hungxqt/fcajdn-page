@@ -1,12 +1,14 @@
 import { profileLinkForReview, type ProfilePlatform } from '../../lib/profileLinks';
 import { ExternalLink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Card';
 import { FacebookIcon, LinkedInIcon } from '../ui/BrandIcons';
 import { Modal } from '../ui/Modal';
 import { ApplicantAttendanceBadge } from './ApplicantAttendanceBadge';
 import { cloudExperienceLabel, occupationLabel } from './applicantProfileLabels';
+import { useSafeAuthUser } from './useSafeAuthUser';
 import type { AdminRegistrationApplicantView, AdminRegistrationView } from '../../types/api';
 
 function ProfileRow({ label, children }: { label: string; children: ReactNode }) {
@@ -47,6 +49,7 @@ function ProfileLink({ platform, value, invalid: flagged, label, icon }: {
 /** Applicant name that opens a dialog with the full applicant profile, keeping the review table compact. */
 export function ApplicantProfileDialog({ applicant, attendance, compact }: { applicant: AdminRegistrationApplicantView; attendance?: AdminRegistrationView['applicant_attendance']; compact?: boolean }) {
   const [open, setOpen] = useState(false);
+  const user = useSafeAuthUser();
   return (
     <>
       <button
@@ -65,7 +68,21 @@ export function ApplicantProfileDialog({ applicant, attendance, compact }: { app
         open={open}
         title="Applicant profile"
         onClose={() => setOpen(false)}
-        footer={<Button type="button" variant="secondary" onClick={() => setOpen(false)}>Close</Button>}
+        footer={(
+          <>
+            {user?.role === 'admin' ? (
+              <Button asChild variant="outline">
+                <Link
+                  to={`/admin/users/${encodeURIComponent(applicant.id)}`}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  View user profile
+                </Link>
+              </Button>
+            ) : null}
+            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Close</Button>
+          </>
+        )}
       >
         <div className="ui-flex ui-flex-col ui-gap-4" onClick={(event) => event.stopPropagation()}>
           <div className="rounded-lg bg-surface-subtle px-4 py-3">
