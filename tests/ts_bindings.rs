@@ -36,7 +36,7 @@ use event_platform::{
             AdminUserDetailView, AdminUserView, AdminVerifyAccountView,
             ApplicantAttendanceBriefView, EmailOwnershipPolicyAuditView,
             UserAttendanceEventBriefView, UserAttendanceHistoryItemView, UserAttendanceSummaryView,
-            VerificationAuditView,
+            UserRegistrationHistoryItemView, VerificationAuditView,
         },
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
@@ -296,6 +296,7 @@ fn export_bindings() {
     export_type::<ApplicantAttendanceBriefView>(&cfg, &mut expected_files);
     export_type::<UserAttendanceEventBriefView>(&cfg, &mut expected_files);
     export_type::<UserAttendanceHistoryItemView>(&cfg, &mut expected_files);
+    export_type::<UserRegistrationHistoryItemView>(&cfg, &mut expected_files);
     export_type::<VerificationAuditView>(&cfg, &mut expected_files);
     export_type::<AdminUserView>(&cfg, &mut expected_files);
     export_type::<AdminUserDetailView>(&cfg, &mut expected_files);

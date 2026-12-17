@@ -7,6 +7,7 @@ use serde::Deserialize;
 use validator::{Validate, ValidationError};
 
 use crate::{
+    errors::AppError,
     extractors::{
         current_user::RequireAdmin,
         listing::{lenient_u64, PageParams},
@@ -20,13 +21,14 @@ use crate::{
     views::{
         admin::{
             AdminUserDetailView, AdminUserView, AdminVerifyAccountView,
-            UserAttendanceHistoryItemView, VerificationAuditView,
+            UserAttendanceHistoryItemView, UserRegistrationHistoryItemView, VerificationAuditView,
         },
         common::ListResponse,
+        tickets::with_no_store,
     },
 };
 
-const fn default_attendance_page() -> u64 {
+const fn default_history_page() -> u64 {
     1
 }
 
@@ -37,7 +39,7 @@ const fn default_attendance_page_size() -> u64 {
 #[derive(Debug, Deserialize, Validate)]
 pub struct UserAttendanceQuery {
     pub outcome: Option<String>,
-    #[serde(default = "default_attendance_page", deserialize_with = "lenient_u64")]
+    #[serde(default = "default_history_page", deserialize_with = "lenient_u64")]
     #[validate(range(
         min = 1,
         max = 1_000_000,
@@ -50,6 +52,27 @@ pub struct UserAttendanceQuery {
     )]
     #[validate(range(min = 1, max = 100, message = "page_size must be between 1 and 100."))]
     pub page_size: u64,
+}
+
+const fn default_registration_page_size() -> u64 {
+    20
+}
+
+#[derive(Debug, Deserialize, Validate)]
+struct UserRegistrationHistoryQuery {
+    #[serde(default = "default_history_page", deserialize_with = "lenient_u64")]
+    #[validate(range(
+        min = 1,
+        max = 1_000_000,
+        message = "page must be between 1 and 1000000."
+    ))]
+    page: u64,
+    #[serde(
+        default = "default_registration_page_size",
+        deserialize_with = "lenient_u64"
+    )]
+    #[validate(range(min = 1, max = 100, message = "page_size must be between 1 and 100."))]
+    page_size: u64,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -179,6 +202,43 @@ async fn attendance(
         ))
 }
 
+/// `GET /api/v1/admin/users/{id}/registrations`.
+#[debug_handler]
+async fn registrations(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(id): Path<String>,
+    query: std::result::Result<ValidQuery<UserRegistrationHistoryQuery>, loco_rs::Error>,
+) -> Result<Response> {
+    let ValidQuery(query) = query.map_err(|err| match &err {
+        loco_rs::Error::CustomError(_, detail)
+            if detail.error.as_deref() == Some("invalid_request") =>
+        {
+            AppError::validation(
+                "query",
+                "invalid_pagination",
+                "Pagination requires a single integer for each parameter.",
+            )
+            .into()
+        }
+        _ => err,
+    })?;
+    let page = admin_users::list_registration_history(
+        &ctx,
+        &admin.actor,
+        &id,
+        &PageParams {
+            page: query.page,
+            page_size: query.page_size,
+        },
+    )
+    .await?;
+    format::json(ListResponse::from_page(
+        page,
+        UserRegistrationHistoryItemView::from_row,
+    ))
+}
+
 /// `POST /api/v1/admin/users/{id}/suspend` (API-45).
 #[debug_handler]
 async fn suspend(
@@ -266,6 +326,10 @@ pub fn routes() -> Routes {
         .add("", get(index))
         .add("/{id}", get(show))
         .add("/{id}/attendance", get(attendance))
+        .add(
+            "/{id}/registrations",
+            get(registrations).layer(axum::middleware::map_response(with_no_store)),
+        )
         .add("/{id}/suspend", post(suspend))
         .add("/{id}/reactivate", post(reactivate))
         .add("/{id}/role", patch(update_role))

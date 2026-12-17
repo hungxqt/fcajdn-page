@@ -79,6 +79,7 @@ pub mod user_notifications;
 pub mod user_oauth_identities;
 pub mod user_passkeys;
 pub mod user_recovery_codes;
+pub mod user_registration_history;
 pub mod user_sessions;
 pub mod user_step_up_proofs;
 pub mod user_totp_credentials;

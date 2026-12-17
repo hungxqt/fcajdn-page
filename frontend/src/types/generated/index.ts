@@ -424,6 +424,7 @@ export type { UserBadgeView } from './UserBadgeView';
 export type { UserEventRecapView } from './UserEventRecapView';
 export type { UserNotificationListResponse } from './UserNotificationListResponse';
 export type { UserNotificationView } from './UserNotificationView';
+export type { UserRegistrationHistoryItemView } from './UserRegistrationHistoryItemView';
 export type { UserView } from './UserView';
 export type { VenueMapZone } from './VenueMapZone';
 export type { VerificationAuditView } from './VerificationAuditView';
