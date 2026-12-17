@@ -649,15 +649,11 @@ describe('Unified Reject & Revoke Lifecycle', () => {
           stalePendingCount={0}
           attendeeSearchInput=""
           attendeeSort="-applied_at"
-          csvInclude="confirmed"
-          exportingCsv={false}
           generalRegisteredCount={2}
           onSearchInputChange={vi.fn()}
           onStatusChange={vi.fn()}
           onToggleStaleOnly={vi.fn()}
           onSortChange={vi.fn()}
-          onCsvIncludeChange={vi.fn()}
-          onExportRosterCsv={vi.fn()}
           onPageChange={vi.fn()}
           onBatchRefresh={vi.fn().mockResolvedValue(undefined)}
         />

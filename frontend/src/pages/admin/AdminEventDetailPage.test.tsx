@@ -616,16 +616,10 @@ describe('AdminEventDetailPage characterization suite', () => {
     expect(screen.queryByRole('link', { name: 'Open registration review queue' })).toBeNull();
     const filters = screen.getByRole('region', { name: 'Filters' });
     const exports = screen.getByRole('region', { name: 'Export roster' });
-    const exportButton = within(exports).getByRole('button', { name: 'Export confirmed roster CSV' });
-    const csvScope = within(exports).getByRole('combobox', { name: 'CSV export scope' });
-    const exportGroup = exportButton.parentElement!;
-    expect(exports).toContainElement(exportGroup);
-    expect(filters).not.toContainElement(csvScope);
-    expect(exportButton).toHaveAccessibleDescription(/table filters, RSVP reconfirmation, and pagination do not affect/i);
-    expect(exportGroup).toHaveClass('ui-flex-wrap', 'ui-items-end');
-    expect(exportGroup).not.toHaveClass('items-end');
-    expect(csvScope.parentElement?.parentElement).toBe(exportGroup);
+    const exportButton = await within(exports).findByRole('button', { name: 'Export filtered CSV (300)' });
+    expect(filters).not.toContainElement(exportButton);
     expect(exportButton).toBeEnabled();
+    expect(exportButton).toHaveAttribute('aria-haspopup', 'dialog');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Agenda' }));
     const agenda = await screen.findByRole('list', { name: 'Agenda items' });

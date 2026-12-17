@@ -62,9 +62,7 @@ export function AdminEventDetailView({
     attendeesError,
     loadAttendees,
     loadEvent,
-    csvInclude,
-    setCsvInclude,
-    exportingCsv,
+    rosterExport,
     submissions,
     setSubPage,
     subsLoading,
@@ -87,7 +85,6 @@ export function AdminEventDetailView({
     busyAction,
     actionError,
     actionSuccess,
-    handleExportRosterCsv,
     handlePublish,
     handleCancelEvent,
     handleDeleteDraft,
@@ -287,8 +284,7 @@ export function AdminEventDetailView({
               stalePendingCount={stalePendingCount}
               attendeeSearchInput={attendeeSearchInput}
               attendeeSort={attendeeSort}
-              csvInclude={csvInclude}
-              exportingCsv={exportingCsv}
+              rosterExport={rosterExport}
               generalRegisteredCount={
                 event.registered_count ?? 0
               }
@@ -316,8 +312,6 @@ export function AdminEventDetailView({
                 setAttendeeSort(sort);
                 setAttendeePage(1);
               }}
-              onCsvIncludeChange={setCsvInclude}
-              onExportRosterCsv={() => void handleExportRosterCsv()}
               onPageChange={setAttendeePage}
               onBatchRefresh={refreshAfterBatchReview}
             />
