@@ -845,7 +845,7 @@ dialog::backdrop {
   background-color: currentColor;
 }
 
-/* Event detail: one column below 1024px with the sidebar right after the overview; two columns
+/* Event detail: one column below 1024px with the sidebar right after the header; two columns
    from 1024px (7/5) and about 65/35 from 1280px. The sidebar sticks only while it fits. */
 .event-detail-layout {
   display: grid;

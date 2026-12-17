@@ -960,8 +960,25 @@ function EventDetail({ eventId }: { eventId?: string }) {
         ) : null}
       </header>
 
-      {/* Before the sidebar in the DOM: phones read the overview, then registration, then the
-          agenda; wide screens place the sidebar in its own column next to everything. */}
+      <EventParticipationSidebar
+        event={event} timeline={timeline} user={user} locationPathWithSearch={eventPath}
+        calendar={calendar} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
+        canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
+        attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg} checkedIn={attendeeCheckedIn}
+        isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
+        reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
+        canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
+        reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
+        actionError={actionError} actionSuccess={actionSuccess}
+        observedAction={observedAction} onActionElement={setInlineAction}
+        onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
+        onCancelAttendee={() => setCancelConfirmOpen(true)}
+        onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
+        onReleaseSeat={() => setReleaseConfirmOpen(true)}
+      />
+
+      {/* After the sidebar in the DOM: phones read the title, then registration (decision first),
+          then the description and the agenda; wide screens give the sidebar its own column. */}
       {!focusedView ? (
         <div className="event-detail-overview event-detail-stack">
           {event.banner ? (
@@ -979,23 +996,6 @@ function EventDetail({ eventId }: { eventId?: string }) {
           </section>
         </div>
       ) : null}
-
-      <EventParticipationSidebar
-        event={event} timeline={timeline} user={user} locationPathWithSearch={eventPath}
-        calendar={calendar} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
-        canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
-        attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg} checkedIn={attendeeCheckedIn}
-        isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
-        reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
-        canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
-        reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
-        actionError={actionError} actionSuccess={actionSuccess}
-        observedAction={observedAction} onActionElement={setInlineAction}
-        onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
-        onCancelAttendee={() => setCancelConfirmOpen(true)}
-        onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
-        onReleaseSeat={() => setReleaseConfirmOpen(true)}
-      />
 
       <div className="event-detail-content event-detail-stack">
         {focusedView ? focusedContent : (
