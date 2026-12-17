@@ -20,6 +20,7 @@ import {
   UserAttendanceHistoryCard,
   UserParticipationSummary,
 } from "../../components/admin/UserParticipationSummary";
+import { UserRegistrationHistoryCard } from "../../components/admin/UserRegistrationHistoryCard";
 import { UserRoleStatusCard } from "../../components/admin/UserRoleStatusCard";
 import { UserVerificationSection } from "../../components/admin/UserVerificationSection";
 import { VerifyAccountModal } from "../../components/admin/VerifyAccountModal";
@@ -590,6 +591,12 @@ export function AdminUserDetailPage() {
       ) : null}
 
       <UserParticipationSummary detail={detail} />
+      {userId && detail.id.toLowerCase() === userId.toLowerCase() ? (
+        <UserRegistrationHistoryCard
+          userId={detail.id}
+          registrationCount={detail.registration_count}
+        />
+      ) : null}
       {userId ? (
         <UserAttendanceHistoryCard userId={userId} detail={detail} />
       ) : null}
