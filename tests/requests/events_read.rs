@@ -337,7 +337,8 @@ async fn event_view_has_the_documented_shape() {
         assert_eq!(body["description"], "Description");
         assert_eq!(body["capacity"], 10);
         assert!(body["registered_count"].is_null());
-        assert!(body["seats_remaining"].is_null());
+        // Seats left are public while registration is open: capacity 10 minus 3 confirmed.
+        assert_eq!(body["seats_remaining"], 7);
         assert_eq!(body["timezone"], "Asia/Ho_Chi_Minh");
         assert_eq!(body["location"]["venue_name"], "Venue");
         assert!(body["location"]["venue_address"].is_null());

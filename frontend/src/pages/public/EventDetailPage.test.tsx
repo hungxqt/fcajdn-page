@@ -730,7 +730,7 @@ describe('EventDetailPage characterization suite', () => {
         location: { type: 'in_person', venue_name: 'Hall A', venue_address: '1 Bach Dang, Da Nang', online_url: null },
         capacity: 120,
         registered_count: null,
-        seats_remaining: null,
+        seats_remaining: 75,
         viewer: null,
       }),
     });
@@ -745,10 +745,10 @@ describe('EventDetailPage characterization suite', () => {
     expect(aside.getByText('1 Bach Dang, Da Nang')).toBeInTheDocument();
     expect(aside.getByRole('link', { name: /View Hall A on map/ })).toHaveAttribute('target', '_blank');
     expect(aside.getByRole('button', { name: 'Copy address' })).toBeInTheDocument();
-    expect(aside.getByText('Event capacity')).toBeInTheDocument();
-    expect(aside.getByText('120')).toBeInTheDocument();
-    expect(aside.queryByText(/Target capacity|Spots remaining|Confirmed attendees/)).toBeNull();
-    expect(aside.queryByRole('progressbar')).toBeNull();
+    // Spots remaining with a bar of the share taken; no capacity, confirmed count or percentage.
+    expect(aside.getByText('Spots remaining').nextElementSibling).toHaveTextContent('75');
+    expect(aside.getByRole('progressbar', { name: 'Spots taken' })).toHaveAttribute('value', '45');
+    expect(aside.queryByText(/Event capacity|Target capacity|Confirmed attendees|%/)).toBeNull();
 
     // One filled action, the speaker proposal as an outline action, the calendar as a quiet one.
     const register = aside.getByRole('link', { name: 'Apply to attend' });
@@ -822,7 +822,7 @@ describe('EventDetailPage characterization suite', () => {
     await waitFor(() => expect(screen.queryByRole('heading', { name: /Live Q&A/ })).toBeNull());
   });
 
-  it('shows admins the confirmed attendees and spots remaining from the admin numbers', async () => {
+  it('shows admins the capacity and confirmed attendees above the shared spots remaining row', async () => {
     mockApi({
       user: makeUser({ role: 'admin' }),
       eventFor: () => makeEvent({
@@ -841,8 +841,10 @@ describe('EventDetailPage characterization suite', () => {
     const aside = within(await screen.findByRole('complementary', { name: 'Event registration' }));
     const capacity = aside.getByText('Confirmed attendees').closest('dl')!;
     expect(within(capacity).getByText('80')).toBeInTheDocument();
-    expect(within(capacity).getByText('Spots remaining').nextElementSibling).toHaveTextContent('40');
-    expect(aside.getByRole('progressbar', { name: '80 of 120 spots confirmed' })).toBeInTheDocument();
+    expect(within(capacity).getByText('120')).toBeInTheDocument();
+    // The same spots remaining row and bar as everyone else.
+    expect(aside.getByText('Spots remaining').nextElementSibling).toHaveTextContent('40');
+    expect(aside.getByRole('progressbar', { name: 'Spots taken' })).toHaveAttribute('aria-valuetext', '80 of 120');
     expect(screen.getByRole('link', { name: 'Manage event' })).toHaveAttribute('href', '/admin/events/ev-1');
   });
 
