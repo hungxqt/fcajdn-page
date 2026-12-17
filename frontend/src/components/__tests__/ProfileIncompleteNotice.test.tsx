@@ -208,13 +208,21 @@ describe('mobile action bar and guest sign-in', () => {
     expect(stickyBar()).toHaveTextContent('Checked in');
   });
 
+  it('offers a profile update when an older response has no field list', async () => {
+    mockUseAuth.mockReturnValue({ user: { ...USER, profile: { complete: false, missing_fields: [] } }, loading: false, isAdmin: false });
+    mockEvent(buildEvent());
+    renderEventPage();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
+    expect(await screen.findByRole('button', { name: 'Update application profile' })).toBeInTheDocument();
+  });
+
   it('3.1 · 3: shows missing profile items when the form opens and restores the draft after the profile detour', async () => {
     const incompleteUser = { ...USER, profile: { complete: false, missing_fields: ['occupation_status', 'linkedin_url', 'facebook_url'] } };
     mockUseAuth.mockReturnValue({ user: incompleteUser, loading: false, isAdmin: false });
     mockEvent(buildEvent());
     const view = renderEventPage();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
-    expect(await screen.findByText(/applicant profile must be completed before registering/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Add or fix the required information in your applicant profile before registering/i)).toBeInTheDocument();
     expect(screen.getByText('LinkedIn link')).toBeInTheDocument();
     expect(screen.getByText('Facebook link')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Reason for attending/i), { target: { value: REASON } });
@@ -226,7 +234,7 @@ describe('mobile action bar and guest sign-in', () => {
     mockUseAuth.mockReturnValue({ user: { ...USER, profile: { complete: true, missing_fields: [] } }, loading: false, isAdmin: false });
     renderEventPage('/events/ev-1?apply=1');
     expect(await screen.findByLabelText(/Reason for attending/i)).toHaveValue(REASON);
-    expect(screen.queryByText(/applicant profile must be completed/i)).toBeNull();
+    expect(screen.queryByText(/Add or fix the required information in your applicant profile/i)).toBeNull();
   });
 });
 
@@ -273,7 +281,7 @@ describe('profile_incomplete handling', () => {
     fireEvent.change(await screen.findByLabelText(/Reason for attending/i), { target: { value: REASON } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 
-    expect(await screen.findByText(/applicant profile must be completed before registering/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Add or fix the required information in your applicant profile before registering/i)).toBeInTheDocument();
     for (const label of ['Current status', 'Cloud experience', 'LinkedIn link']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -305,7 +313,7 @@ describe('profile_incomplete handling', () => {
     fireEvent.click(await screen.findByLabelText(/I confirm that this information is accurate/i));
     fireEvent.click(screen.getByRole('button', { name: 'Submit a talk' }));
 
-    expect(await screen.findByText(/applicant profile must be completed before submitting a talk/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Add or fix the required information in your applicant profile before submitting a talk/i)).toBeInTheDocument();
     expect(screen.getByText('Current status')).toBeInTheDocument();
     expect(screen.getByText('Cloud experience')).toBeInTheDocument();
     expect(screen.getByText('LinkedIn link')).toBeInTheDocument();

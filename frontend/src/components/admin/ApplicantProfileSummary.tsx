@@ -1,33 +1,29 @@
+import { profileLinkForReview } from '../../lib/profileLinks';
 import { ExternalLink } from 'lucide-react';
 import { FacebookIcon, LinkedInIcon } from '../ui/BrandIcons';
 import { Badge } from '../ui/Card';
 import { cloudExperienceLabel, occupationLabel } from './applicantProfileLabels';
 import type { AdminRegistrationApplicantView } from '../../types/api';
 
-function safeHttpsUrl(value: string | null | undefined): string | null {
-  if (!value || !/^https:\/\/[^/\s]/i.test(value) || /\s/.test(value)) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && url.hostname ? url.href : null;
-  } catch {
-    return null;
-  }
-}
+type ProfileLinks = Partial<Pick<AdminRegistrationApplicantView,
+  'linkedin_url' | 'facebook_url' | 'invalid_linkedin_url' | 'invalid_facebook_url'
+>>;
 
-/** Admin-only links to the profiles of the applicant, opened in a new tab without leaking the opener. */
-export function ApplicantProfileLinks({ applicant }: { applicant: Pick<AdminRegistrationApplicantView, 'linkedin_url' | 'facebook_url'> }) {
+export function ApplicantProfileLinks({ applicant }: { applicant: ProfileLinks }) {
   const links = [
-    { label: 'LinkedIn', href: safeHttpsUrl(applicant.linkedin_url) },
-    { label: 'Facebook', href: safeHttpsUrl(applicant.facebook_url) },
-  ].filter((link): link is { label: string; href: string } => Boolean(link.href));
+    { label: 'LinkedIn', ...profileLinkForReview('linkedin', applicant.linkedin_url, applicant.invalid_linkedin_url) },
+    { label: 'Facebook', ...profileLinkForReview('facebook', applicant.facebook_url, applicant.invalid_facebook_url) },
+  ].filter(({ href, invalid }) => href || invalid);
   if (links.length === 0) return <span className="text-xs text-text-muted">No profile links</span>;
   return (
-    <span className="ui-flex ui-flex-wrap ui-gap-3">
-      {links.map((link) => (
-        <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className="ui-inline-flex ui-items-center ui-gap-2 text-sm underline">
-          {link.label === 'LinkedIn' ? <LinkedInIcon className="size-5" /> : <FacebookIcon className="size-5" />}{link.label}<ExternalLink className="size-ext-16" aria-hidden="true" />
+    <span className="ui-flex ui-flex-wrap ui-items-center ui-gap-3">
+      {links.map(({ label, href }) => href ? (
+        <a key={label} href={href} target="_blank" rel="noopener noreferrer" className="ui-inline-flex ui-items-center ui-gap-2 text-sm underline">
+          {label === 'LinkedIn' ? <LinkedInIcon className="size-5" /> : <FacebookIcon className="size-5" />}{label}<ExternalLink className="size-ext-16" aria-hidden="true" />
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
+      ) : (
+        <Badge key={label} tone="outline">Invalid {label} link</Badge>
       ))}
     </span>
   );

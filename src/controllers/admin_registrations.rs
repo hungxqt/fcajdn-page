@@ -12,6 +12,7 @@ use sea_orm::{ConnectionTrait, EntityTrait};
 use serde::Deserialize;
 use validator::Validate;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     errors::AppError,
     extractors::{
@@ -214,6 +215,10 @@ async fn people_lookup(
         vec![event.id.into(), q.is_empty().into(), name_pattern.into(), email_pattern.into()],
     )).await?;
     let data = rows.into_iter().map(|r| {
+        let linkedin = r.try_get::<Option<String>>("", "linkedin_url").ok().flatten();
+        let facebook = r.try_get::<Option<String>>("", "facebook_url").ok().flatten();
+        let (linkedin_url, invalid_linkedin_url) = ProfilePlatform::LinkedIn.for_review(linkedin.as_deref());
+        let (facebook_url, invalid_facebook_url) = ProfilePlatform::Facebook.for_review(facebook.as_deref());
         serde_json::json!({
             "user_id": r.try_get::<String>("", "user_id").unwrap_or_default(),
             "name": r.try_get::<String>("", "name").unwrap_or_default(),
@@ -223,8 +228,10 @@ async fn people_lookup(
             "cloud_experience_band": r.try_get::<Option<String>>("", "cloud_experience_band").ok().flatten(),
             "job_title": r.try_get::<Option<String>>("", "job_title").ok().flatten(),
             "company_name": r.try_get::<Option<String>>("", "company_name").ok().flatten(),
-            "linkedin_url": r.try_get::<Option<String>>("", "linkedin_url").ok().flatten(),
-            "facebook_url": r.try_get::<Option<String>>("", "facebook_url").ok().flatten(),
+            "linkedin_url": linkedin_url,
+            "facebook_url": facebook_url,
+            "invalid_linkedin_url": invalid_linkedin_url.unwrap_or(false),
+            "invalid_facebook_url": invalid_facebook_url.unwrap_or(false),
             "has_active_restriction": r.try_get::<bool>("", "has_active_restriction").unwrap_or(false),
             "event_status": r.try_get::<String>("", "event_status").unwrap_or_else(|_| "none".to_string()),
         })

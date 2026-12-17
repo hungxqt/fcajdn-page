@@ -1,3 +1,4 @@
+import { profileLinkForReview } from '../../../lib/profileLinks';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, Download, ExternalLink, FileText } from 'lucide-react';
@@ -109,14 +110,18 @@ export function SubmissionOverview({
             <div className="text-sm text-subtle mt-1">{submission.applicant.headline}</div>
           ) : null}
           {(() => {
+            const linkedin = profileLinkForReview(
+              'linkedin', submission.applicant.linkedin_url, submission.applicant.invalid_linkedin_url,
+            );
             const links = [
               { key: 'github', label: 'GitHub', href: toSafeHttpsHref(submission.applicant.github_url) },
-              { key: 'linkedin', label: 'LinkedIn', href: toSafeHttpsHref(submission.applicant.linkedin_url) },
+              { key: 'linkedin', label: 'LinkedIn', href: linkedin.href },
               { key: 'website', label: 'Website', href: toSafeHttpsHref(submission.applicant.website_url) },
             ].filter((item): item is { key: string; label: string; href: string } => Boolean(item.href));
-            if (links.length === 0) return null;
+            if (links.length === 0 && !linkedin.invalid) return null;
             return (
               <div className="mt-2 flex flex-wrap items-center gap-2">
+                {linkedin.invalid ? <span className="text-xs font-medium text-text-muted">Invalid LinkedIn link</span> : null}
                 {links.map((item) => (
                   <a
                     key={item.key}

@@ -151,7 +151,15 @@ describe('applicant profile lives in the account settings page', () => {
     expect(screen.getByLabelText(/Full name/i)).toBeInTheDocument();
   });
 
-  it('rejects non-https links and saves a complete profile from the same page', async () => {
+  it('keeps the LinkedIn field empty when the current profile has cleared it', async () => {
+    mockApi(makeUser({ linkedin_url: 'https://www.linkedin.com/in/old' }));
+    renderAt('/me/profile');
+    const profile = within(await screen.findByRole('region', { name: 'Applicant profile' }));
+    expect(profile.getByLabelText(/LinkedIn URL/i)).toHaveValue('');
+    expect(screen.queryByText('https://www.linkedin.com/in/old')).toBeNull();
+  });
+
+  it('rejects invalid profile links and saves a complete profile from the same page', async () => {
     mockApi(makeUser());
     renderAt('/me/profile');
     await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
@@ -159,15 +167,21 @@ describe('applicant profile lives in the account settings page', () => {
     fireEvent.change(profile.getByLabelText(/Current status/i), { target: { value: 'student' } });
     fireEvent.change(profile.getByLabelText(/^School/i), { target: { value: 'Danang University' } });
     fireEvent.change(profile.getByLabelText(/Cloud experience/i), { target: { value: 'lt_1' } });
-    fireEvent.change(profile.getByLabelText(/LinkedIn URL/i), { target: { value: 'http://linkedin.com/in/lan' } });
+    const linkedin = profile.getByLabelText(/LinkedIn URL/i);
+    fireEvent.change(linkedin, { target: { value: 'https://n/a' } });
+    fireEvent.blur(linkedin);
+    expect(linkedin).toHaveAttribute('aria-invalid', 'true');
+    expect(linkedin).toHaveAccessibleDescription(/personal LinkedIn URL/);
     fireEvent.change(profile.getByLabelText(/Facebook URL/i), { target: { value: 'https://www.facebook.com/lan' } });
     fireEvent.click(profile.getByRole('button', { name: /save applicant profile/i }));
-    expect(await profile.findByText(/valid HTTPS link/i)).toBeInTheDocument();
+    expect(await profile.findByText(/enter a personal LinkedIn URL/i)).toBeInTheDocument();
     expect(patchBody).toBeNull();
-    expect(profile.getByLabelText(/LinkedIn URL/i)).toHaveFocus();
+    expect(linkedin).toHaveFocus();
+    expect(linkedin).toHaveValue('https://n/a');
+    expect(profile.getByLabelText(/^School/i)).toHaveValue('Danang University');
 
     fireEvent.change(profile.getByLabelText(/LinkedIn URL/i), { target: { value: 'https://www.linkedin.com/in/lan' } });
-    expect(profile.queryByText(/valid HTTPS link/i)).not.toBeInTheDocument();
+    expect(profile.queryByText(/enter a personal LinkedIn URL/i)).not.toBeInTheDocument();
     fireEvent.click(profile.getByRole('button', { name: /save applicant profile/i }));
     await waitFor(() => expect(patchBody).not.toBeNull());
     expect(patchBody).toMatchObject({
@@ -367,6 +381,6 @@ describe('applicant profile lives in the account settings page', () => {
     await screen.findByRole('heading', { name: 'Applicant profile' }, SLOW);
     const profile = within(document.getElementById('applicant-profile') as HTMLElement);
     expect(profile.getByLabelText(/LinkedIn URL/i)).toBeInTheDocument();
-    expect(profile.getByText(/Complete the required fields before applying/i)).toBeInTheDocument();
+    expect(profile.getByText(/Add or fix the required information before applying/i)).toBeInTheDocument();
   });
 });

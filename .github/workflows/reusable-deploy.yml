@@ -1,9 +1,9 @@
 # Reusable CD workflow shared by Dev (`develop`) and Production (`main`).
 # Separates:
 #   1. plan           (self-hosted target env) — git ancestry, path filter, deploy state
-#   2. build          (GitHub-hosted)          — Buildx build+push :<tag> from checked-out commit (no :latest yet)
+#   2. build          (self-hosted ci)         — Buildx build+push :<tag> from the planned commit (never reuses or promotes an image)
 #   3. deploy         (self-hosted target env) — env flock lock, pull digest, migrate, smoke, state, env-scoped cleanup
-#   4. publish_latest (GitHub-hosted)          — updates :latest ONLY after forward Production deploy succeeds
+#   4. publish_latest (self-hosted ci, Prod)   — updates :latest ONLY after forward Production deploy succeeds
 name: Reusable Deploy
 
 on:
@@ -16,6 +16,11 @@ on:
       runner_labels:
         description: "JSON array of self-hosted runner labels for plan and deploy jobs"
         required: true
+        type: string
+      build_runner_labels:
+        description: "JSON array of runner labels for build and publish_latest jobs"
+        required: false
+        default: '["self-hosted", "linux", "ci"]'
         type: string
       target_branch:
         description: "Branch to track and deploy from (develop or main)"
@@ -182,8 +187,11 @@ jobs:
   build:
     name: Build image (${{ inputs.environment }})
     needs: plan
-    if: needs.plan.outputs.deploy == 'true'
-    runs-on: ubuntu-latest
+    if: >-
+      needs.plan.outputs.deploy == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', inputs.target_branch)
+    runs-on: ${{ fromJSON(inputs.build_runner_labels) }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -196,7 +204,23 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          # Full history, so the disk check below can read the workflow commit's copy of its script.
+          fetch-depth: 0
           persist-credentials: false
+
+      # Run the disk guard from the workflow's own commit (github.sha), not from the target commit:
+      # rollback targets that predate deploy/ci/check-disk-space.sh must still pass this step.
+      - name: Check free disk space
+        shell: bash
+        env:
+          MIN_FREE_DISK_GB: "12"
+          CHECK_DOCKER_ROOT: "true"
+          TOOLING_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          script="${RUNNER_TEMP}/check-disk-space.sh"
+          git show "${TOOLING_SHA}:deploy/ci/check-disk-space.sh" > "$script"
+          bash "$script"
 
       - name: Log in to Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -207,6 +231,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: fcajdn-release-${{ inputs.environment }}
 
       - name: Build and push application image
         id: docker_build
@@ -218,7 +244,9 @@ jobs:
           provenance: false
           sbom: false
           tags: ${{ inputs.image_repository }}:${{ needs.plan.outputs.tag }}
-          build-args: BUILD_SHA=${{ needs.plan.outputs.tag }}
+          build-args: |
+            BUILD_SHA=${{ needs.plan.outputs.tag }}
+            CARGO_BUILD_JOBS=${{ runner.environment == 'self-hosted' && '2' || '' }}
           labels: |
             org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -238,6 +266,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Approach B: the only trusted digest is the one Buildx just pushed for the planned commit.
           digest="$BUILT_DIGEST"
           if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::Failed to resolve valid sha256 digest from buildx output for ${IMAGE_REPOSITORY}:${TAG} (got: '$digest')" >&2
@@ -331,9 +360,10 @@ jobs:
     if: >-
       inputs.publish_latest == true &&
       needs.plan.outputs.publish_latest == 'true' &&
-      needs.deploy.result == 'success'
-    runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+      needs.deploy.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', inputs.target_branch)
+    runs-on: ${{ fromJSON(inputs.build_runner_labels) }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -348,6 +378,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          name: fcajdn-release-${{ inputs.environment }}
 
       - name: Point :latest to verified Production digest
         shell: bash

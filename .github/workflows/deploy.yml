@@ -1,12 +1,13 @@
 # Continuous delivery to the Production environment (`https://dn.awsfcaj.tech`).
 #
-#   merge to main ──► plan (runner: production) ──► build (GitHub-hosted, :<sha12>)
+#   merge to main ──► plan (runner: production) ──► build (runner: ci, :<sha12>)
 #                                                          └──► deploy (runner: production)
-#                                                                 └──► publish :latest (GitHub-hosted)
+#                                                                 └──► publish :latest (runner: ci)
 #
 # Preserves Production configuration compatibility (`DEPLOY_DIR`, `DEPLOY_COMPOSE_FILE`, `.deploy-state/production.json`),
-# always builds immutable `ghcr.io/hungxqt/fcajdn-page:<sha12>@sha256:...` images from the checked-out `main` commit,
-# keeps per-environment isolation from Dev, and only moves `:latest` after Production smoke tests pass.
+# always builds immutable `ghcr.io/hungxqt/fcajdn-page:<sha12>@sha256:...` images from the planned `main` commit
+# (approach B: never reuses an existing tag or promotes a Dev digest), keeps per-environment isolation from Dev,
+# and only moves `:latest` after Production smoke tests pass.
 name: Deploy
 
 on:
@@ -47,6 +48,7 @@ jobs:
     with:
       environment: production
       runner_labels: '["self-hosted", "linux", "production"]'
+      build_runner_labels: ${{ vars.CI_RUNNER_MODE == 'github-hosted' && '["ubuntu-latest"]' || '["self-hosted", "linux", "ci"]' }}
       target_branch: main
       compose_project: event-platform-prod
       deployment_directory: ${{ vars.PROD_DEPLOY_DIR || vars.DEPLOY_DIR || '/opt/fcajdn-page' }}

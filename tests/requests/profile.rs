@@ -44,8 +44,8 @@ fn full_profile() -> Value {
         "occupation_status": "student",
         "school_name": "  Đại học Bách Khoa  ",
         "cloud_experience_band": "lt_1",
-        "linkedin_url": LINKEDIN,
-        "facebook_url": FACEBOOK,
+        "linkedin_url": " HTTPS://VN.LINKEDIN.COM:443/in/lan-nguyen/?trk=test#me ",
+        "facebook_url": "https://m.facebook.com/lan.nguyen/?fbclid=test",
     })
 }
 
@@ -110,6 +110,8 @@ async fn patch_me_saves_trims_returns_and_clears_the_profile() {
 
         let stored = reload(&ctx, user.id).await;
         assert_eq!(stored.school_name.as_deref(), Some("Đại học Bách Khoa"));
+        assert_eq!(stored.linkedin_url.as_deref(), Some(LINKEDIN));
+        assert_eq!(stored.facebook_url.as_deref(), Some(FACEBOOK));
 
         // Partial patch: unchanged fields stay; an empty string clears an optional field.
         let (status, body) = patch_me(
@@ -152,6 +154,17 @@ async fn patch_me_rejects_invalid_profile_values_without_partial_writes() {
             ),
             ("facebook_url", json!("javascript:alert(1)"), "invalid_url"),
             ("facebook_url", json!("https://"), "invalid_url"),
+            ("facebook_url", json!("https://n/a"), "invalid_url"),
+            (
+                "linkedin_url",
+                json!("https://linkedin.com/in/la\tn"),
+                "invalid_url",
+            ),
+            (
+                "linkedin_url",
+                json!("https://linkedin.com/in/lan\n"),
+                "invalid_url",
+            ),
             ("linkedin_url", json!("https://a b.com"), "invalid_url"),
             ("linkedin_url", json!(long_link), "too_long"),
             ("school_name", json!("s".repeat(201)), "too_long"),
@@ -191,7 +204,8 @@ async fn patch_me_rejects_invalid_profile_values_without_partial_writes() {
 async fn apply_without_a_complete_profile_is_409_profile_incomplete_and_creates_nothing() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "prof-admin@example.com").await;
-        create_user_without_profile(&ctx, "empty@example.com", TEST_PASSWORD, true).await;
+        let user =
+            create_user_without_profile(&ctx, "empty@example.com", TEST_PASSWORD, true).await;
         let token = login(&request, "empty@example.com", TEST_PASSWORD).await;
         let event = insert_event(&ctx, admin.id, "published", &[]).await;
 
@@ -222,12 +236,23 @@ async fn apply_without_a_complete_profile_is_409_profile_incomplete_and_creates_
         )
         .await;
         assert_eq!(status, 200);
+        ctx.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE users SET linkedin_url = 'https://n/a' WHERE id = $1",
+                [user.id.into()],
+            ))
+            .await
+            .unwrap();
         let (status, body) = apply(&request, &token, &event).await;
         assert_eq!(status, 409);
-        assert_eq!(
-            body["errors"]["missing_fields"],
-            json!(["school_name", "facebook_url"])
-        );
+        let fields = json!(["school_name", "linkedin_url", "facebook_url"]);
+        assert_eq!(body["errors"]["missing_fields"], fields);
+        let me = get_me(&request, &token).await;
+        assert_eq!(me["profile"]["missing_fields"], fields);
+        assert_eq!(me["profile"]["linkedin_url"], "https://n/a");
+        assert_eq!(count(&ctx, "event_participations").await, 0);
+        assert_eq!(count(&ctx, "attendee_applications").await, 0);
 
         // Working without a job title.
         let (status, _) = patch_me(
@@ -238,10 +263,18 @@ async fn apply_without_a_complete_profile_is_409_profile_incomplete_and_creates_
         .await;
         assert_eq!(status, 200);
         let (_, body) = apply(&request, &token, &event).await;
-        assert_eq!(body["errors"]["missing_fields"], json!(["job_title"]));
+        assert_eq!(
+            body["errors"]["missing_fields"],
+            json!(["job_title", "linkedin_url"])
+        );
 
         // Complete it: the same call now succeeds.
-        let (status, _) = patch_me(&request, &token, &json!({"job_title": "SRE"})).await;
+        let (status, _) = patch_me(
+            &request,
+            &token,
+            &json!({"job_title": "SRE", "linkedin_url": LINKEDIN}),
+        )
+        .await;
         assert_eq!(status, 200);
         let (status, body) = apply(&request, &token, &event).await;
         assert_eq!(status, 201, "{body}");
@@ -255,7 +288,8 @@ async fn apply_without_a_complete_profile_is_409_profile_incomplete_and_creates_
 async fn speaker_submit_without_a_complete_profile_is_409_profile_incomplete() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "prof-admin2@example.com").await;
-        create_user_without_profile(&ctx, "speaker@example.com", TEST_PASSWORD, true).await;
+        let user =
+            create_user_without_profile(&ctx, "speaker@example.com", TEST_PASSWORD, true).await;
         let token = login(&request, "speaker@example.com", TEST_PASSWORD).await;
         let event = insert_event(&ctx, admin.id, "published", &[]).await;
 
@@ -275,6 +309,21 @@ async fn speaker_submit_without_a_complete_profile_is_409_profile_incomplete() {
         assert_eq!(count(&ctx, "speaker_submissions").await, 0);
 
         let (status, _) = patch_me(&request, &token, &full_profile()).await;
+        assert_eq!(status, 200);
+        ctx.db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE users SET facebook_url = 'https://n/a' WHERE id = $1",
+                [user.id.into()],
+            ))
+            .await
+            .unwrap();
+        let (status, body) = submit(&request, &token, &event).await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["errors"]["missing_fields"], json!(["facebook_url"]));
+        assert_eq!(count(&ctx, "speaker_submissions").await, 0);
+
+        let (status, _) = patch_me(&request, &token, &json!({"facebook_url": FACEBOOK})).await;
         assert_eq!(status, 200);
         let (status, body) = submit(&request, &token, &event).await;
         assert_eq!(status, 201, "{body}");

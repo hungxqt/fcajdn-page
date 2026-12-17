@@ -1,60 +1,75 @@
-# CI saves its pull request caches (rust-cache for clippy, tests and e2e, plus the Trivy DB) under
-# refs/pull/<number>/merge, about 1.4 GB per pull request. Only that pull request can restore them, so they are
-# dead weight once it is closed or merged, and they count against the 10 GB repository cache quota. This
-# workflow deletes them when the pull request closes (merged or not).
-#
-# It uses pull_request_target so pull requests from forks and Dependabot also get a token that can delete
-# caches (pull_request gives them a read-only token). That is safe here only because the job never checks out
-# or runs code from the pull request: it reads the PR number from the event and calls the runner's gh CLI.
-# Do not add a checkout of the pull request head to this workflow.
+# PR merge caches can only be restored by that pull request.
 name: Cache cleanup
 
 on:
-  pull_request_target:
-    types: [closed]
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: List eligible caches without deleting them
+        type: boolean
+        default: true
 
 permissions:
   actions: write
-  contents: read
-
-# One cleanup per pull request at a time. A run that is already deleting is never cancelled.
-concurrency:
-  group: cache-cleanup-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
+  pull-requests: read
 
 jobs:
   cleanup:
-    name: Delete pull request caches
+    name: Clean up closed pull request caches
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    concurrency:
+      group: cache-cleanup
+      cancel-in-progress: false
     steps:
-      - name: Delete caches of this pull request
+      - name: Clean up PR merge caches
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && toJSON(inputs.dry_run) != 'false' }}
         run: |
           set -euo pipefail
-          ref="refs/pull/${PR_NUMBER}/merge"
+
+          # Finish reading all pages before removing entries from the paginated list.
+          if ! caches="$(gh api --paginate "repos/${GH_REPO}/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | [.id, .ref] | @tsv' 2>&1)"; then
+            if [[ "$caches" == *'(HTTP 404)'* ]]; then
+              exit 0
+            fi
+            echo "::error::Could not list caches: $caches"
+            exit 1
+          fi
+
+          eligible=0
           deleted=0
           failed=0
-          # gh cache list returns at most --limit entries, so list and delete in rounds until the ref is empty.
-          # A round that deletes nothing (every delete failed) stops the loop instead of retrying forever.
-          for _ in $(seq 1 20); do
-            ids="$(gh cache list --ref "$ref" --limit 100 --json id --jq '.[].id')"
-            [ -n "$ids" ] || break
-            round_deleted=0
-            while IFS= read -r id; do
-              [ -n "$id" ] || continue
-              if gh cache delete "$id"; then
-                deleted=$((deleted + 1))
-                round_deleted=$((round_deleted + 1))
-              else
-                # The cache may already have been evicted by GitHub.
-                echo "::warning::could not delete cache ${id} of ${ref}"
-                failed=$((failed + 1))
+          while IFS=$'\t' read -r id ref; do
+            [[ "$id" =~ ^[0-9]+$ && "$ref" =~ ^refs/pull/([1-9][0-9]*)/merge$ ]] || continue
+            number="${BASH_REMATCH[1]}"
+
+            # Recheck each cache's PR, including repeated entries for the same PR.
+            if ! state="$(gh api "repos/${GH_REPO}/pulls/${number}" --jq '.state' 2>&1)"; then
+              if [[ "$state" != *'(HTTP 404)'* ]]; then
+                echo "::warning::Could not confirm state of PR #${number}: $state"
               fi
-            done <<< "$ids"
-            [ "$round_deleted" -gt 0 ] || break
-          done
-          echo "Deleted ${deleted} cache(s) of ${ref}; ${failed} could not be deleted."
+              continue
+            fi
+            [[ "$state" == closed ]] || continue
+            eligible=$((eligible + 1))
+
+            if [[ "$DRY_RUN" != false ]]; then
+              echo "Would delete cache ${id} of ${ref}"
+            elif error="$(gh api --method DELETE "repos/${GH_REPO}/actions/caches/${id}" 2>&1)"; then
+              deleted=$((deleted + 1))
+            elif [[ "$error" != *'(HTTP 404)'* ]]; then
+              echo "::error::Could not delete cache ${id} of ${ref}: $error"
+              failed=$((failed + 1))
+            fi
+          done <<< "$caches"
+
+          echo "Eligible: ${eligible}, deleted: ${deleted}, failed: ${failed}."
+          [[ "$failed" -eq 0 ]]

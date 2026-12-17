@@ -13,6 +13,7 @@ use uuid::Uuid;
 pub use super::_entities::speaker_submission_co_speakers::{
     self, ActiveModel, Column, Entity, Model, Relation,
 };
+use crate::models::profile_links::ProfilePlatform;
 
 pub const MAX_CO_SPEAKERS_PER_SUBMISSION: usize = 4;
 
@@ -260,7 +261,8 @@ impl Model {
         .await?;
 
         let mut grouped: HashMap<i64, Vec<PublicCoSpeakerEntryRow>> = HashMap::new();
-        for row in rows {
+        for mut row in rows {
+            row.linkedin_url = ProfilePlatform::LinkedIn.href(row.linkedin_url.as_deref());
             grouped.entry(row.submission_id).or_default().push(row);
         }
         Ok(grouped)

@@ -2,14 +2,15 @@
 
 ## 1. Mục tiêu và nguyên tắc cô lập
 
-Hệ thống chạy đồng thời **Production** (`https://dn.awsfcaj.tech`) và **Development** (`https://dev-page.awsfcaj.tech`) trên cùng một VM (`100.74.1.52`, Ubuntu 24.04.5 LTS, 4 vCPU, 5.8 GiB RAM, 78 GB disk) thông qua **hai Compose project độc lập hoàn toàn**:
+Hệ thống vận hành **Production** (`https://dn.awsfcaj.tech`) và **Development** (`https://dev-page.awsfcaj.tech`) cùng runner **CI/Build** (`fcajdn-ci`) trên VM `100.74.1.52` (Ubuntu 24.04.5 LTS; cấu hình mục tiêu khi chạy chung CI: **4 vCPU, 16 GiB RAM, 4 GiB swap**, khuyến nghị nâng đĩa từ **78 GB** lên **120–150 GB**; xem chi tiết tại [ci-runner-guide.md](ci-runner-guide.md)) thông qua **ba Unix user và Docker daemon tách biệt hoàn toàn**:
 
 - **Production:** Compose project `event-platform-prod` tại `/opt/fcajdn-page`
 - **Development:** Compose project `event-platform-dev` tại `/opt/fcajdn-page-dev`
+- **CI & Build (`fcajdn-ci`):** user `gh-ci` + Docker Rootless riêng, chỉ chạy CI/cache/build/publish image, không giữ Dev/Prod runtime secrets và không truy cập `/opt/fcajdn-page*`
 
 Cả hai môi trường chia sẻ cùng `Dockerfile`, `LOCO_ENV=production`, Tailscale và Cloudflare Tunnel hiện tại trên host, nhưng **tuyệt đối tách rời cả ở tầng Docker daemon lẫn OS user**:
 
-1. **Tách user & Docker daemon**: Production chạy với runner và Docker daemon hệ thống hiện có; Development chạy dưới user không đặc quyền `devci` kèm **Docker Rootless** riêng biệt (`DOCKER_HOST=unix:///run/user/<DEV_UID>/docker.sock`) và giới hạn tài nguyên cgroup v2 (`user-<DEV_UID>.slice`).
+1. **Tách user & Docker daemon**: Production chạy với runner `fcajdn-production` và Docker rootful hệ thống; Development chạy dưới user `devci` kèm **Docker Rootless** riêng (`user-<DEV_UID>.slice`); CI/Build chạy dưới user `gh-ci` kèm **Docker Rootless** riêng (`user-<CI_UID>.slice`).
 2. **Thư mục vận hành & file cấu hình**: `/opt/fcajdn-page/` (Production) vs `/opt/fcajdn-page-dev/` (chế độ `0750`, thuộc riêng `devci`, chứa `.deploy-state/` mode `0700`).
 3. **Docker Compose project & bridge network**: file [deploy/docker-compose.dev.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.dev.yml) đứng độc lập (`name: event-platform-dev`) tách khỏi [deploy/docker-compose.prod.yml](file:///C:/cmd-folder/fcajdn-page/deploy/docker-compose.prod.yml) (`name: event-platform-prod`, giữ nguyên kiểm tra biến bắt buộc `${VAR:?...}`).
 4. **Dữ liệu PostgreSQL & MinIO**: database, volume Postgres (`pg_data`), volume MinIO (`minio_data`), thông tin đăng nhập DB và khóa S3/MinIO độc lập hoàn toàn.
@@ -94,7 +95,8 @@ Với VM còn ~4.8 GiB RAM trống:
 | [docs/CI_CD_PIPELINE.md](file:///C:/cmd-folder/fcajdn-page/docs/CI_CD_PIPELINE.md) | Kiến trúc CI/CD tổng thể, `ci.yaml`, `reusable-deploy.yml`, tách tag/cache & cô lập môi trường |
 | [development-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/development-guide.md) | Cấu hình & vận hành Dev stack (Docker Rootless `devci`), Mailpit, MinIO, cấp phát tài khoản không có OAuth |
 | [production-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/production-guide.md) | Vận hành Production, nâng cấp có bảo vệ, quy trình release qua `develop -> main` |
-| [deployment-and-rollback-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/deployment-and-rollback-guide.md) | Quy trình deploy, rollback app + DB, quản lý runner & xử lý sự cố |
-| [backup-and-restore-guide.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/backup-and-restore-guide.md) | Chiến lược sao lưu & khôi phục Postgres + MinIO không cần `.env` |
+| [deployment-and-rollback-guide.md](deployment-and-rollback-guide.md) | Quy trình deploy, rollback app + DB, quản lý runner & xử lý sự cố |
+| [ci-runner-guide.md](ci-runner-guide.md) | Cài đặt, cô lập cgroup/rootless Docker, quản lý cache/dung lượng, tách VM và rollback runner `fcajdn-ci` |
+| [backup-and-restore-guide.md](backup-and-restore-guide.md) | Chiến lược sao lưu & khôi phục Postgres + MinIO không cần `.env` |
 | [env-vars-reference.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/env-vars-reference.md) | Ma trận đầy đủ biến môi trường, secrets & GitHub variables |
 | [acceptance-checklist.md](file:///C:/cmd-folder/fcajdn-page/docs/environments/acceptance-checklist.md) | Checklist nghiệm thu & danh sách đầu việc hạ tầng chờ phê duyệt |
