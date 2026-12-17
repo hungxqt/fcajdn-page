@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { AgendaItemView } from '../src/types/api';
 import { assertCleanPage, assertNoHorizontalOverflow, attachCspAndErrorGuards, fillDateTime } from './helpers';
 
 const origin = 'http://127.0.0.1:5150';
@@ -364,7 +365,36 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
 
     test('10 use the same application action in the sidebar and mobile bar', async ({ page }) => {
       const { requests } = await mockApi(page, 'user');
+      // The agenda follows the sidebar on mobile. Give the workshop enough scheduled
+      // content for the sidebar action to scroll out of view before reaching the footer.
+      const slotDurationMs = 15 * 60_000;
+      const agenda: AgendaItemView[] = [
+        'Welcome and workshop goals',
+        'Designing event-driven workflows',
+        'Routing events with EventBridge',
+        'Queue-backed processing with SQS',
+        'Stretch break',
+        'Handling retries and dead-letter queues',
+        'Tracing a failed request',
+        'Architecture Q&A and wrap-up',
+      ].map((title, index) => {
+        const startsAt = Date.parse(event.starts_at) + index * slotDurationMs;
+        return {
+          id: `00000000-0000-4000-8000-00000000000${index + 1}`,
+          starts_at: new Date(startsAt).toISOString(),
+          ends_at: new Date(startsAt + slotDurationMs).toISOString(),
+          title,
+          description: null,
+          speaker_name: null,
+          room: null,
+          display_order: index,
+        };
+      });
+      await page.route(`${origin}/api/v1/events/${eventId}/agenda`, (route) => (
+        route.request().method() === 'GET' ? route.fulfill({ json: { data: agenda } }) : route.fallback()
+      ));
       await page.goto('/events/' + eventId);
+      await expect(page.locator('[data-slot="agenda-row"]')).toHaveCount(agenda.length);
       const sticky = page.locator('[data-slot="sticky-register-bar"]');
       const sidebarApply = page.locator('button').filter({ hasText: /^Apply to attend$/ }).and(page.locator(':not([data-slot="sticky-register-bar"] *)'));
       await expect(sidebarApply).toBeAttached();
