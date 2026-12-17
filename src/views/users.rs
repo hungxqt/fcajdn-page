@@ -201,7 +201,7 @@ pub struct ProfileView {
     pub facebook_url: Option<String>,
     /// `true` when `API-17` and `API-21` would accept this profile.
     pub complete: bool,
-    /// Fields the gate would report as missing.
+    /// Fields the gate requires the applicant to add or fix.
     pub missing_fields: Vec<String>,
 }
 

@@ -1,3 +1,4 @@
+import { profileLinkHref } from '../../lib/profileLinks';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Calendar, Clock, Code2, Download, ExternalLink, FileText, MapPin, Mic, Video } from 'lucide-react';
@@ -122,7 +123,7 @@ export function SpeakerPortfolioPage() {
   const { speaker, talks, total_talks } = portfolio;
   const socialLinks = [
     { key: 'github', label: 'GitHub', href: toSafeHttpsHref(speaker.github_url) },
-    { key: 'linkedin', label: 'LinkedIn', href: toSafeHttpsHref(speaker.linkedin_url) },
+    { key: 'linkedin', label: 'LinkedIn', href: profileLinkHref('linkedin', speaker.linkedin_url) },
     { key: 'website', label: 'Website', href: toSafeHttpsHref(speaker.website_url) },
   ].filter((link): link is { key: string; label: string; href: string } => Boolean(link.href));
 

@@ -1,6 +1,8 @@
+import { profileLinkForReview, type ProfilePlatform } from '../../lib/profileLinks';
 import { ExternalLink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
+import { Badge } from '../ui/Card';
 import { FacebookIcon, LinkedInIcon } from '../ui/BrandIcons';
 import { Modal } from '../ui/Modal';
 import { ApplicantAttendanceBadge } from './ApplicantAttendanceBadge';
@@ -16,7 +18,15 @@ function ProfileRow({ label, children }: { label: string; children: ReactNode })
   );
 }
 
-function ProfileLink({ href, label, icon }: { href: string | null | undefined; label: string; icon: ReactNode }) {
+function ProfileLink({ platform, value, invalid: flagged, label, icon }: {
+  platform: ProfilePlatform;
+  value?: string | null;
+  invalid?: boolean;
+  label: string;
+  icon: ReactNode;
+}) {
+  const { href, invalid } = profileLinkForReview(platform, value, flagged);
+  if (invalid) return <Badge tone="outline">Invalid {label} link</Badge>;
   if (!href) return <span className="font-normal text-text-muted">Not provided</span>;
   return (
     <a
@@ -65,8 +75,8 @@ export function ApplicantProfileDialog({ applicant, attendance, compact }: { app
           <dl className="m-0">
             <ProfileRow label="Current status">{occupationLabel(applicant)}</ProfileRow>
             <ProfileRow label="Cloud experience">{cloudExperienceLabel(applicant.cloud_experience_band)}</ProfileRow>
-            <ProfileRow label="LinkedIn"><ProfileLink href={applicant.linkedin_url} label="LinkedIn" icon={<LinkedInIcon />} /></ProfileRow>
-            <ProfileRow label="Facebook"><ProfileLink href={applicant.facebook_url} label="Facebook" icon={<FacebookIcon />} /></ProfileRow>
+            <ProfileRow label="LinkedIn"><ProfileLink platform="linkedin" value={applicant.linkedin_url} invalid={applicant.invalid_linkedin_url} label="LinkedIn" icon={<LinkedInIcon />} /></ProfileRow>
+            <ProfileRow label="Facebook"><ProfileLink platform="facebook" value={applicant.facebook_url} invalid={applicant.invalid_facebook_url} label="Facebook" icon={<FacebookIcon />} /></ProfileRow>
             <ProfileRow label="Attendance"><ApplicantAttendanceBadge compact applicantId={applicant.id} attendance={attendance ?? null} /></ProfileRow>
           </dl>
         </div>

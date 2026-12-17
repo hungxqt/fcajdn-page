@@ -389,7 +389,10 @@ async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
         assert_eq!(body["headline"], "Principal Engineer");
         assert_eq!(body["default_speaker_bio"], "Line 1\nLine 2");
         assert_eq!(body["github_url"], "https://github.com/rustacean");
-        assert_eq!(body["linkedin_url"], "https://linkedin.com/in/rustacean");
+        assert_eq!(
+            body["linkedin_url"],
+            "https://www.linkedin.com/in/rustacean"
+        );
         assert_eq!(body["website_url"], "https://rustacean.dev");
         let saved_updated_at = {
             use sea_orm::EntityTrait;
@@ -440,7 +443,7 @@ async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
         assert_eq!(cleared_body["default_speaker_bio"], "Line 1\nLine 2");
         assert_eq!(
             cleared_body["linkedin_url"],
-            "https://linkedin.com/in/rustacean"
+            "https://www.linkedin.com/in/rustacean"
         );
     })
     .await;

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     errors::AppError,
     models::{
@@ -283,12 +284,17 @@ pub struct ApplicantView {
     pub bio: Option<String>,
     pub github_url: Option<String>,
     pub linkedin_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub invalid_linkedin_url: Option<bool>,
     pub website_url: Option<String>,
 }
 
 impl ApplicantView {
     #[must_use]
     pub fn new(user: &users::Model, profile: Option<&speaker_profiles::Model>) -> Self {
+        let (linkedin_url, invalid_linkedin_url) =
+            ProfilePlatform::LinkedIn.for_review(user.linkedin_url.as_deref());
         Self {
             id: user.pid,
             name: user.name.clone(),
@@ -298,7 +304,8 @@ impl ApplicantView {
             bio: non_empty_trimmed(user.default_speaker_bio.as_deref())
                 .or_else(|| profile.and_then(|p| non_empty_trimmed(Some(&p.bio)))),
             github_url: user.github_url.clone(),
-            linkedin_url: user.linkedin_url.clone(),
+            linkedin_url,
+            invalid_linkedin_url,
             website_url: user.website_url.clone(),
         }
     }

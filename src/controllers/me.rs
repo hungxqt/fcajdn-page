@@ -17,7 +17,7 @@ use crate::{
     extractors::{
         current_user::CurrentUser,
         valid_json::{
-            https_required, multi_line_nonempty_double_option, normalized_email,
+            double_option, https_required, multi_line_nonempty_double_option, normalized_email,
             single_line_double_option, single_line_nonempty_double_option,
             single_line_nonempty_opt, single_line_opt, OptionalValidJson, ValidJson,
         },
@@ -74,9 +74,9 @@ pub struct UpdateMeParams {
     pub job_title: Option<Option<String>>,
     #[serde(default, deserialize_with = "single_line_double_option")]
     pub company_name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "single_line_double_option")]
+    #[serde(default, deserialize_with = "double_option")]
     pub linkedin_url: Option<Option<String>>,
-    #[serde(default, deserialize_with = "single_line_double_option")]
+    #[serde(default, deserialize_with = "double_option")]
     pub facebook_url: Option<Option<String>>,
     #[serde(default)]
     pub technical_interests: Option<Vec<String>>,

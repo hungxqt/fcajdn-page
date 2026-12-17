@@ -293,9 +293,9 @@ function EventDetail({ eventId }: { eventId?: string }) {
 
   const openApplyModal = useCallback(() => {
     if (awaitingApplicationRefresh) return;
-    // 3.1 · 3: show what the profile is missing as soon as the form opens, not after submitting.
+    // Show fields that need updating as soon as the form opens.
     const profile = user?.profile;
-    const missing = profile && !profile.complete && profile.missing_fields.length > 0
+    const missing = profile && !profile.complete
       ? missingProfileLabels(profile.missing_fields)
       : null;
     applicationOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;

@@ -1,6 +1,7 @@
 import { EventPersonName } from './EventListRow';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Alert } from '../../../components/ui/Alert';
+import { ApplicantProfileLinks } from '../../../components/admin/ApplicantProfileSummary';
 import { Button } from '../../../components/ui/Button';
 import { Badge, Card } from '../../../components/ui/Card';
 import { TextareaField } from '../../../components/ui/FormFields';
@@ -26,6 +27,10 @@ interface PersonMatch {
   school_name: string | null;
   cloud_experience_band: string | null;
   job_title: string | null;
+  linkedin_url?: string | null;
+  facebook_url?: string | null;
+  invalid_linkedin_url?: boolean;
+  invalid_facebook_url?: boolean;
   has_active_restriction?: boolean;
 }
 
@@ -246,6 +251,7 @@ export function CuratedRegistrationControls({
                   <summary className="min-h-control-sm cursor-pointer py-2">Participation details</summary>
                   <div className="wrap-anywhere">{[person.occupation_status, person.school_name, person.job_title, person.cloud_experience_band ? `Cloud experience: ${person.cloud_experience_band}` : null].filter(Boolean).join(' | ')}</div>
                   <div>Current event status: {person.event_status.replaceAll('_', ' ')}</div>
+                  <ApplicantProfileLinks applicant={person} />
                 </details>
               </div>
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">

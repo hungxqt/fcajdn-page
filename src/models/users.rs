@@ -5,6 +5,8 @@ use serde::Deserialize;
 use serde_json::{json, Map};
 use uuid::Uuid;
 
+use super::profile_links::ProfilePlatform;
+
 pub use super::_entities::users::{self, ActiveModel, Entity, Model};
 use crate::{
     authz::{AccountStatus, Actor, Role},
@@ -48,8 +50,7 @@ impl VerificationPurpose {
 pub const OCCUPATION_STATUSES: [&str; 2] = ["student", "working"];
 /// `users.cloud_experience_band` allowlist (`ck_users_cloud_experience_band`).
 pub const CLOUD_EXPERIENCE_BANDS: [&str; 4] = ["lt_1", "1_3", "3_5", "gt_5"];
-/// Maximum length of `linkedin_url` and `facebook_url` (`VARCHAR(512)`).
-pub const PROFILE_LINK_MAX_LENGTH: usize = 512;
+pub use super::profile_links::PROFILE_LINK_MAX_LENGTH;
 /// Maximum length of `school_name`, `job_title` and `company_name` (`VARCHAR(200)`).
 pub const PROFILE_TEXT_MAX_LENGTH: usize = 200;
 
@@ -96,42 +97,32 @@ fn check_text(
     }
 }
 
-/// `https://` (any case), a non-empty host and no whitespace or control characters.
-fn is_https_link(value: &str) -> bool {
-    let Some(rest) = value
-        .get(..8)
-        .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
-        .map(|_| &value[8..])
-    else {
-        return false;
+fn check_link(out: &mut Vec<ProfileViolation>, platform: ProfilePlatform, value: Option<&str>) {
+    let code = match platform.normalize(value.unwrap_or_default()) {
+        Ok(Some(_)) => return,
+        Ok(None) => "required",
+        Err(error) => error.code(),
     };
-    let host_start = rest.chars().next();
-    !rest.is_empty()
-        && host_start.is_some_and(|c| !matches!(c, '/' | '?' | '#'))
-        && !rest.chars().any(|c| c.is_whitespace() || c.is_control())
+    out.push(ProfileViolation {
+        field: platform.field(),
+        code,
+    });
 }
 
-fn check_link(out: &mut Vec<ProfileViolation>, field: &'static str, value: Option<&str>) {
-    match present(value) {
-        None => out.push(ProfileViolation {
-            field,
-            code: "required",
-        }),
-        Some(v) if v.chars().count() > PROFILE_LINK_MAX_LENGTH => out.push(ProfileViolation {
-            field,
-            code: "too_long",
-        }),
-        Some(v) if !is_https_link(v) => out.push(ProfileViolation {
-            field,
-            code: "invalid_url",
-        }),
-        Some(_) => {}
-    }
+fn patch_link(platform: ProfilePlatform, value: Option<&str>) -> Result<Option<String>, AppError> {
+    platform
+        .normalize(value.unwrap_or_default())
+        .map_err(|error| {
+            profile_violations_error(&[ProfileViolation {
+                field: platform.field(),
+                code: error.code(),
+            }])
+        })
 }
 
 /// Validate the applicant profile (plan 2.9): `occupation_status` and `cloud_experience_band`
 /// are always required, `school_name` for students, `job_title` for working people, both links
-/// are required `https://` URLs of at most 512 characters, `company_name` is optional.
+/// are required personal profile URLs of at most 512 characters, `company_name` is optional.
 #[must_use]
 pub fn validate_profile(profile: &ProfileFields<'_>) -> Vec<ProfileViolation> {
     let mut out = Vec::new();
@@ -171,19 +162,21 @@ pub fn validate_profile(profile: &ProfileFields<'_>) -> Vec<ProfileViolation> {
         occupation == Some("working"),
     );
     check_text(&mut out, "company_name", profile.company_name, false);
-    check_link(&mut out, "linkedin_url", profile.linkedin_url);
-    check_link(&mut out, "facebook_url", profile.facebook_url);
+    check_link(&mut out, ProfilePlatform::LinkedIn, profile.linkedin_url);
+    check_link(&mut out, ProfilePlatform::Facebook, profile.facebook_url);
     out
 }
 
-/// Fields reported as `required` (the `409 profile_incomplete` missing-field list).
+/// Unique fields that must be added or fixed to complete the applicant profile.
 #[must_use]
 pub fn missing_profile_fields(violations: &[ProfileViolation]) -> Vec<&'static str> {
-    violations
-        .iter()
-        .filter(|v| v.code == "required")
-        .map(|v| v.field)
-        .collect()
+    let mut fields = Vec::new();
+    for violation in violations {
+        if !fields.contains(&violation.field) {
+            fields.push(violation.field);
+        }
+    }
+    fields
 }
 /// A partial update of the profile columns (`PATCH /api/v1/me`). Each slot is `None` when the
 /// field was absent (unchanged), `Some(None)` for `null` and `Some(Some(text))` for a value; `null`,
@@ -261,7 +254,21 @@ impl ProfilePatch {
     }
 
     /// Write the sent fields (trimmed; empty clears) into `am`.
-    pub fn apply(&self, am: &mut ActiveModel) {
+    ///
+    /// # Errors
+    ///
+    /// Returns field validation errors if a supplied profile link is invalid.
+    pub fn apply(&self, am: &mut ActiveModel) -> Result<(), AppError> {
+        let linkedin = self
+            .linkedin_url
+            .as_ref()
+            .map(|value| patch_link(ProfilePlatform::LinkedIn, value.as_deref()))
+            .transpose()?;
+        let facebook = self
+            .facebook_url
+            .as_ref()
+            .map(|value| patch_link(ProfilePlatform::Facebook, value.as_deref()))
+            .transpose()?;
         if let Some(v) = &self.occupation_status {
             am.occupation_status = Set(cleaned(v));
         }
@@ -277,12 +284,13 @@ impl ProfilePatch {
         if let Some(v) = &self.company_name {
             am.company_name = Set(cleaned(v));
         }
-        if let Some(v) = &self.linkedin_url {
-            am.linkedin_url = Set(cleaned(v));
+        if let Some(value) = linkedin {
+            am.linkedin_url = Set(value);
         }
-        if let Some(v) = &self.facebook_url {
-            am.facebook_url = Set(cleaned(v));
+        if let Some(value) = facebook {
+            am.facebook_url = Set(value);
         }
+        Ok(())
     }
 }
 
@@ -290,7 +298,8 @@ fn violation_message(v: &ProfileViolation) -> &'static str {
     match (v.code, v.field) {
         ("invalid", "occupation_status") => "The status must be student or working.",
         ("invalid", _) => "The value is invalid.",
-        ("invalid_url", _) => "The link must start with https://.",
+        ("invalid_url", "linkedin_url") => ProfilePlatform::LinkedIn.invalid_message(),
+        ("invalid_url", "facebook_url") => ProfilePlatform::Facebook.invalid_message(),
         ("too_long", "linkedin_url" | "facebook_url") => "The link must not exceed 512 characters.",
         ("too_long", _) => "The value must not exceed 200 characters.",
         _ => "This field is required.",
@@ -348,6 +357,14 @@ fn non_blank(value: &str) -> Result<(), validator::ValidationError> {
 
 /// Rules applied by `before_save` to the values being written. Unset or unchanged columns are
 /// skipped, so partial updates are safe.
+fn validate_linkedin(value: &str) -> Result<(), validator::ValidationError> {
+    ProfilePlatform::LinkedIn.validate(value)
+}
+
+fn validate_facebook(value: &str) -> Result<(), validator::ValidationError> {
+    ProfilePlatform::Facebook.validate(value)
+}
+
 #[derive(Debug, Validate)]
 pub struct Validator {
     #[validate(length(
@@ -382,15 +399,10 @@ pub struct Validator {
         custom(function = "crate::extractors::valid_json::https_required")
     )]
     pub github_url: Option<String>,
-    #[validate(
-        length(
-            max = 512,
-            message = "LinkedIn URL must be at most 512 characters long."
-        ),
-        url(message = "LinkedIn URL must be a valid URL."),
-        custom(function = "crate::extractors::valid_json::https_required")
-    )]
+    #[validate(custom(function = "validate_linkedin"))]
     pub linkedin_url: Option<String>,
+    #[validate(custom(function = "validate_facebook"))]
+    pub facebook_url: Option<String>,
     #[validate(
         length(
             max = 512,
@@ -582,6 +594,11 @@ impl Validatable for ActiveModel {
                 .is_set()
                 .then(|| self.linkedin_url.as_ref().clone())
                 .flatten(),
+            facebook_url: self
+                .facebook_url
+                .is_set()
+                .then(|| self.facebook_url.as_ref().clone())
+                .flatten(),
             website_url: self
                 .website_url
                 .is_set()
@@ -598,11 +615,21 @@ impl Validatable for ActiveModel {
 
 #[async_trait::async_trait]
 impl ActiveModelBehavior for super::_entities::users::ActiveModel {
-    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
+    async fn before_save<C>(mut self, _db: &C, insert: bool) -> Result<Self, DbErr>
     where
         C: ConnectionTrait,
     {
         self.validate()?;
+        for (platform, link) in [
+            (ProfilePlatform::LinkedIn, &mut self.linkedin_url),
+            (ProfilePlatform::Facebook, &mut self.facebook_url),
+        ] {
+            if let Set(Some(value)) = link {
+                *link = Set(platform.normalize(value).map_err(|error| {
+                    DbErr::Custom(format!("{}: {}", platform.field(), error.code()))
+                })?);
+            }
+        }
         if self.interest_tags.is_set()
             && self.interest_tags.as_ref().len() > MEMBER_INTEREST_TAGS_MAX
         {
@@ -662,18 +689,15 @@ impl Model {
     ///
     /// # Errors
     ///
-    /// `ProfileIncomplete` listing every missing field (or every offending field when only
-    /// invalid values remain, which the database CHECKs make unreachable in practice).
+    /// `ProfileIncomplete` listing every field that must be added or fixed.
     pub fn ensure_profile_complete(&self) -> Result<(), AppError> {
         let violations = validate_profile(&self.profile_fields());
         if violations.is_empty() {
             return Ok(());
         }
-        let mut missing_fields = missing_profile_fields(&violations);
-        if missing_fields.is_empty() {
-            missing_fields = violations.iter().map(|v| v.field).collect();
-        }
-        Err(AppError::ProfileIncomplete { missing_fields })
+        Err(AppError::ProfileIncomplete {
+            missing_fields: missing_profile_fields(&violations),
+        })
     }
 
     /// Finds a user by an already normalized (trimmed, lowercase) email.
@@ -1225,7 +1249,7 @@ mod profile_tests {
                 "{url:?}"
             );
         }
-        let prefix = "https://example.test/";
+        let prefix = "https://www.linkedin.com/in/";
         let exact = format!("{prefix}{}", "a".repeat(512 - prefix.len()));
         assert_eq!(exact.chars().count(), 512);
         let mut p = student();
@@ -1239,7 +1263,7 @@ mod profile_tests {
         );
         // The scheme check is case-insensitive.
         let mut p = student();
-        p.facebook_url = Some("HTTPS://Example.test/x");
+        p.facebook_url = Some("HTTPS://FACEBOOK.COM/x");
         assert!(validate_profile(&p).is_empty());
     }
 
@@ -1271,12 +1295,15 @@ mod profile_tests {
     }
 
     #[test]
-    fn missing_fields_helper_lists_only_required_codes() {
+    fn missing_fields_helper_lists_missing_and_invalid_fields() {
         let mut p = working();
         p.job_title = None;
         p.linkedin_url = Some("http://x.test");
         let v = validate_profile(&p);
-        assert_eq!(missing_profile_fields(&v), vec!["job_title"]);
+        assert_eq!(
+            missing_profile_fields(&v),
+            vec!["job_title", "linkedin_url"]
+        );
     }
 
     #[test]

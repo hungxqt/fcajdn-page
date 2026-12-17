@@ -12,6 +12,7 @@ use uuid::Uuid;
 pub use super::_entities::event_directory_opt_ins::{
     self, ActiveModel, Column, Entity, Model, Relation,
 };
+use crate::models::profile_links::ProfilePlatform;
 use crate::{
     errors::AppError,
     extractors::listing::{fold_vn_search, ilike_pattern},
@@ -599,7 +600,7 @@ impl Model {
                NULLIF(btrim(u.company_name), '') AS company_name,
                u.occupation_status AS occupation_status,
                u.cloud_experience_band AS cloud_experience_band,
-               CASE WHEN edo.show_linkedin THEN NULLIF(btrim(u.linkedin_url), '') ELSE NULL END AS linkedin_url,
+               CASE WHEN edo.show_linkedin THEN u.linkedin_url ELSE NULL END AS linkedin_url,
                CASE WHEN edo.show_github THEN NULLIF(btrim(u.github_url), '') ELSE NULL END AS github_url,
                to_jsonb(edo.focus_tags) AS focus_tags_json,
                edo.networking_note AS networking_note
@@ -610,7 +611,7 @@ impl Model {
              LIMIT ${limit_idx}::bigint OFFSET ${offset_idx}::bigint"
         );
 
-        let rows = DirectoryMemberRow::find_by_statement(Statement::from_sql_and_values(
+        let mut rows = DirectoryMemberRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
             data_sql,
             values,
@@ -618,6 +619,9 @@ impl Model {
         .all(db)
         .await?;
 
+        for row in &mut rows {
+            row.linkedin_url = ProfilePlatform::LinkedIn.href(row.linkedin_url.as_deref());
+        }
         Ok((rows, total))
     }
 

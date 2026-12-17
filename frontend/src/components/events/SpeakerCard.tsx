@@ -1,3 +1,4 @@
+import { profileLinkHref } from '../../lib/profileLinks';
 import { ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { PublicSpeakerAvatar } from '../speakers/PublicSpeakerAvatar';
@@ -8,7 +9,7 @@ import type { PublicSpeakerView } from '../../types/api';
 export function SpeakerCard({ speaker }: { speaker: PublicSpeakerView }) {
   const socialLinks = [
     { key: 'github', label: 'GitHub', href: toSafeHttpsHref(speaker.github_url) },
-    { key: 'linkedin', label: 'LinkedIn', href: toSafeHttpsHref(speaker.linkedin_url) },
+    { key: 'linkedin', label: 'LinkedIn', href: profileLinkHref('linkedin', speaker.linkedin_url) },
     { key: 'website', label: 'Website', href: toSafeHttpsHref(speaker.website_url) },
   ].filter((link): link is { key: string; label: string; href: string } => Boolean(link.href));
 

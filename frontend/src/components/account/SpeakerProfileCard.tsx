@@ -48,7 +48,7 @@ export function SpeakerProfileCard({
   const baseline = initialSpeakerProfile(user);
   const values = { ...baseline, ...draft };
   const { headline, default_speaker_bio: defaultBio, github_url: githubUrl, website_url: websiteUrl } = values;
-  const linkedinUrl = user?.profile?.linkedin_url ?? user?.linkedin_url;
+  const linkedinUrl = user?.profile ? user.profile.linkedin_url : user?.linkedin_url;
   const dirty = Object.entries(values).some(
     ([field, value]) => value.trim() !== baseline[field as SpeakerProfileField].trim(),
   );

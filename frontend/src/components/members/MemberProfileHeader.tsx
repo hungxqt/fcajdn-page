@@ -1,3 +1,4 @@
+import { profileLinkHref } from '../../lib/profileLinks';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Briefcase, Calendar, Check, Copy, ExternalLink, Mic, Settings } from 'lucide-react';
@@ -67,7 +68,7 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
   const externalLinks = profile.links
     ? [
         { key: 'github', label: 'GitHub', href: toSafeHttpsHref(profile.links.github_url) },
-        { key: 'linkedin', label: 'LinkedIn', href: toSafeHttpsHref(profile.links.linkedin_url) },
+        { key: 'linkedin', label: 'LinkedIn', href: profileLinkHref('linkedin', profile.links.linkedin_url) },
         { key: 'website', label: 'Website', href: toSafeHttpsHref(profile.links.website_url) },
       ].filter((item): item is { key: string; label: string; href: string } => Boolean(item.href))
     : [];
