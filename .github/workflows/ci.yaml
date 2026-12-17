@@ -617,7 +617,7 @@ jobs:
           tags: event-platform:ci-${{ github.sha }}
           build-args: |
             BUILD_SHA=${{ github.sha }}
-            CARGO_BUILD_JOBS=2
+            CARGO_BUILD_JOBS=${{ runner.environment == 'self-hosted' && '2' || '' }}
           cache-from: type=gha,scope=event-platform-ci
           no-cache-filters: runtime
       - name: Scan production image with Trivy
