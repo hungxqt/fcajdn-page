@@ -68,6 +68,7 @@ pub mod co_speakers;
 pub mod community_impact;
 pub mod data_export_and_reclaim;
 pub mod email_suppressions;
+pub mod event_feature_flags;
 pub mod event_polls;
 pub mod event_qa;
 pub mod event_recommendations;

@@ -80,6 +80,7 @@ mod m20261206_060400_extend_user_calendar_feeds;
 mod m20261206_070100_add_member_profile_fields;
 mod m20261206_070200_community_impact_analytics_indexes;
 mod m20261206_070300_user_personalization_preference;
+mod m20261216_172918_events_live_engagement_flag;
 mod m20262101_000001_google_oidc_and_identity;
 mod m20262102_000001_unified_reject_and_revoke_lifecycle;
 mod m20262103_000001_add_guest_search_check_ins;
@@ -178,6 +179,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261206_070300_user_personalization_preference::Migration),
             Box::new(m20262105_000001_add_system_feature_flags::Migration),
             Box::new(m20262106_000001_default_realtime_disabled::Migration),
+            Box::new(m20261216_172918_events_live_engagement_flag::Migration),
             // inject-above (do not remove this comment)
         ]
     }

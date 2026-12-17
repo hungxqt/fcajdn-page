@@ -12,7 +12,7 @@ export interface EventSponsorsSectionProps {
   eventId: string;
   /**
    * - `full`: Tier-grouped showcase cards for the Event Detail page.
-   * - `recap`: Compact "Supported by" band inside After This Event on completed events.
+   * - `recap`: Compact "Supported by" band shown below After this event on completed events.
    */
   variant?: 'full' | 'recap';
   /** Optional preloaded items (useful in Storybook/tests or to skip redundant fetches). */
@@ -79,15 +79,17 @@ export function EventSponsorsSection({
 
   if (variant === 'recap') {
     const flatOrdered = groups.flatMap((group) => group.items);
+    const recapHeadingId = `event-sponsors-recap-heading-${eventId}`;
     return (
-      <div
+      <section
+        aria-labelledby={recapHeadingId}
         data-slot="event-sponsors-recap"
         className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4 ui-flex ui-flex-col ui-gap-3"
       >
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-          <h3 className="ui-m-0 ui-text-sm font-semibold text-text-strong">
+          <h2 id={recapHeadingId} className="ui-m-0 ui-text-sm font-semibold text-text-strong">
             Supported by
-          </h3>
+          </h2>
           <span className="ui-text-xs text-text-muted">
             Event sponsors &amp; partners
           </span>
@@ -134,7 +136,7 @@ export function EventSponsorsSection({
             );
           })}
         </ul>
-      </div>
+      </section>
     );
   }
 

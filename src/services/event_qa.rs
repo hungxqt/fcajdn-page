@@ -259,6 +259,8 @@ pub async fn create_question(
     if !event.qa_enabled {
         return Err(AppError::QaDisabled);
     }
+    // Questions are a live interaction: they open with check-in and close when the event ends.
+    event.ensure_live_interaction_open(Utc::now())?;
 
     if event.qa_require_check_in && actor.role != Role::Admin {
         let checked_in = event_check_ins::Entity::find()
@@ -380,6 +382,7 @@ pub async fn toggle_upvote(
     if !event.qa_enabled {
         return Err(AppError::QaDisabled);
     }
+    event.ensure_live_interaction_open(Utc::now())?;
 
     let q = qa_model::Model::find_by_pid_for_update(&tx, q_pid)
         .await?

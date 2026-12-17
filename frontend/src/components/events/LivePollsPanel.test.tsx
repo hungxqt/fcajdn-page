@@ -107,7 +107,7 @@ describe('LivePollsPanel', () => {
 
     const { container } = render(
       <MemoryRouter>
-        <LivePollsPanel eventId="ev-1" eventStatus="published" loginHref="/login?next=%2Fevents%2Fev-1" />
+        <LivePollsPanel eventId="ev-1" mode="live" loginHref="/login?next=%2Fevents%2Fev-1" />
       </MemoryRouter>,
     );
 
@@ -183,7 +183,7 @@ describe('LivePollsPanel', () => {
 
     render(
       <MemoryRouter>
-        <LivePollsPanel eventId="ev-1" eventStatus="published" loginHref="/login?next=%2Fevents%2Fev-1" />
+        <LivePollsPanel eventId="ev-1" mode="live" loginHref="/login?next=%2Fevents%2Fev-1" />
       </MemoryRouter>,
     );
 
@@ -194,5 +194,45 @@ describe('LivePollsPanel', () => {
     expect(screen.getByText('Correct answer')).toBeInTheDocument();
     expect(screen.getByText(/HTTP 304 Not Modified tells the client/i)).toBeInTheDocument();
     expect(screen.getByText('You picked the exact correct quiz answer!')).toBeInTheDocument();
+  });
+
+  it('renders nothing while no poll exists and keeps the list mounted for the first poll', async () => {
+    const fetchSpy = vi.spyOn(livePollsApi, 'fetchPublicEventPolls').mockResolvedValue({
+      notModified: false,
+      etag: 'W/"empty"',
+      data: { event_id: 'ev-1', event_title: 'Cloud Day', polls: [], recommended_poll_interval_ms: 20000 },
+    });
+    const onContentChange = vi.fn();
+    const { container } = render(
+      <MemoryRouter>
+        <LivePollsPanel eventId="ev-1" mode="live" loginHref="/login" onContentChange={onContentChange} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalled());
+    expect(screen.queryByRole('heading')).toBeNull();
+    expect(screen.queryByText(/No live polls/)).toBeNull();
+    expect(container.querySelector('[data-slot="live-polls-panel"]')).toHaveAttribute('data-empty', 'true');
+    expect(onContentChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('labels finished polls as read-only results after the event', async () => {
+    vi.spyOn(livePollsApi, 'fetchPublicEventPolls').mockResolvedValue({
+      notModified: false,
+      etag: 'W/"done"',
+      data: {
+        event_id: 'ev-1',
+        event_title: 'Cloud Day',
+        polls: [makePoll({ status: 'closed', viewer_can_vote: false, viewer_ineligible_reason: 'poll_closed' })],
+        recommended_poll_interval_ms: 20000,
+      },
+    });
+    render(
+      <MemoryRouter>
+        <LivePollsPanel eventId="ev-1" mode="archive" loginHref="/login" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Poll and quiz results' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Submit vote' })).toBeNull();
   });
 });

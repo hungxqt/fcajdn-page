@@ -161,7 +161,8 @@ export function EventParticipationView() {
     isConfirmedDirectoryParticipant &&
     entry.event.status !== 'draft' &&
     entry.event.status !== 'cancelled' &&
-    detail?.networking_directory_enabled !== false,
+    // Shown only once the event detail confirms the organizer switch is on.
+    detail?.networking_directory_enabled === true,
   );
 
   useEffect(() => {

@@ -188,6 +188,8 @@ pub struct CreateEventParams {
     #[serde(default)]
     pub networking_directory_enabled: Option<bool>,
     #[serde(default)]
+    pub live_engagement_enabled: Option<bool>,
+    #[serde(default)]
     pub rsvp_reconfirmation_enabled: Option<bool>,
     #[serde(default)]
     pub rsvp_reconfirmation_lead_hours: Option<i32>,
@@ -248,6 +250,8 @@ pub struct UpdateEventParams {
     pub qa_require_check_in: Option<bool>,
     #[serde(default)]
     pub networking_directory_enabled: Option<bool>,
+    #[serde(default)]
+    pub live_engagement_enabled: Option<bool>,
     #[serde(default)]
     pub rsvp_reconfirmation_enabled: Option<bool>,
     #[serde(default)]
@@ -585,6 +589,7 @@ async fn create(
         || params.qa_enabled.is_some()
         || params.qa_require_check_in.is_some()
         || params.networking_directory_enabled.is_some()
+        || params.live_engagement_enabled.is_some()
     {
         events::update(
             &ctx,
@@ -605,6 +610,7 @@ async fn create(
                 qa_enabled: params.qa_enabled,
                 qa_require_check_in: params.qa_require_check_in,
                 networking_directory_enabled: params.networking_directory_enabled,
+                live_engagement_enabled: params.live_engagement_enabled,
                 ..Default::default()
             },
         )
@@ -684,6 +690,7 @@ async fn update(
         qa_enabled: params.qa_enabled,
         qa_require_check_in: params.qa_require_check_in,
         networking_directory_enabled: params.networking_directory_enabled,
+        live_engagement_enabled: params.live_engagement_enabled,
         rsvp_reconfirmation_enabled: params.rsvp_reconfirmation_enabled,
         rsvp_reconfirmation_lead_hours: params.rsvp_reconfirmation_lead_hours,
         rsvp_reconfirmation_auto_release_enabled: params.rsvp_reconfirmation_auto_release_enabled,

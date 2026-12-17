@@ -59,6 +59,7 @@ pub struct Model {
     pub rsvp_reconfirmation_auto_release_enabled: bool,
     pub rsvp_reconfirmation_deadline_hours: Option<i32>,
     pub networking_directory_enabled: bool,
+    pub live_engagement_enabled: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

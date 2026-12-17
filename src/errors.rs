@@ -83,6 +83,8 @@ pub enum AppError {
     DirectoryIneligible,
     /// 403 `directory_disabled` (`P2-F02`).
     DirectoryDisabled,
+    /// 403 `live_engagement_disabled`. The organizer turned live reactions and presence off.
+    LiveEngagementDisabled,
     /// 404 `not_found`.
     NotFound,
     /// 404 `avatar_unavailable`. Active avatar row exists, but object is missing in storage.
@@ -177,6 +179,10 @@ pub enum AppError {
     /// 409 `event_not_open_for_registration`. `reason` becomes `errors.reason`
     /// (`cancelled`, `completed`, `registration_closed`, or `started`).
     EventNotOpenForRegistration { reason: &'static str },
+    /// 409 `live_interaction_closed`. Live Q&A, polls, reactions and presence accept input from
+    /// check-in opening until the event ends; `reason` becomes `errors.reason` (`not_started`,
+    /// `ended`).
+    LiveInteractionClosed { reason: &'static str },
     /// 409 `cancellation_window_closed`.
     CancellationWindowClosed,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
@@ -530,6 +536,7 @@ impl AppError {
             | Self::LabChecklistIneligible
             | Self::DirectoryIneligible
             | Self::DirectoryDisabled
+            | Self::LiveEngagementDisabled
             | Self::PollIneligible { .. }
             | Self::PollAnonymous
             | Self::SelfReviewForbidden => StatusCode::FORBIDDEN,
@@ -582,6 +589,7 @@ impl AppError {
             | Self::RegistrationNotActive { .. }
             | Self::ApplicationLimitReached { .. }
             | Self::EventNotOpenForRegistration { .. }
+            | Self::LiveInteractionClosed { .. }
             | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. }
             | Self::BatchInvalidStateTransition { .. }
@@ -745,6 +753,7 @@ impl AppError {
             Self::QaCheckInRequired => "qa_check_in_required",
             Self::DirectoryIneligible => "directory_ineligible",
             Self::DirectoryDisabled => "directory_disabled",
+            Self::LiveEngagementDisabled => "live_engagement_disabled",
             Self::NotFound => "not_found",
             Self::AvatarUnavailable => "avatar_unavailable",
             Self::TicketNotFound => "ticket_not_found",
@@ -791,6 +800,7 @@ impl AppError {
             Self::RegistrationNotActive { .. } => "registration_not_active",
             Self::ApplicationLimitReached { .. } => "application_limit_reached",
             Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
+            Self::LiveInteractionClosed { .. } => "live_interaction_closed",
             Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } | Self::BatchInvalidStateTransition { .. } => {
                 "invalid_state_transition"
@@ -1117,7 +1127,8 @@ impl From<AppError> for loco_rs::Error {
                     AppError::ConfirmationRequired { warnings } => {
                         Some(json!({ "warnings": warnings }))
                     }
-                    AppError::EventNotOpenForRegistration { reason } => {
+                    AppError::EventNotOpenForRegistration { reason }
+                    | AppError::LiveInteractionClosed { reason } => {
                         Some(json!({ "reason": reason }))
                     }
                     AppError::EventNotOpenForSpeakerApplications { reason } => {
@@ -4390,6 +4401,18 @@ mod tests {
         let limit = detail(AppError::PollLimitReached { limit: 50 });
         assert_eq!(limit.error.as_deref(), Some("poll_limit_reached"));
         assert_eq!(limit.errors, Some(json!({ "limit": 50 })));
+
+        let engagement = AppError::LiveEngagementDisabled;
+        assert_eq!(engagement.status(), StatusCode::FORBIDDEN);
+        let d = detail(engagement);
+        assert_eq!(d.error.as_deref(), Some("live_engagement_disabled"));
+        assert!(d.errors.is_none());
+
+        let closed = AppError::LiveInteractionClosed { reason: "ended" };
+        assert_eq!(closed.status(), StatusCode::CONFLICT);
+        let d = detail(closed);
+        assert_eq!(d.error.as_deref(), Some("live_interaction_closed"));
+        assert_eq!(d.errors, Some(json!({ "reason": "ended" })));
 
         let rl = AppError::RateLimited {
             retry_after_seconds: 42,

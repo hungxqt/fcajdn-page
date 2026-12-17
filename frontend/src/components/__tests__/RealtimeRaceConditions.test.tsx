@@ -245,6 +245,7 @@ function makeAdminEventDetail(overrides: Partial<AdminEventView> = {}): AdminEve
     qa_enabled: true,
     qa_require_check_in: false,
     networking_directory_enabled: true,
+    live_engagement_enabled: true,
     intake_questions: [],
     created_at: '2026-12-01T00:00:00Z',
     updated_at: '2026-12-01T00:00:00Z',
@@ -299,6 +300,7 @@ function makePublicEvent(overrides: Partial<EventView> = {}): EventView {
     qa_enabled: true,
     qa_require_check_in: false,
     networking_directory_enabled: true,
+    live_engagement_enabled: true,
     intake_questions: [],
     created_at: '2026-12-01T00:00:00Z',
     updated_at: '2026-12-01T00:00:00Z',
@@ -750,7 +752,7 @@ describe('Realtime & RefreshCoordinator race conditions', () => {
       </AuthCtx.AuthProvider>,
     );
 
-    const sidebarHeading = await screen.findByRole('heading', { name: 'Join event' });
+    const sidebarHeading = await screen.findByRole('heading', { name: 'Event registration' });
     const aside = within(sidebarHeading.closest('aside')!);
     fireEvent.click(await aside.findByRole('button', { name: 'Apply to attend' }));
     fireEvent.change(await screen.findByLabelText(/Reason for attending/i), {
