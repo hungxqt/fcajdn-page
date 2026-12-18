@@ -125,10 +125,15 @@ describe('Compare events', () => {
     expect(await screen.findByRole('link', { name: 'Lê An' })).toHaveAttribute('href', '/admin/users/u%2F1');
     expect(screen.getByText('l***@example.test')).toBeInTheDocument();
     expect(screen.getByText(/event is in progress/)).toBeInTheDocument();
-    expect(screen.getByText('26 checked in')).toBeInTheDocument();
-    expect(screen.getByText('24 checked in')).toBeInTheDocument();
+    const basis = screen.getByRole('combobox', { name: 'Compare by' });
+    expect(basis).toHaveValue('registered');
+    expect(within(basis).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['Registered', 'Checked in']);
+    expect(screen.getByText('26 registered')).toBeVisible();
+    expect(screen.getByText('24 registered')).toBeVisible();
+    expect(screen.getByText('See who registered for both events or just one.')).toBeVisible();
     expect(Object.fromEntries(requests[0])).toEqual({
-      event_a: a.id, event_b: b.id, basis: 'checked_in', segment: 'both', page: '1', page_size: '20',
+      event_a: a.id, event_b: b.id, basis: 'registered', segment: 'both', page: '1', page_size: '20',
     });
     expect(screen.getByRole('tab', { name: 'Both events 21' })).toHaveAttribute('aria-selected', 'true');
     const bottom = screen.getAllByRole('navigation', { name: 'Pagination' })[1];
@@ -141,32 +146,34 @@ describe('Compare events', () => {
     await user.click(screen.getByRole('tab', { name: 'Only B 3' }));
     await screen.findByText('Lê An');
     expect(requests.at(-1)?.get('segment')).toBe('b_only');
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Compare by' }), 'registered');
+    await user.selectOptions(basis, 'checked_in');
     await screen.findByText('Lê An');
-    expect(requests.at(-1)?.get('basis')).toBe('registered');
-    expect(screen.getByText('26 registered')).toBeVisible();
-    expect(screen.getByText('24 registered')).toBeVisible();
-    expect(screen.getByText('See who registered for both events or just one.')).toBeVisible();
+    expect(requests.at(-1)?.get('basis')).toBe('checked_in');
+    expect(new URLSearchParams(screen.getByTestId('search-params').textContent ?? '').get('basis'))
+      .toBe('checked_in');
+    expect(screen.getByText('26 checked in')).toBeVisible();
+    expect(screen.getByText('24 checked in')).toBeVisible();
+    expect(screen.getByText(/See who checked in at both events/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Swap events' }));
     await waitFor(() => expect(Object.fromEntries(requests.at(-1)!)).toMatchObject({
-      event_a: b.id, event_b: a.id, page: '1', segment: 'b_only', basis: 'registered',
+      event_a: b.id, event_b: a.id, page: '1', segment: 'b_only', basis: 'checked_in',
     }));
   });
 
   it('restores the selected events, basis, tab and page from the URL', async () => {
     const { requests } = setup(() => json({
       ...report, meta: { ...report.meta, page: 2 },
-    }), comparisonUrl({ basis: 'registered', segment: 'a_only', page: '2' }));
+    }), comparisonUrl({ basis: 'checked_in', segment: 'a_only', page: '2' }));
 
     expect(await screen.findByText('Lê An')).toBeVisible();
     expect(screen.getByText(a.title)).toBeVisible();
     expect(screen.getByText(b.title)).toBeVisible();
-    expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('registered');
+    expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('checked_in');
     expect(screen.getByRole('tab', { name: 'Only A 5' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('group', { name: 'Top pagination, page 2 of 2' })).toBeVisible();
     expect(requests).toHaveLength(1);
     expect(Object.fromEntries(requests[0])).toEqual({
-      event_a: a.id, event_b: b.id, basis: 'registered', segment: 'a_only', page: '2', page_size: '20',
+      event_a: a.id, event_b: b.id, basis: 'checked_in', segment: 'a_only', page: '2', page_size: '20',
     });
   });
 
@@ -186,7 +193,8 @@ describe('Compare events', () => {
       const { requests } = setup(undefined, comparisonUrl({ basis: 'guest', segment: 'constructor', page }));
 
       expect(await screen.findByText('Lê An')).toBeVisible();
-      expect(Object.fromEntries(requests[0])).toMatchObject({ basis: 'checked_in', segment: 'both', page: '1' });
+      expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('registered');
+      expect(Object.fromEntries(requests[0])).toMatchObject({ basis: 'registered', segment: 'both', page: '1' });
     },
   );
 
@@ -215,7 +223,7 @@ describe('Compare events', () => {
     const upcoming = { ...b, starts_at: '2099-07-31T20:00:00Z', has_check_ins: false };
     const { requests } = setup(() => json({
       ...report, events: { a, b: upcoming }, summary: { ...report.summary, b_total: 0 },
-    }), comparisonUrl());
+    }), comparisonUrl({ basis: 'checked_in' }));
 
     expect(await screen.findByText(/No check-ins yet\. This event starts on 08\/01\/2099\./)).toBeVisible();
     expect(screen.getByText('0 checked in')).toBeVisible();
@@ -244,8 +252,7 @@ describe('Compare events', () => {
         summary: { a_total: 0, b_total: 1, both: 0, a_only: 0, b_only: 1 },
         meta: { ...report.meta, total_items: 0, total_pages: 0 },
       });
-    });
-    await chooseBoth();
+    }, comparisonUrl({ basis: 'checked_in' }));
     expect(await screen.findByText(/No attendee check-ins recorded/)).toBeInTheDocument();
     expect(screen.getByText('No attendees in this group.')).toBeInTheDocument();
     const basis = screen.getByRole('combobox', { name: 'Compare by' });
