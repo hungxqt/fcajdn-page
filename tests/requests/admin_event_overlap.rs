@@ -155,7 +155,16 @@ async fn compares_attendees_by_person_across_live_and_completed_events() {
 
         seed_tracked_participation(&ctx, bid, both.id, "attendee", past).await;
         seed_tracked_participation(&ctx, bid, right.id, "attendee", past).await;
-        let result = get(&request, &session, &pair, 200).await;
+        let default_result = get(&request, &session, &pair, 200).await;
+        let registered_result = get(&request, &session, &registered, 200).await;
+        assert_eq!(default_result, registered_result);
+        assert_eq!(
+            default_result["summary"],
+            json!({"a_total":2,"b_total":3,"both":2,"a_only":0,"b_only":1})
+        );
+
+        let checked_in = format!("{pair}&basis=checked_in");
+        let result = get(&request, &session, &checked_in, 200).await;
         assert_eq!(result["events"]["a"]["id"], a);
         assert_eq!(result["events"]["a"]["status"], "published");
         assert_eq!(result["events"]["b"]["status"], "completed");
@@ -171,8 +180,8 @@ async fn compares_attendees_by_person_across_live_and_completed_events() {
         assert!(!result.to_string().contains(&both.email));
 
         for (params, pid) in [
-            (format!("{pair}&segment=a_only"), left.pid),
-            (format!("{pair}&segment=b_only"), right.pid),
+            (format!("{checked_in}&segment=a_only"), left.pid),
+            (format!("{checked_in}&segment=b_only"), right.pid),
             (
                 format!("event_a={b}&event_b={a}&segment=a_only&basis=checked_in"),
                 right.pid,
