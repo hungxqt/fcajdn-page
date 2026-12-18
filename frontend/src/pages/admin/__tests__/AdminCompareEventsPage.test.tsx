@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { matchRoutes, MemoryRouter } from 'react-router-dom';
+import { matchRoutes, MemoryRouter, useLocation } from 'react-router-dom';
 import { pageRoutes } from '../../../routes';
 import type { EventOverlapResponse } from '../../../types/generated/EventOverlapResponse';
 
@@ -11,11 +11,11 @@ vi.mock('../../../context/AuthContext', () => ({ useAuth: () => auth }));
 
 const path = '/admin/analytics/compare';
 const a = {
-  id: 'a', title: 'Cloud Lab', status: 'completed', starts_at: '2025-07-01T01:00:00Z',
+  id: 'aaaaaaaa-0000-4000-8000-000000000000', title: 'Cloud Lab', status: 'completed', starts_at: '2025-07-01T01:00:00Z',
   ends_at: '2025-07-01T02:00:00Z', has_check_ins: true,
 } as const;
 const b = {
-  id: 'b', title: 'Data Day', status: 'published', starts_at: '2025-08-01T01:00:00Z',
+  id: 'bbbbbbbb-0000-4000-8000-000000000000', title: 'Data Day', status: 'published', starts_at: '2025-08-01T01:00:00Z',
   ends_at: '2099-08-01T02:00:00Z', has_check_ins: true,
 } as const;
 const report: EventOverlapResponse = {
@@ -29,7 +29,15 @@ function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function setup(compare: (params: URLSearchParams) => Response | Promise<Response> = () => json(report)) {
+function comparisonUrl(params: Record<string, string> = {}) {
+  return path + '?' + new URLSearchParams({ event_a: a.id, event_b: b.id, ...params });
+}
+
+function CurrentSearch() {
+  return <output data-testid="search-params">{useLocation().search}</output>;
+}
+
+function setup(compare: (params: URLSearchParams) => Response | Promise<Response> = () => json(report), entry = path) {
   const requests: URLSearchParams[] = [];
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(String(input), 'http://localhost');
@@ -38,12 +46,17 @@ function setup(compare: (params: URLSearchParams) => Response | Promise<Response
       requests.push(params);
       return compare(params);
     }
+    if (url.pathname === '/api/v1/admin/events/' + b.id) return json(b);
     if (url.pathname === '/api/v1/admin/events') {
       const completed = params.get('status') === 'completed';
       const page = Number(params.get('page'));
-      const older = { ...a, id: 'c', title: 'Older event' };
+      const older = { ...a, id: 'cccccccc-0000-4000-8000-000000000000', title: 'Older event' };
+      const other = {
+        ...b,
+        location: { type: 'in_person', venue_name: 'AWS Center Đà Nẵng' },
+      };
       return json({
-        data: completed ? [page === 1 ? a : older] : [b],
+        data: completed ? [page === 1 ? a : older] : [other],
         meta: { page, page_size: 4, total_items: completed ? 5 : 1, total_pages: completed ? 2 : 1 },
       });
     }
@@ -51,7 +64,8 @@ function setup(compare: (params: URLSearchParams) => Response | Promise<Response
   });
   const route = matchRoutes(pageRoutes, path)?.at(-1)?.route;
   render(
-    <MemoryRouter initialEntries={[path]}>
+    <MemoryRouter initialEntries={[entry]}>
+      <CurrentSearch />
       <Suspense>{route?.element}</Suspense>
     </MemoryRouter>,
   );
@@ -87,6 +101,7 @@ describe('Compare events', () => {
     fireEvent.change(search, { target: { value: 'Đ' } });
     expect(screen.getByText(/at least two characters/)).toBeInTheDocument();
     fireEvent.change(search, { target: { value: 'Đà Nẵng' } });
+    expect(await screen.findByRole('button', { name: /Data Day.*AWS Center Đà Nẵng/ })).toBeVisible();
     fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
     fireEvent.click(await screen.findByRole('button', { name: /Older event/ }));
     const params = fetch.mock.calls.map(([url]) => new URL(String(url), 'http://localhost').searchParams);
@@ -110,10 +125,10 @@ describe('Compare events', () => {
     expect(await screen.findByRole('link', { name: 'Lê An' })).toHaveAttribute('href', '/admin/users/u%2F1');
     expect(screen.getByText('l***@example.test')).toBeInTheDocument();
     expect(screen.getByText(/event is in progress/)).toBeInTheDocument();
-    expect(screen.getByText('26 attendees')).toBeInTheDocument();
-    expect(screen.getByText('24 attendees')).toBeInTheDocument();
+    expect(screen.getByText('26 checked in')).toBeInTheDocument();
+    expect(screen.getByText('24 checked in')).toBeInTheDocument();
     expect(Object.fromEntries(requests[0])).toEqual({
-      event_a: 'a', event_b: 'b', basis: 'checked_in', segment: 'both', page: '1', page_size: '20',
+      event_a: a.id, event_b: b.id, basis: 'checked_in', segment: 'both', page: '1', page_size: '20',
     });
     expect(screen.getByRole('tab', { name: 'Both events 21' })).toHaveAttribute('aria-selected', 'true');
     const bottom = screen.getAllByRole('navigation', { name: 'Pagination' })[1];
@@ -129,10 +144,86 @@ describe('Compare events', () => {
     await user.selectOptions(screen.getByRole('combobox', { name: 'Compare by' }), 'registered');
     await screen.findByText('Lê An');
     expect(requests.at(-1)?.get('basis')).toBe('registered');
+    expect(screen.getByText('26 registered')).toBeVisible();
+    expect(screen.getByText('24 registered')).toBeVisible();
+    expect(screen.getByText('See who registered for both events or just one.')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Swap events' }));
     await waitFor(() => expect(Object.fromEntries(requests.at(-1)!)).toMatchObject({
-      event_a: 'b', event_b: 'a', page: '1', segment: 'b_only', basis: 'registered',
+      event_a: b.id, event_b: a.id, page: '1', segment: 'b_only', basis: 'registered',
     }));
+  });
+
+  it('restores the selected events, basis, tab and page from the URL', async () => {
+    const { requests } = setup(() => json({
+      ...report, meta: { ...report.meta, page: 2 },
+    }), comparisonUrl({ basis: 'registered', segment: 'a_only', page: '2' }));
+
+    expect(await screen.findByText('Lê An')).toBeVisible();
+    expect(screen.getByText(a.title)).toBeVisible();
+    expect(screen.getByText(b.title)).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('registered');
+    expect(screen.getByRole('tab', { name: 'Only A 5' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('group', { name: 'Top pagination, page 2 of 2' })).toBeVisible();
+    expect(requests).toHaveLength(1);
+    expect(Object.fromEntries(requests[0])).toEqual({
+      event_a: a.id, event_b: b.id, basis: 'registered', segment: 'a_only', page: '2', page_size: '20',
+    });
+  });
+
+  it('keeps a valid selection when the other event ID is malformed', async () => {
+    const { requests } = setup(undefined, comparisonUrl({ event_a: 'bad-id', basis: 'registered' }));
+
+    expect(await screen.findByText(b.title)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Choose event A' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Change event B' })).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('registered');
+    expect(requests).toHaveLength(0);
+  });
+
+  it.each(['0', '-1', '1.5', '2more', '1000001', '9007199254740992'])(
+    'uses the defaults for invalid basis, segment and page %s',
+    async (page) => {
+      const { requests } = setup(undefined, comparisonUrl({ basis: 'guest', segment: 'constructor', page }));
+
+      expect(await screen.findByText('Lê An')).toBeVisible();
+      expect(Object.fromEntries(requests[0])).toMatchObject({ basis: 'checked_in', segment: 'both', page: '1' });
+    },
+  );
+
+  it.each(['A', 'B'] as const)('clears Event %s and returns focus to its Choose button', async (slot) => {
+    const user = userEvent.setup();
+    const { requests } = setup(undefined, comparisonUrl({ basis: 'registered', page: '2' }));
+    await screen.findByText('Lê An');
+    await user.click(screen.getByRole('button', { name: 'Clear event ' + slot }));
+
+    const other = slot === 'A' ? 'B' : 'A';
+    expect(screen.getByRole('button', { name: 'Choose event ' + slot })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Change event ' + other })).toBeVisible();
+    expect(screen.getByText(slot === 'A' ? b.title : a.title)).toBeVisible();
+    expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('registered');
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Lê An' })).not.toBeInTheDocument();
+    expect(Object.fromEntries(new URLSearchParams(screen.getByTestId('search-params').textContent ?? ''))).toEqual({
+      ['event_' + other.toLowerCase()]: slot === 'A' ? b.id : a.id,
+      basis: 'registered', segment: 'both', page: '1',
+    });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('shows the start date in Vietnam time and offers Registered for an upcoming event', async () => {
+    const user = userEvent.setup();
+    const upcoming = { ...b, starts_at: '2099-07-31T20:00:00Z', has_check_ins: false };
+    const { requests } = setup(() => json({
+      ...report, events: { a, b: upcoming }, summary: { ...report.summary, b_total: 0 },
+    }), comparisonUrl());
+
+    expect(await screen.findByText(/No check-ins yet\. This event starts on 08\/01\/2099\./)).toBeVisible();
+    expect(screen.getByText('0 checked in')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Switch to Registered' }));
+    expect(await screen.findByText('0 registered')).toBeVisible();
+    expect(screen.queryByText(/No check-ins yet/)).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('registered');
+    expect(requests.at(-1)?.get('basis')).toBe('registered');
   });
 
   it('discards stale responses, warns for missing check-ins and handles empty, error and retry', async () => {
