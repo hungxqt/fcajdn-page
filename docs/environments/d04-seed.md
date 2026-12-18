@@ -53,8 +53,10 @@ Sau khi API và UI D04 đã triển khai, mở [Compare events](https://dev-page
 
 | Basis | Tổng A | Tổng B | Both events | Only A | Only B | Both trang 2 với 20 dòng/trang |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `registered` (mặc định) | 27 | 26 | 23 | 4 | 3 | 3 |
 | `checked_in` | 26 | 24 | 21 | 5 | 3 | 1 |
-| `registered` | 27 | 26 | 23 | 4 | 3 | 3 |
+
+Trang Compare events mặc định chọn Registered khi URL thiếu `basis` hoặc giá trị không hợp lệ. API dùng `registered` khi bỏ tham số `basis`. Chọn Checked in để đặt `basis=checked_in` trên URL.
 
 Dùng [API mặc định](https://dev-page.awsfcaj.tech/api/v1/admin/attendee-overlap?event_a=44303400-0000-4000-a000-000000020001&event_b=44303400-0000-4000-a000-000000020002) để đối chiếu. Thử đổi `basis`, `segment` (`both`, `a_only`, `b_only`), `page` và `page_size`. Đảo A/B phải giữ nguyên Both và hoán đổi hai nhóm Only.
 

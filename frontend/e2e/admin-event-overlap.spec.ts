@@ -104,14 +104,26 @@ test('global admins can compare check-ins and registrations across two events', 
   await page.getByRole('link', { name: 'Compare events' }).click();
   await expect(page).toHaveURL(/\/admin\/analytics\/compare$/);
   const basis = page.getByRole('combobox', { name: 'Compare by' });
-  await expect(basis).toHaveValue('checked_in');
+  await expect(basis).toHaveValue('registered');
+  await expect(basis.locator('option')).toHaveText(['Registered', 'Checked in']);
   await page.setViewportSize({ width: 390, height: 800 });
   await expect(basis).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText(/See who checked in at both events/)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('See who registered for both events or just one.')).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1280, height: 800 });
   await selectEvents(page, titleA, titleB);
   const upcomingMessage = page.getByText(/No check-ins yet\. This event starts on/);
   const switchToRegistered = page.getByRole('button', { name: 'Switch to Registered' });
+  const list = page.getByRole('list', { name: 'Attendees' });
+  const profiles = list.getByRole('link');
+  await expect(profiles).toHaveText([shared.name, onlyA.name]);
+  await expect(page.getByText('2 registered', { exact: true })).toBeVisible();
+  await expect(page.getByText('4 registered', { exact: true })).toBeVisible();
+  await expect(upcomingMessage).toHaveCount(0);
+  await expect(switchToRegistered).toHaveCount(0);
+  await expect(page.getByText(/Results may change/)).toHaveCount(2);
+
+  await basis.selectOption('checked_in');
+  await expect(page).toHaveURL((url) => url.searchParams.get('basis') === 'checked_in');
   await expect(upcomingMessage).toBeVisible();
   await expect(switchToRegistered).toBeVisible();
   for (const width of [390, 768]) {
@@ -129,8 +141,6 @@ test('global admins can compare check-ins and registrations across two events', 
   await sharedAtB();
   await secondAtB();
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-  const list = page.getByRole('list', { name: 'Attendees' });
-  const profiles = list.getByRole('link');
   await expect(profiles).toHaveText([shared.name]);
   await expect(page.getByText(/No check-ins yet/)).toHaveCount(0);
   await expect(list.getByText('s***@example.test', { exact: true })).toBeVisible();

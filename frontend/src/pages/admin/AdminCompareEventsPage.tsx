@@ -18,7 +18,7 @@ import { useComparisonQuery } from './compare-events/useComparisonQuery';
 
 const segments = { both: 'Both events', a_only: 'Only A', b_only: 'Only B' };
 type Segment = keyof typeof segments;
-type Basis = 'checked_in' | 'registered';
+type Basis = 'registered' | 'checked_in';
 type Slot = 'a' | 'b';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,7 +44,7 @@ function readComparison(params: URLSearchParams): {
   return {
     a,
     b: b === a ? undefined : b,
-    basis: basis === 'registered' ? basis : 'checked_in',
+    basis: basis === 'checked_in' ? basis : 'registered',
     segment: segment === 'a_only' || segment === 'b_only' ? segment : 'both',
     page: page >= 1 && page <= 1_000_000 ? page : 1,
   };
@@ -178,8 +178,8 @@ export function AdminCompareEventsPage() {
           <NativeSelect ref={basisSelect} className="min-h-control-lg" value={basis}
             aria-describedby="comparison-help comparison-rules"
             onChange={(event) => changeBasis(event.target.value as Basis)}>
-            <option value="checked_in">Checked in</option>
             <option value="registered">Registered</option>
+            <option value="checked_in">Checked in</option>
           </NativeSelect>
         </label>
         <p id="comparison-help" className="ui-m-0 text-text-muted ui-text-sm">

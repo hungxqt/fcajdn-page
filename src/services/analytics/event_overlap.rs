@@ -25,8 +25,8 @@ use crate::{
 #[serde(rename_all = "snake_case")]
 enum Basis {
     #[default]
-    CheckedIn,
     Registered,
+    CheckedIn,
 }
 
 #[derive(Debug, Default, Deserialize)]
