@@ -6,7 +6,7 @@
 - **Purpose:** replace the wrapping legacy header that causes 375px horizontal overflow (radius finding D1), preserve every existing route, and provide a keyboard-first admin frame.
 - **Tokens:** `layout.header-height` (52px), `layout.header-height-mobile` (48px), `layout.bottom-nav-height` (56px), `layout.sidebar-width` (220px), `layout.container-max`; grid 12/8/4, gutters `layout.gutter` (16px; 12px on 4 columns); page insets `spacing.ext-16` / `spacing.7` / `spacing.ext-32`; `layout.section-gap[-mobile]`; cards `radius.md`, buttons/badges `radius.lg`. Type: `typography.label-md`, `body-sm`, `heading-md`; dates/codes use Geist Mono + tabular nums.
 - **Surface:** page `color.surface.base` or `surface.muted`; header, bottom navigation, drawer scrim, and sticky bars are the only glass layers. Use `glass.bg` + `blur.lg` + `glass.border`, fall back to `glass.fallback` without backdrop support and under reduced transparency.
-- **Universal interactive states:** default; hover `surface.hover` or `action.primary-hover`; focus-visible `shadow.focus` with an unclipped 2px black ring; active no transform; disabled 50% opacity/no pointer action; loading keeps dimensions and has `aria-busy`; error has visible `status.error-text` copy. Reduce motion to instant color changes.
+- **Universal interactive states:** default; hover `surface.hover` or `action.primary-hover`; focus-visible `shadow.focus` with an unclipped 2px ring (black in Light; in Ink a white ring behind a 2px canvas gap); active no transform; disabled 50% opacity/no pointer action; loading keeps dimensions and has `aria-busy`; error has visible `status.error-text` copy. Reduce motion to instant color changes.
 
 ## `TopNav` and `SkipLink`
 **Purpose:** global public/member navigation, with the main content skip target as the first focusable element.
@@ -26,6 +26,19 @@
 - 1440: 12-column, logo/link group spans 7 and account group 5, 32px inset.
 
 **Keyboard/screen reader:** skip link becomes visible on focus; menu uses `aria-expanded`, `aria-controls`, focus trap and return focus; logo link says `Trang chủ FCAJ`; avatar has accessible name `Mở menu tài khoản`.
+
+**Theme controls (Light / Ink, see DESIGN.md "Themes: Light and Ink"):** rendered only while `<html data-ink-theme="enabled">`; all are hidden when the `ink_theme_enabled` switch is off.
+- Quick toggle (`ThemeQuickToggle`): 44px icon pill, accessible name `Ink theme`, `aria-pressed` = Ink is showing. First item of the right cluster, before the notification bell (signed in) or `Sign in` (guest). Shown from 1024px up for every role; not rendered below 1024px, because the 768px guest header has 8px of slack and the 320px guest and staff headers have none. It flips between Light and Ink and stores the explicit choice.
+- Account menu (`ThemeMenuRadioGroup`, 768px and up, signed in): a `Theme` label and a radio group `System` / `Light` / `Ink` above the `Sign out` separator. The menu stays open after a choice so the ink spreads from the chosen item.
+- Site menu sheet (`ThemeSelector`, below 768px, every role): a segmented radio group with the visible label `Theme`, before `Sign out` (signed in) or at the top of the sign-in block (guest).
+- Account settings: tab `Appearance` (`/me/profile/appearance`) with a `Theme` card, the same segmented selector and the note `Saved in this browser. System follows your device setting.`
+- Guests between 768px and 1023px have no theme control and follow System.
+
+```text
+1440 guest:     [logo 32][links] .......... [ink toggle 44][Sign in][Create account]
+1440 signed in: [logo 32][links] .......... [ink toggle 44][bell][avatar menu: ... Theme (System|Light|Ink) | Sign out]
+375:            [logo 28] ........................ [Site menu -> sheet: links ... Theme [System|Light|Ink] ... Sign out]
+```
 
 ## `MobileBottomNav`
 **Purpose:** one-handed primary navigation on member/public index pages. Four equal targets: `Trang chủ` (`/`), `Sự kiện` (`/events`), `Vé QR` (`/me/participations`, with text label even if no ticket), `Cá nhân` (`/me`). Use icon + label, `aria-current="page"`, visual target 44px inside the 56px glass bar.

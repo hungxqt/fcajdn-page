@@ -9,6 +9,19 @@ Read before writing any UI in `frontend/`.
 3. `frontend/src/styles/tokens.css`: CSS variables. Use layer 1 (`--color-*`, `--spacing-*`, `--radius-*`, `--shadow-*`, `--font-*`). Layer 2 aliases (`--bg-*`, `--text-*`, `--space-*`...) exist only for legacy CSS; do not use them in new code.
 4. `design/soul.md`: Never/Always rules.
 
+## Themes and token workflow
+
+The app has two themes, Light and Ink (DESIGN.md, section "Themes: Light and Ink"), plus System, which follows the OS. Colors and shadows are generated from `tokens.json`:
+
+1. Edit `docs/UI_DESIGN/tokens.json`. A themed token keeps its Light value in `$value` and its Ink value in `$extensions["fcaj.theme"].ink`. Every new color needs an Ink value unless it is deliberately theme-independent (paper, QR and `glass.dark-*`).
+2. Run `npm run tokens` in `frontend/`. It rewrites `src/styles/themes.generated.css`, `src/lib/theme/palette.generated.ts` and the generated regions in `src/styles/tailwind.css` and `src/theme/theme-init.js`. Commit them: the build never runs the generator.
+3. `npm run tokens:check` (and `src/styles/tokens/generateThemeTokens.test.ts` in `npm test`) fails when an output is stale.
+
+Rules:
+- Components use Layer 1 utilities only; they flip with the theme. Never branch on the theme in component code.
+- Canvas, QR codes, downloaded images and print read `PAPER` and `QR` from `palette.generated.ts`, never `getComputedStyle`. On-screen documents (QR frames, the certificate sheet, badge previews) carry `theme-paper`; surfaces that are dark by design (presenters, kiosk, camera, hero video, dark home bands) carry `theme-stage`. A scope root sets its own background and text color.
+- Check both themes at 375 / 768 / 1440px (`npm run visual` has Light and Ink projects; see `visual/README.md`).
+
 ## Stack and direction
 
 - Target stack: Tailwind v4 + shadcn/ui (Radix). Migrate screen by screen; do not add to legacy `global.css`. Layout and component names: DESIGN.md sections Layout and Components (chosen pattern: Schedule & Action-First).
@@ -20,9 +33,9 @@ Read before writing any UI in `frontend/`.
 - Monochrome. No brand hue. Red only for errors; error text uses `--color-status-error-text`, never `--color-status-error-ring`.
 - `--color-text-subtle` only on `--color-surface-base`. On gray surfaces use `--color-text-muted`.
 - Buttons and badges are pills (`--radius-lg`); cards, inputs, menus use `--radius-md`.
-- Every interactive element: default, hover, focus-visible (2px black ring), active, disabled, loading, error.
+- Every interactive element: default, hover, focus-visible (2px ring: black in Light, white in Ink), active, disabled, loading, error.
 - No new radii, spacing, font sizes or colors. Need one? Add a token to `tokens.json` first.
-- WCAG 2.2 AA. Check 375 / 768 / 1440px.
+- WCAG 2.2 AA. Check 375 / 768 / 1440px in Light and Ink.
 
 ## Verify
 

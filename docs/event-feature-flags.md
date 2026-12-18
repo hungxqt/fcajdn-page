@@ -9,6 +9,7 @@ hides what the API would refuse.
 | Setting | Level | Default | What it controls | Enforced by | After publish |
 |---|---|---|---|---|---|
 | `system_feature_flags`: `realtime.enabled` and the `realtime.*` modules (`live_qa`, `event_details`, `announcements`, ...) | Platform | on | SSE push only. When a module is off, pages fall back to fetching (`EventDetailPage` revalidates on tab focus after 30 s). It never turns a feature on or off. | `src/services/realtime` | Admin realtime settings |
+| `settings.theme.ink_theme_enabled` | Platform (config) | on | The Ink theme and every theme control (quick toggle, account menu, Site menu sheet, Appearance tab). Off forces Light; the stored `fcaj:theme` preference is kept and returns when the switch is back on. | `GET /theme-init.js` (`src/controllers/theme_init.rs`) writes `data-ink-theme`; the SPA reads it (`src/lib/theme`) | `INK_THEME_ENABLED` plus an api restart; applies on the next full page load |
 | `settings.feedback.window_days` | Platform (config) | 30 | How long feedback stays open after `ends_at` | `src/services/feedback.rs` (`feedback_window_closed`) | Config only |
 | `speaker_applications_enabled` | Event | on | New speaker proposals. Deadlines and `max_speakers` are kept while it is off. | `src/services/speaker_submissions/proposals.rs`: 409 `event_not_open_for_speaker_applications`, `errors.reason = "disabled"` | Editable |
 | `qa_enabled` | Event | on | New questions and upvotes | `src/services/event_qa.rs`: 403 `qa_disabled` | Editable |
