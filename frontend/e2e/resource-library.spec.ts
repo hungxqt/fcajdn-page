@@ -19,6 +19,7 @@ test.describe('Community Resource Library end-to-end flow', () => {
   }) => {
     const adminAuth = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
     const guideTitle = `Hướng dẫn Bảo mật Serverless ${Date.now()}`;
+    const guideUrl = 'https://docs.aws.amazon.com/lambda/latest/dg/welcome.html';
     const updatedUrl = 'https://docs.aws.amazon.com/lambda/latest/dg/security.html';
 
     // 1. Admin creates a featured curated resource via AdminResourcesPage UI
@@ -35,7 +36,7 @@ test.describe('Community Resource Library end-to-end flow', () => {
     await adminPage.getByRole('button', { name: 'Add resource' }).click();
     const editorDialog = adminPage.getByRole('dialog', { name: 'Add curated resource' });
     await editorDialog.getByLabel(/Title/i).fill(guideTitle);
-    await editorDialog.getByLabel(/HTTPS URL/i).fill('https://docs.aws.amazon.com/lambda/latest/dg/welcome.html');
+    await editorDialog.getByLabel(/HTTPS URL/i).fill(guideUrl);
     await editorDialog.getByLabel(/Summary/i).fill('Practical security checklist for production Lambda workloads.');
     await editorDialog.getByRole('button', { name: 'Create resource' }).click();
     await expect(adminPage.getByRole('heading', { name: guideTitle })).toBeVisible();
@@ -51,6 +52,20 @@ test.describe('Community Resource Library end-to-end flow', () => {
     await expect(publicPage.getByText(guideTitle)).toBeVisible();
     await assertNoHorizontalOverflow(publicPage, '/resources (desktop)');
     await assertCleanPage(publicPage, '/resources (desktop)');
+
+    // Keep the external tab offline while exercising the real guest open counter.
+    await publicCtx.route(guideUrl, (route) => route.fulfill({ status: 204 }));
+    const card = publicPage.locator('[data-slot="resource-card"]').filter({ hasText: guideTitle });
+    const link = card.getByRole('link', { name: 'Open resource' });
+    await expect(link).toHaveAttribute('href', guideUrl);
+    await expect(card.getByText('0 views', { exact: true })).toBeVisible();
+    const openResponse = publicPage.waitForResponse('**/api/v1/resources/community_resource/*/open');
+    await link.click();
+    const opened = await openResponse;
+    expect(opened.request().method()).toBe('POST');
+    expect(opened.status()).toBe(200);
+    expect(await opened.json()).toMatchObject({ source_kind: 'community_resource', access_count: 1 });
+    await expect(card.getByText('1 view', { exact: true })).toBeVisible();
 
     await publicPage.getByLabel('Search resources').fill('bao mat');
     await publicPage.getByRole('button', { name: 'Search' }).click();

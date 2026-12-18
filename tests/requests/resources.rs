@@ -7,7 +7,7 @@
 //! - Safe slide download (`GET /api/v1/resources/slides/{submission_id}/download`):
 //!   `participant_only` vs `public_after_event` (requires all 4 consent flags + completed event),
 //!   live consent revocation, and ADR-022 file swap reset of both admin flags.
-//! - Atomic click tracking (`POST /api/v1/resources/{source_kind}/{target_pid}/track`).
+//! - Atomic click tracking (`POST /api/v1/resources/{source_kind}/{target_pid}/open`).
 //! - Broken-link reporting (`POST /api/v1/resources/reports`) & moderation
 //!   (`GET /api/v1/admin/resources/reports`, `PATCH /api/v1/admin/resources/reports/{id}`).
 //! - Co-organizer event-scoped CRUD, SSRF URL guards, rate limits, and `public.f_hard_delete_event`.
@@ -587,7 +587,7 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
         let guest = fetch_guest_csrf(&request).await;
         let trk = request
             .post(&format!(
-                "/api/v1/resources/event_recap/{pub_ev2_pid}/track"
+                "/api/v1/resources/event_recap/{pub_ev2_pid}/open"
             ))
             .with_guest_csrf(&guest)
             .await;
@@ -596,7 +596,7 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
 
         let trk2 = request
             .post(&format!(
-                "/api/v1/resources/community_resource/{cr_feat_pid}/track"
+                "/api/v1/resources/community_resource/{cr_feat_pid}/open"
             ))
             .with_guest_csrf(&guest)
             .await;
@@ -605,7 +605,7 @@ async fn federated_resources_search_tags_facets_slide_gates_and_tracking() {
 
         let trk_missing = request
             .post(&format!(
-                "/api/v1/resources/community_resource/{}/track",
+                "/api/v1/resources/community_resource/{}/open",
                 Uuid::new_v4()
             ))
             .with_guest_csrf(&guest)
@@ -831,7 +831,7 @@ async fn resource_reports_coorganizer_rbac_rate_limits_and_hard_delete() {
         assert_eq!(
             request
                 .post(&format!(
-                    "/api/v1/resources/community_resource/{res_pid}/track"
+                    "/api/v1/resources/community_resource/{res_pid}/open"
                 ))
                 .with_guest_csrf(&guest)
                 .await
@@ -840,7 +840,7 @@ async fn resource_reports_coorganizer_rbac_rate_limits_and_hard_delete() {
         );
         let limited_track = request
             .post(&format!(
-                "/api/v1/resources/community_resource/{res_pid}/track"
+                "/api/v1/resources/community_resource/{res_pid}/open"
             ))
             .with_guest_csrf(&guest)
             .await;

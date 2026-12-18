@@ -1143,7 +1143,7 @@ async fn federated_target_exists_publicly<C: ConnectionTrait>(
     Ok(row.is_some_and(|r| r.found))
 }
 
-/// Atomically increment click/access counter for a publicly visible resource (`POST /track`).
+/// Atomically increment click/access counter for a publicly visible resource (`POST /open`).
 ///
 /// # Errors
 /// Returns `404 resource_not_found` if target is missing or not publicly visible.
