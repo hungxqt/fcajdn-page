@@ -2,11 +2,9 @@ name: Cache warm
 
 # Why this workflow exists
 # ------------------------
-# CI (ci.yaml) runs on pull_request only, so main never saves a Rust cache. A pull request can
-# restore caches from its own ref and from main only, so the first run of every new pull request
-# missed the `rust-tests` and `clippy` caches and compiled all dependencies again in each job.
-# This workflow builds the same artefacts on main and saves them there, where every pull request
-# can restore them. It compiles only; it runs no tests and needs no service containers.
+# CI (ci.yaml) runs only on pull requests. A cache saved by CI is scoped to the PR merge ref,
+# so new PRs cannot reuse it. This workflow populates branch-scoped caches that PRs can restore.
+# It compiles only; it runs no tests and needs no service containers.
 #
 # KEEP IN SYNC WITH ci.yaml
 # -------------------------
@@ -17,7 +15,8 @@ name: Cache warm
 #   - the workflow-level and job-level `env` (CARGO_TERM_COLOR, CARGO_PROFILE_*_DEBUG, ...);
 #   - the toolchain step (same action SHA, same `toolchain`, no extra components that change rustc);
 #   - the rust-cache step (same SHA, same prefix-key / shared-key / key / env-vars inputs).
-#   warm-rust-tests  <->  ci.yaml job `test-mod-rest` (shard B, the shard that saves rust-tests)
+#   warm-rust-tests  <->  ci.yaml job `test-mod-rest` (shard B, the PR cache writer)
+#                     and `e2e-browser` (CLI dependency restore only)
 #   warm-clippy      <->  ci.yaml job `clippy`
 # After changing either file, compare the "Cache key" lines in both runs' rust-cache logs.
 
