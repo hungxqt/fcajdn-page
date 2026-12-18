@@ -31,5 +31,9 @@ export default defineConfig({
     { name: 'w375', use: { viewport: { width: 375, height: 812 } } },
     { name: 'w768', use: { viewport: { width: 768, height: 1024 } } },
     { name: 'w1440', use: { viewport: { width: 1440, height: 900 } } },
+    // Ink: pages.shot.ts stores the `ink` preference for these; the dark OS matches it.
+    { name: 'w375-ink', use: { viewport: { width: 375, height: 812 }, colorScheme: 'dark' } },
+    { name: 'w768-ink', use: { viewport: { width: 768, height: 1024 }, colorScheme: 'dark' } },
+    { name: 'w1440-ink', use: { viewport: { width: 1440, height: 900 }, colorScheme: 'dark' } },
   ],
 });

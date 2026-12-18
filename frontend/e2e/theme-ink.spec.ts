@@ -1,21 +1,36 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { PNG } from 'pngjs';
 import { THEME_COLOR } from '../src/lib/theme/palette.generated';
 import {
+  BASE_URL,
   E2E_ADMIN_EMAIL,
   E2E_ADMIN_PASSWORD,
+  apiApplyAndApproveMember,
+  apiCreateAndPublishEvent,
+  apiLogin,
   apiRegisterAndVerify,
   assertCleanPage,
   attachCspAndErrorGuards,
   loginViaUi,
   uniqueEmail,
 } from './helpers';
+import { decodeQrPng } from './qr-decode';
+
+interface FirstFrame {
+  theme: string | null;
+  inkTheme: string | null;
+  scheme: string;
+  bg: string;
+}
 
 declare global {
   interface Window {
     __inkAnimations?: Animation[];
+    __firstFrame?: FirstFrame;
+    __vtCalls?: number;
+    __transitionAttrSeen?: boolean;
   }
 }
 
@@ -26,6 +41,13 @@ interface Point {
 }
 
 const EVIDENCE_DIR = path.resolve(process.env.THEME_EVIDENCE_DIR ?? '../.agents/tasks/ink-theme/evidence/ink-spread');
+/** CSP header, first-frame probe and QR decode log of the behaviour checks. */
+const REPORT_DIR = path.resolve(process.env.THEME_REPORT_DIR ?? '../.agents/tasks/ink-theme/evidence/e2e');
+const STORAGE_PUBLIC_ORIGIN = process.env.STORAGE_PUBLIC_ORIGIN ?? 'http://127.0.0.1:59331';
+/** The page background (`--bg-canvas`, surface.muted) in each theme. */
+const BODY_BG = { ink: 'rgb(27, 30, 33)', light: 'rgb(245, 245, 245)' } as const;
+/** surface.base in Light: the paper of the certificate sheet. */
+const LIGHT_CANVAS = 'rgb(255, 255, 255)';
 const RAY_COUNT = 16;
 /** A pixel must change at least this much in luminance between the themes to carry mask information. */
 const MIN_LUMA_SPAN = 40;
@@ -384,6 +406,98 @@ async function auditInkPage(page: Page, label: string, testInfo: TestInfo): Prom
   return { contrast, focus };
 }
 
+function writeReport(name: string, body: string, append = false): void {
+  mkdirSync(REPORT_DIR, { recursive: true });
+  (append ? appendFileSync : writeFileSync)(path.join(REPORT_DIR, name), body);
+}
+
+/** The CSP of config/production.yaml with the storage origin template filled in, as directive -> sorted sources. */
+function productionCsp(): Record<string, string[]> {
+  const yaml = readFileSync(path.join(import.meta.dirname, '../../config/production.yaml'), 'utf8');
+  const raw = yaml.match(/^\s*Content-Security-Policy:\s*"(.*)"\s*$/m)?.[1];
+  expect(raw, 'Content-Security-Policy in config/production.yaml').toBeTruthy();
+  return parseCsp(raw!.replace(/<%=\s*get_env\(name="STORAGE_PUBLIC_ORIGIN"\)\s*%>/, STORAGE_PUBLIC_ORIGIN));
+}
+
+function parseCsp(value: string): Record<string, string[]> {
+  return Object.fromEntries(
+    value
+      .split(';')
+      .map((directive) => directive.trim())
+      .filter(Boolean)
+      .map((directive) => {
+        const [name, ...sources] = directive.split(/\s+/);
+        return [name.toLowerCase(), sources.sort()];
+      }),
+  );
+}
+
+/** Records the theme, color-scheme and body background at the first animation frame of every document. */
+async function probeFirstFrame(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    requestAnimationFrame(() => {
+      const root = document.documentElement;
+      window.__firstFrame = {
+        theme: root.dataset.theme ?? null,
+        inkTheme: root.dataset.inkTheme ?? null,
+        scheme: getComputedStyle(root).colorScheme,
+        bg: getComputedStyle(document.body ?? root).backgroundColor,
+      };
+    });
+  });
+}
+
+async function readFirstFrame(page: Page): Promise<FirstFrame> {
+  await page.waitForFunction(() => window.__firstFrame !== undefined);
+  return page.evaluate(() => window.__firstFrame as FirstFrame);
+}
+
+/** Counts startViewTransition calls and notes whether the ink-spread attribute was ever set. */
+async function countViewTransitions(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.__vtCalls = 0;
+    window.__transitionAttrSeen = false;
+    const original = Document.prototype.startViewTransition;
+    if (typeof original === 'function') {
+      Document.prototype.startViewTransition = function startViewTransition(
+        this: Document,
+        ...args: Parameters<typeof original>
+      ) {
+        window.__vtCalls = (window.__vtCalls ?? 0) + 1;
+        return original.apply(this, args);
+      } as typeof original;
+    }
+    new MutationObserver(() => {
+      if (document.documentElement?.hasAttribute('data-theme-transition')) window.__transitionAttrSeen = true;
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-theme-transition'] });
+  });
+}
+
+async function storeTheme(page: Page, value: 'system' | 'light' | 'ink'): Promise<void> {
+  // Only when nothing is stored, so a reload keeps what the page itself saved.
+  await page.addInitScript((theme) => {
+    if (window.localStorage.getItem('fcaj:theme') === null) window.localStorage.setItem('fcaj:theme', theme);
+  }, value);
+}
+
+/** Waits until no ink spread or instant swap is in progress. */
+async function waitForThemeIdle(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => !document.documentElement.hasAttribute('data-theme-transition') && !document.documentElement.hasAttribute('data-theme-switching'),
+  );
+}
+
+async function elementShot(page: Page, selector: string): Promise<Buffer> {
+  return page.locator(selector).screenshot({ caret: 'initial' });
+}
+
+function pixelHex(png: PNG, x: number, y: number): string {
+  return `#${rgbAt(png, x, y).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
+const CERT_PARTICIPATION_ID = '55555555-5555-4555-8555-555555555555';
+const CERT_CODE = 'FCAJ-INK1-2P4Q-8R3T-5VWX';
+
 test.describe('Ink theme', () => {
   test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', reducedMotion: 'no-preference' });
 
@@ -557,5 +671,280 @@ test.describe('Ink theme', () => {
     mkdirSync(EVIDENCE_DIR, { recursive: true });
     writeFileSync(path.join(EVIDENCE_DIR, 'contrast-report.json'), JSON.stringify(audits, null, 2));
     await assertCleanPage(page, 'contrast audit');
+  });
+
+  test('csp: production policy, zero violations', async ({ page }, testInfo) => {
+    await attachCspAndErrorGuards(page);
+    await storeTheme(page, 'light');
+    const response = await page.goto('/events', { waitUntil: 'networkidle' });
+    const served = response?.headers()['content-security-policy'] ?? '';
+    writeReport('csp-header.txt', `GET ${BASE_URL}/events\nContent-Security-Policy: ${served}\n`);
+    await testInfo.attach('csp-header.txt', { body: served, contentType: 'text/plain' });
+    // The development CSP the e2e backend serves must be the production policy, directive by directive.
+    expect(parseCsp(served)).toEqual(productionCsp());
+
+    const html = page.locator('html');
+    const toggle = page.getByRole('button', { name: 'Ink theme' });
+    for (const expected of ['ink', 'light', 'ink']) {
+      await toggle.click();
+      await expect(html).toHaveAttribute('data-theme', expected);
+      await waitForThemeIdle(page);
+    }
+    await assertCleanPage(page, 'csp toggles');
+  });
+
+  test('no flash of the wrong theme at the first frame', async ({ browser }) => {
+    const cases: Array<{ label: string; stored: 'ink' | 'light' | 'system'; os: 'light' | 'dark'; theme: string; scheme: string; bg: string }> = [
+      { label: 'stored ink, light OS', stored: 'ink', os: 'light', theme: 'ink', scheme: 'dark', bg: BODY_BG.ink },
+      { label: 'stored light, dark OS', stored: 'light', os: 'dark', theme: 'light', scheme: 'light', bg: BODY_BG.light },
+      { label: 'stored system, dark OS', stored: 'system', os: 'dark', theme: 'ink', scheme: 'dark', bg: BODY_BG.ink },
+    ];
+    const report: Record<string, FirstFrame[]> = {};
+    for (const scenario of cases) {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scenario.os });
+      const page = await context.newPage();
+      await attachCspAndErrorGuards(page);
+      await storeTheme(page, scenario.stored);
+      await probeFirstFrame(page);
+      const frames: FirstFrame[] = [];
+      await page.goto('/events');
+      frames.push(await readFirstFrame(page));
+      await page.reload();
+      frames.push(await readFirstFrame(page));
+      report[scenario.label] = frames;
+      for (const [index, frame] of frames.entries()) {
+        const label = `${scenario.label}${index ? ' after reload' : ''}`;
+        expect(frame, label).toEqual({ theme: scenario.theme, inkTheme: 'enabled', scheme: scenario.scheme, bg: scenario.bg });
+      }
+      await assertCleanPage(page, scenario.label);
+      await context.close();
+    }
+    writeReport('first-frame-probe.json', JSON.stringify(report, null, 2));
+  });
+
+  test('system follows the OS live without an ink spread', async ({ page }) => {
+    await attachCspAndErrorGuards(page);
+    await countViewTransitions(page);
+    await storeTheme(page, 'system');
+    await page.goto('/events', { waitUntil: 'networkidle' });
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-theme', 'light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(html).toHaveAttribute('data-theme', 'ink');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR.ink);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(html).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR.light);
+    expect(await page.evaluate(() => window.__vtCalls)).toBe(0);
+    expect(await page.evaluate(() => window.localStorage.getItem('fcaj:theme'))).toBe('system');
+    await assertCleanPage(page, 'system live');
+  });
+
+  test('persistence and cross-tab sync', async ({ context, page, request }) => {
+    const member = await apiRegisterAndVerify(request, { email: uniqueEmail('ink-sync'), name: 'Ink Sync' });
+    await attachCspAndErrorGuards(page);
+    await loginViaUi(page, member.email, member.password);
+    const other = await context.newPage();
+    await attachCspAndErrorGuards(other);
+    await countViewTransitions(other);
+    await other.goto('/events', { waitUntil: 'networkidle' });
+    await expect(other.locator('html')).toHaveAttribute('data-theme', 'light');
+
+    await page.goto('/me/profile/appearance');
+    const group = page.getByRole('radiogroup', { name: 'Theme' });
+    await group.getByRole('radio', { name: 'Ink' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    await expect(group.getByRole('radio', { name: 'Ink' })).toHaveAttribute('aria-checked', 'true');
+    expect(await page.evaluate(() => window.localStorage.getItem('fcaj:theme'))).toBe('ink');
+
+    // The other tab follows through the storage event, instantly.
+    await expect(other.locator('html')).toHaveAttribute('data-theme', 'ink');
+    expect(await other.evaluate(() => window.__vtCalls)).toBe(0);
+    await other.reload();
+    await expect(other.locator('html')).toHaveAttribute('data-theme', 'ink');
+    await assertCleanPage(page, 'sync writer');
+    await assertCleanPage(other, 'sync reader');
+  });
+
+  test('reduced motion is instant', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await attachCspAndErrorGuards(page);
+    await countViewTransitions(page);
+    await storeTheme(page, 'light');
+    await page.goto('/events', { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: 'Ink theme' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    await waitForThemeIdle(page);
+    expect(await page.evaluate(() => ({ calls: window.__vtCalls, seen: window.__transitionAttrSeen }))).toEqual({ calls: 0, seen: false });
+    await assertCleanPage(page, 'reduced motion');
+  });
+
+  test('no View Transition support falls back to an instant switch', async ({ page }) => {
+    await attachCspAndErrorGuards(page);
+    await page.addInitScript(() => {
+      delete (Document.prototype as Partial<Document>).startViewTransition;
+    });
+    await storeTheme(page, 'light');
+    await page.goto('/events', { waitUntil: 'networkidle' });
+    expect(await page.evaluate(() => 'startViewTransition' in document)).toBe(false);
+    const toggle = page.getByRole('button', { name: 'Ink theme' });
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    await waitForThemeIdle(page);
+    await assertCleanPage(page, 'no view transitions');
+  });
+
+  test('rapid toggles settle on the last choice', async ({ page }) => {
+    await attachCspAndErrorGuards(page);
+    await storeTheme(page, 'light');
+    await page.goto('/events', { waitUntil: 'networkidle' });
+    const box = await page.getByRole('button', { name: 'Ink theme' }).boundingBox();
+    expect(box).not.toBeNull();
+    await page.evaluate(() => {
+      const times: number[] = [];
+      (window as Window & { __clickTimes?: number[] }).__clickTimes = times;
+      document.addEventListener('click', () => times.push(performance.now()), true);
+    });
+    const x = box!.x + box!.width / 2;
+    const y = box!.y + box!.height / 2;
+    for (let i = 0; i < 5; i += 1) await page.mouse.click(x, y);
+    const times = await page.evaluate(() => (window as Window & { __clickTimes?: number[] }).__clickTimes ?? []);
+    expect(times).toHaveLength(5);
+    expect(times[4] - times[0], 'five clicks within 300ms').toBeLessThan(300);
+    await page.waitForTimeout(1000);
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-theme', 'ink');
+    await expect(html).not.toHaveAttribute('data-theme-transition', /.*/);
+    await expect(html).not.toHaveAttribute('data-theme-switching', /.*/);
+    expect(await page.evaluate(() => window.localStorage.getItem('fcaj:theme'))).toBe('ink');
+    await expect(page.getByRole('button', { name: 'Ink theme' })).toHaveAttribute('aria-pressed', 'true');
+    await assertCleanPage(page, 'rapid toggles');
+  });
+
+  test('QR stays scannable in Ink: ticket, certificate, share card and print', async ({ page, request }) => {
+    test.setTimeout(150_000);
+    const log: string[] = [];
+    const record = (label: string, value: string | null) => log.push(`${new Date().toISOString()} ${label}: ${value ?? '<no QR decoded>'}`);
+
+    const adminAuth = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
+    const eventId = await apiCreateAndPublishEvent(request, adminAuth, { title: `E2E Ink QR ${Date.now()}`, capacity: 5 });
+    const member = await apiRegisterAndVerify(request, { email: uniqueEmail('ink-qr'), name: 'Ink QR Member' });
+    const memberAuth = await apiLogin(request, member.email, member.password);
+    const participationId = await apiApplyAndApproveMember(request, adminAuth, memberAuth, eventId);
+    const ticketRes = await request.get(`${BASE_URL}/api/v1/me/participations/${participationId}/ticket`, { headers: memberAuth.headers });
+    expect(ticketRes.ok(), `GET ticket: ${ticketRes.status()}`).toBeTruthy();
+    const ticket = (await ticketRes.json()) as { qr_payload: string; ticket_id: string };
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await attachCspAndErrorGuards(page);
+    await storeTheme(page, 'ink');
+    await loginViaUi(page, member.email, member.password);
+
+    // 1. The on-screen ticket QR.
+    await page.goto(`/me/participations/${participationId}/ticket`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    const ticketQr = page.getByRole('img', { name: /Ticket QR code/i });
+    await expect(ticketQr).toBeVisible();
+    const onScreen = decodeQrPng(await ticketQr.screenshot({ caret: 'initial' }));
+    record('on-screen ticket QR (expected qr_payload)', ticket.qr_payload);
+    record('on-screen ticket QR (decoded)', onScreen);
+    expect(onScreen).toBe(ticket.qr_payload);
+
+    // 2. The downloaded ticket PNG: a white paper image whatever the theme.
+    const [ticketDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Download ticket' }).filter({ visible: true }).click(),
+    ]);
+    const ticketPng = readFileSync((await ticketDownload.path())!);
+    const ticketImage = PNG.sync.read(ticketPng);
+    const ticketDecoded = decodeQrPng(ticketPng);
+    record(`downloaded ticket PNG ${ticketDownload.suggestedFilename()} ${ticketImage.width}x${ticketImage.height} pixel(0,0)=${pixelHex(ticketImage, 0, 0)}`, ticketDecoded);
+    expect(ticketDecoded).toBe(ticket.qr_payload);
+    expect(pixelHex(ticketImage, 0, 0)).toBe('#ffffff');
+
+    // 3. The certificate page, with a mocked certificate (as e2e/share-cards.spec.ts does).
+    await page.route(`**/api/v1/me/participations/${CERT_PARTICIPATION_ID}/certificate`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: 'cert-ink-e2e-1',
+          participation_id: CERT_PARTICIPATION_ID,
+          certificate_code: CERT_CODE,
+          role_kind: 'attendee',
+          recipient_name: member.name,
+          event_id: eventId,
+          event_title: 'Ink QR certificate check',
+          event_starts_at: '2026-10-15T01:30:00Z',
+          event_ends_at: '2026-10-15T05:00:00Z',
+          event_timezone: 'Asia/Ho_Chi_Minh',
+          topic_title: null,
+          issued_at: '2026-10-15T06:00:00Z',
+        }),
+      }),
+    );
+    const verifyUrl = `${new URL(BASE_URL).origin}/certificates/${CERT_CODE}`;
+    await page.goto(`/me/participations/${CERT_PARTICIPATION_ID}/certificate`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    const certQr = page.getByRole('img', { name: /Certificate verification QR code/i });
+    await expect(certQr).toBeVisible();
+    const certDecoded = decodeQrPng(await certQr.screenshot({ caret: 'initial' }));
+    record('certificate QR on screen (expected verify URL)', verifyUrl);
+    record('certificate QR on screen (decoded)', certDecoded);
+    expect(certDecoded).toBe(verifyUrl);
+
+    // 4. The certificate share-card PNG.
+    await page.getByRole('button', { name: /create share card/i }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('img', { name: /share card preview/i })).toHaveAttribute('src', /^blob:/);
+    const [cardDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      dialog.getByRole('button', { name: /download png/i }).click(),
+    ]);
+    const cardPng = readFileSync((await cardDownload.path())!);
+    const cardImage = PNG.sync.read(cardPng);
+    const cardDecoded = decodeQrPng(cardPng);
+    record(`share-card PNG ${cardDownload.suggestedFilename()} ${cardImage.width}x${cardImage.height}`, cardDecoded);
+    expect(cardDecoded).toBe(verifyUrl);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    // 5. Print: the certificate sheet is white and its QR decodes while Ink is the screen theme.
+    await page.emulateMedia({ media: 'print', reducedMotion: 'reduce' });
+    const sheetBuffer = await elementShot(page, '[data-slot="certificate-sheet"]');
+    const sheet = PNG.sync.read(sheetBuffer);
+    const sheetBg = await page.locator('[data-slot="certificate-sheet"]').evaluate((el) => getComputedStyle(el).backgroundColor);
+    const printDecoded = decodeQrPng(sheetBuffer);
+    record(`certificate sheet in print ${sheet.width}x${sheet.height} background=${sheetBg} pixel(12,12)=${pixelHex(sheet, 12, 12)}`, printDecoded);
+    mkdirSync(REPORT_DIR, { recursive: true });
+    writeFileSync(path.join(REPORT_DIR, 'certificate-print-ink.png'), sheetBuffer);
+    expect(sheetBg).toBe(LIGHT_CANVAS);
+    expect(pixelHex(sheet, 12, 12)).toBe('#ffffff');
+    expect(printDecoded).toBe(verifyUrl);
+    await page.emulateMedia({ media: 'screen' });
+
+    writeReport('qr-decode.log', `${log.join('\n')}\n`, true);
+    await assertCleanPage(page, 'qr decode');
+  });
+
+  test('flag-off keeps the preference and shows Light', async ({ page, request }) => {
+    test.skip(process.env.INK_FLAG_OFF !== '1', 'needs a backend started with INK_THEME_ENABLED=false (set INK_FLAG_OFF=1)');
+    await attachCspAndErrorGuards(page);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await storeTheme(page, 'ink');
+    await page.goto('/events', { waitUntil: 'networkidle' });
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-ink-theme', 'disabled');
+    await expect(html).toHaveAttribute('data-theme', 'light');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR.light);
+    await expect(page.getByRole('button', { name: 'Ink theme' })).toHaveCount(0);
+    await expect(page.getByRole('radio', { name: 'Ink' })).toHaveCount(0);
+    expect(await page.evaluate(() => window.localStorage.getItem('fcaj:theme'))).toBe('ink');
+    const script = await request.get('/theme-init.js');
+    expect(script.ok()).toBeTruthy();
+    expect(await script.text()).toContain("'disabled'");
+    await assertCleanPage(page, 'flag off');
   });
 });
