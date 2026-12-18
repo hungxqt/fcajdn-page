@@ -11,6 +11,7 @@ import '@fontsource/geist-mono/600.css';
 import './styles/tokens.css';
 import './styles/themes.generated.css';
 import './styles/tailwind.css';
+import './styles/theme-transition.css';
 import './styles/global.css';
 import './styles/feedback.css';
 import './styles/wave5.css';
