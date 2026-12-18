@@ -51,6 +51,8 @@ export default defineConfig(({ mode }) => {
   // Load repo-root settings, then allow frontend-specific VITE_* overrides.
   const env = { ...loadEnv(mode, '..', ''), ...loadEnv(mode, '.', '') };
   const publicImageUrl = resolvePublicImageUrl(env.VITE_PUBLIC_ORIGIN);
+  // Backend for the dev and preview proxies (preview.proxy defaults to server.proxy).
+  const apiTarget = env.VITE_DEV_PROXY_TARGET?.trim() || 'http://localhost:5150';
   return {
     plugins: [
       react(),
@@ -75,29 +77,34 @@ export default defineConfig(({ mode }) => {
       ...(mode === 'test' ? { fs: { allow: ['.', '../docs/UI_DESIGN'] } } : {}),
       proxy: {
         '/api/v1/events/stream': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
           timeout: 0,
           proxyTimeout: 0,
         },
         '/api': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/_ping': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/_health': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/robots.txt': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/sitemap.xml': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
+          changeOrigin: true,
+        },
+        // Rendered by the backend with settings.theme.ink_theme_enabled (src/controllers/theme_init.rs).
+        '/theme-init.js': {
+          target: apiTarget,
           changeOrigin: true,
         },
       },

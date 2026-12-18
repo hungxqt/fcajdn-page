@@ -102,11 +102,16 @@ describe('useDocumentTitle & frontend/index.html defaults', () => {
     expect(html).toContain('name="twitter:card"');
     expect(html.match(/<title>/g)?.length).toBe(1);
 
-    // CSP compliance: zero inline <script> (only module src="/src/main.tsx") and zero inline style=
+    // CSP compliance: zero inline <script> and zero inline style=. The classic same-origin
+    // /theme-init.js (served by the backend) runs first, before the Vite module entry.
     expect(html).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html).not.toMatch(/\sstyle\s*=/i);
     const scriptTags = html.match(/<script\b[^>]*>/gi) ?? [];
-    expect(scriptTags.length).toBe(1);
-    expect(scriptTags[0]).toContain('src="/src/main.tsx"');
+    expect(scriptTags.length).toBe(2);
+    expect(scriptTags[0]).toContain('src="/theme-init.js"');
+    expect(scriptTags[0]).not.toMatch(/\stype\s*=/i);
+    expect(scriptTags[1]).toContain('src="/src/main.tsx"');
+    expect(scriptTags[1]).toContain('type="module"');
+    expect(html).not.toMatch(/<script\b[^>]*>\s*[^<\s]/i);
   });
 });
