@@ -88,7 +88,7 @@ export function trackResourceAccess(
   targetPid: string,
 ): Promise<ResourceTrackResponseView> {
   return apiFetch<ResourceTrackResponseView>(
-    `/api/v1/resources/${encodeURIComponent(sourceKind)}/${encodeURIComponent(targetPid)}/track`,
+    `/api/v1/resources/${encodeURIComponent(sourceKind)}/${encodeURIComponent(targetPid)}/open`,
     {
       method: 'POST',
     },

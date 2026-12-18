@@ -130,7 +130,7 @@ describe('ResourceLibraryPage', () => {
           expires_at: '2026-12-06T12:00:00Z',
         });
       }
-      if (url === '/api/v1/resources/community_resource/res-1/track' && method === 'POST') {
+      if (url === '/api/v1/resources/community_resource/res-1/open' && method === 'POST') {
         return jsonResponse({
           source_kind: 'community_resource',
           id: 'res-1',
@@ -183,7 +183,7 @@ describe('ResourceLibraryPage', () => {
     // Track resource link click
     fireEvent.click(screen.getByRole('link', { name: /Open resource/i }));
     await waitFor(() => {
-      expect(requestedUrls).toContain('POST /api/v1/resources/community_resource/res-1/track');
+      expect(requestedUrls).toContain('POST /api/v1/resources/community_resource/res-1/open');
     });
     expect(screen.getByText('13 views')).toBeInTheDocument();
 
