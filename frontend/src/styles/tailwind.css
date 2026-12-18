@@ -188,6 +188,19 @@
   --duration-instant: var(--motion-instant);
 }
 
+/* Shadow utilities read the per-theme --shadow-* variables instead of inlined Light literals.
+   `reference` emits no CSS here: the values live in themes.generated.css. */
+@theme inline reference {
+  /* @generated theme-shadow-refs:start */
+  --shadow-ring: var(--shadow-ring);
+  --shadow-ring-error: var(--shadow-ring-error);
+  --shadow-focus: var(--shadow-focus);
+  --shadow-focus-inverse: var(--shadow-focus-inverse);
+  --shadow-card: var(--shadow-card);
+  --shadow-overlay: var(--shadow-overlay);
+  /* @generated theme-shadow-refs:end */
+}
+
 :root, .theme-paper, .theme-stage {
   /* shadcn semantic aliases; values remain owned by the FCAJ token set.
      Redeclared on the paper and stage scopes so they resolve to Light there. */
@@ -1038,6 +1051,15 @@ dialog::backdrop {
    gain a hairline edge there so they stay defined against the Ink canvas. */
 :root[data-theme='ink'] .stage-edge {
   box-shadow: 0 0 0 1px var(--color-glass-dark-border);
+}
+
+/* Ink: placeholders without their own color fall back to the subtle text token. The browser default
+   (#757575) is 4.0:1 on the Ink canvas. Base layer, so placeholder utilities and component rules win;
+   paper and stage scopes keep the Light default. */
+@layer base {
+  :root[data-theme='ink'] :not(:is(.theme-paper, .theme-stage) *)::placeholder {
+    color: var(--color-text-subtle);
+  }
 }
 
 .home-dark-band-inner {

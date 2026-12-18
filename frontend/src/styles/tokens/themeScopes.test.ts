@@ -33,4 +33,16 @@ describe('theme scopes', () => {
     expect(css).toContain('.theme-paper, .theme-stage {');
     expect(css).toMatch(/@media print \{\n {2}:root\[data-theme='ink'\] \{\n {4}color-scheme: light;/);
   });
+
+  it('makes the shadow utilities read the per-theme --shadow-* variables', () => {
+    // Tailwind inlines literal shadow values into shadow-* utilities; the reference block makes
+    // them use var(--shadow-*) so Ink, paper and stage values apply.
+    const css = tailwindCss.replace(/\r\n/g, '\n');
+    const start = css.indexOf('@theme inline reference {');
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(start, css.indexOf('}', start));
+    const shadows = [...themesCss.matchAll(/^ {2}(--shadow-[a-z-]+):/gm)].map((match) => match[1]);
+    expect(shadows.length).toBeGreaterThan(0);
+    for (const name of new Set(shadows)) expect(block, name).toContain(`${name}: var(${name});`);
+  });
 });

@@ -32,6 +32,17 @@ export const TAILWIND_REGION = {
   end: '/* @generated theme-tokens:end */',
 } as const;
 
+/**
+ * Tailwind inlines literal shadow values into the shadow-* utilities, so they would ignore the
+ * per-theme --shadow-* variables. This region sits in an `@theme inline reference` block and maps
+ * every shadow to its own variable: the utilities then read var(--shadow-*) and the block itself
+ * emits no CSS (the values live in themes.generated.css).
+ */
+export const TAILWIND_SHADOW_REGION = {
+  start: '/* @generated theme-shadow-refs:start */',
+  end: '/* @generated theme-shadow-refs:end */',
+} as const;
+
 export const THEME_INIT_REGION = {
   start: '// @generated theme-colors:start',
   end: '// @generated theme-colors:end',
@@ -238,6 +249,13 @@ export function renderTailwindRegion(tokens: ThemeToken[]): string {
   return tokens.map((t) => `${t.cssVar}: ${t.light};`).join('\n');
 }
 
+export function renderTailwindShadowRefs(tokens: ThemeToken[]): string {
+  return tokens
+    .filter((t) => t.cssVar.startsWith('--shadow-'))
+    .map((t) => `${t.cssVar}: var(${t.cssVar});`)
+    .join('\n');
+}
+
 export function renderThemeInitRegion(tokens: ThemeToken[]): string {
   const { light, ink } = themeColor(tokens);
   return `var THEME_COLOR = { light: ${quote(light)}, ink: ${quote(ink)} };`;
@@ -256,10 +274,15 @@ export function generateAll(
     themesCss: renderThemesCss(tokens),
     paletteTs: renderPaletteTs(tokens),
     tailwindCss: replaceRegion(
-      toLf(sources.tailwindCss),
-      TAILWIND_REGION.start,
-      TAILWIND_REGION.end,
-      renderTailwindRegion(tokens),
+      replaceRegion(
+        toLf(sources.tailwindCss),
+        TAILWIND_REGION.start,
+        TAILWIND_REGION.end,
+        renderTailwindRegion(tokens),
+      ),
+      TAILWIND_SHADOW_REGION.start,
+      TAILWIND_SHADOW_REGION.end,
+      renderTailwindShadowRefs(tokens),
     ),
     themeInitJs: replaceRegion(
       toLf(sources.themeInitJs),
