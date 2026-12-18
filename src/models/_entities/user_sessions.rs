@@ -30,6 +30,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_one = "super::account_session_group_members::Entity")]
+    AccountSessionGroupMembers,
     #[sea_orm(
         belongs_to = "super::events::Entity",
         from = "Column::KioskLockedEventId",
@@ -46,6 +48,12 @@ pub enum Relation {
         on_delete = "Cascade"
     )]
     Users,
+}
+
+impl Related<super::account_session_group_members::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AccountSessionGroupMembers.def()
+    }
 }
 
 impl Related<super::users::Entity> for Entity {

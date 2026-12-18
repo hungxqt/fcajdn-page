@@ -20,6 +20,9 @@ pub const DEFAULT_WEBAUTHN_RP_NAME: &str = "FCAJ Da Nang";
 pub const DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECONDS: i64 = 300;
 pub const DEFAULT_SESSION_COOKIE_NAME: &str = "eh_session";
 pub const DEFAULT_CSRF_COOKIE_NAME: &str = "eh_csrf_pre";
+pub const DEFAULT_GROUP_COOKIE_NAME: &str = "eh_session_group";
+pub const SECURE_GROUP_COOKIE_NAME: &str = "__Host-eh_session_group";
+pub const DEFAULT_ACCOUNT_AUDIT_RETENTION_DAYS: i64 = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,6 +59,10 @@ const fn default_webauthn_challenge_ttl_seconds() -> i64 {
     DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECONDS
 }
 
+const fn default_account_audit_retention_days() -> i64 {
+    DEFAULT_ACCOUNT_AUDIT_RETENTION_DAYS
+}
+
 /// `settings.auth_session` (HttpOnly cookie session + CSRF + credentialed CORS allowlist).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
@@ -86,6 +93,13 @@ pub struct AuthSessionSettings {
     pub webauthn_allowed_origins: Vec<String>,
     #[serde(default = "default_webauthn_challenge_ttl_seconds")]
     pub webauthn_challenge_ttl_seconds: i64,
+    /// Optional group cookie name (Multi-account Switch). Empty selects
+    /// `__Host-eh_session_group` when `cookie_secure`, else `eh_session_group`.
+    #[serde(default, deserialize_with = "deserialize_null_string")]
+    pub group_cookie_name: String,
+    /// Retention of `account_session_audit_logs` rows, in days (1..=3650).
+    #[serde(default = "default_account_audit_retention_days")]
+    pub account_audit_retention_days: i64,
 }
 
 fn deserialize_null_string<'de, D>(deserializer: D) -> std::result::Result<String, D::Error>
@@ -115,6 +129,8 @@ impl Default for AuthSessionSettings {
             webauthn_rp_name: default_webauthn_rp_name(),
             webauthn_allowed_origins: Vec::new(),
             webauthn_challenge_ttl_seconds: DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECONDS,
+            group_cookie_name: String::new(),
+            account_audit_retention_days: DEFAULT_ACCOUNT_AUDIT_RETENTION_DAYS,
         }
     }
 }
@@ -188,6 +204,20 @@ fn parse_env_origins(csv: &str) -> impl Iterator<Item = &str> {
 }
 
 impl AuthSessionSettings {
+    /// Name of the browser account group cookie: `group_cookie_name` when configured, else
+    /// `__Host-eh_session_group` when `cookie_secure`, else `eh_session_group`.
+    #[must_use]
+    pub fn effective_group_cookie_name(&self) -> &str {
+        let name = self.group_cookie_name.trim();
+        if !name.is_empty() {
+            name
+        } else if self.cookie_secure {
+            SECURE_GROUP_COOKIE_NAME
+        } else {
+            DEFAULT_GROUP_COOKIE_NAME
+        }
+    }
+
     /// Returns all explicitly declared origins from `allowed_origins` and `cors_allow_origins_env`.
     #[must_use]
     pub fn configured_origin_entries(&self) -> Vec<String> {
@@ -327,6 +357,33 @@ impl AuthSessionSettings {
                     .to_string(),
             );
         }
+        let group_cookie_name = self.effective_group_cookie_name();
+        if !is_valid_cookie_name(group_cookie_name) {
+            return Err(
+                "settings.auth_session.group_cookie_name must be a valid HTTP cookie name"
+                    .to_string(),
+            );
+        }
+        if group_cookie_name == self.cookie_name || group_cookie_name == self.csrf_cookie_name {
+            return Err(
+                "settings.auth_session.group_cookie_name must differ from cookie_name and csrf_cookie_name"
+                    .to_string(),
+            );
+        }
+        if group_cookie_name.starts_with("__Host-")
+            && (!self.cookie_secure || self.cookie_path != "/")
+        {
+            return Err(
+                "settings.auth_session `__Host-` group cookie requires cookie_secure = true and cookie_path = '/'"
+                    .to_string(),
+            );
+        }
+        if !(1..=3650).contains(&self.account_audit_retention_days) {
+            return Err(
+                "settings.auth_session.account_audit_retention_days must be between 1 and 3650"
+                    .to_string(),
+            );
+        }
         if self.ttl_seconds == 0 || self.ttl_seconds > MAX_SESSION_TTL_SECONDS {
             return Err(format!(
                 "settings.auth_session.ttl_seconds must be between 1 and {MAX_SESSION_TTL_SECONDS}"
@@ -456,5 +513,55 @@ mod tests {
         s.cookie_path = "/".to_string();
         s.allowed_origins = vec!["*".to_string()];
         assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn effective_group_cookie_name_follows_cookie_secure_unless_configured() {
+        let mut s = AuthSessionSettings {
+            csrf_secret: Secret::new("test-csrf-secret-012345"),
+            ..Default::default()
+        };
+        assert_eq!(s.effective_group_cookie_name(), "eh_session_group");
+        assert!(s.validate().is_ok());
+
+        s.cookie_secure = true;
+        assert_eq!(s.effective_group_cookie_name(), "__Host-eh_session_group");
+        assert!(s.validate().is_ok());
+
+        s.cookie_path = "/api".to_string();
+        assert!(s.validate().is_err(), "__Host- group cookie needs Path=/");
+
+        s.cookie_path = "/".to_string();
+        s.group_cookie_name = " custom_group ".to_string();
+        assert_eq!(s.effective_group_cookie_name(), "custom_group");
+        assert!(s.validate().is_ok());
+
+        s.group_cookie_name = "__Host-group".to_string();
+        s.cookie_secure = false;
+        assert!(s.validate().is_err(), "__Host- group cookie needs Secure");
+
+        s.group_cookie_name = s.cookie_name.clone();
+        assert!(
+            s.validate().is_err(),
+            "group cookie must differ from the session cookie"
+        );
+
+        s.group_cookie_name = "bad name".to_string();
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn account_audit_retention_days_is_bounded() {
+        let mut s = AuthSessionSettings {
+            csrf_secret: Secret::new("test-csrf-secret-012345"),
+            ..Default::default()
+        };
+        assert_eq!(s.account_audit_retention_days, 90);
+        s.account_audit_retention_days = 0;
+        assert!(s.validate().is_err());
+        s.account_audit_retention_days = 3651;
+        assert!(s.validate().is_err());
+        s.account_audit_retention_days = 3650;
+        assert!(s.validate().is_ok());
     }
 }

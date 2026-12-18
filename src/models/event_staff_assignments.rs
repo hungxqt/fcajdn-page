@@ -184,6 +184,24 @@ impl Model {
         row.map(|m| m.role_enum()).transpose()
     }
 
+    /// Returns `true` when `user_id` holds at least one active staff assignment on an existing
+    /// event (`status = 'active' AND revoked_at IS NULL AND event_id IS NOT NULL`), the predicate
+    /// the realtime stream uses. It defines a privileged account for Multi-account Switch
+    /// (ADR-multi-account 5.1).
+    pub async fn has_any_active_assignment<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> Result<bool, AppError> {
+        Ok(Entity::find()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::Status.eq(StaffAssignmentStatus::Active.as_str()))
+            .filter(Column::RevokedAt.is_null())
+            .filter(Column::EventId.is_not_null())
+            .count(db)
+            .await?
+            > 0)
+    }
+
     /// Returns `true` when `user_id` currently holds at least one active, non-draft staff
     /// assignment satisfying `min_role` on an active, email-verified user account.
     pub async fn has_any_active_eligible_role<C: ConnectionTrait>(

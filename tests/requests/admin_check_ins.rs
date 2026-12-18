@@ -378,7 +378,7 @@ async fn admin_check_in_history_pagination_filtering_summary_and_unavailable_rea
         assert_eq!(items.len(), 3);
         assert_eq!(
             sorted_keys(&items[0]),
-            ["checked_in_at", "checked_in_by", "id", "method", "participant", "ticket_id"]
+            ["checked_in_at", "checked_in_by", "id", "method", "participant", "synced_at", "ticket_id"]
         );
         assert!(!hist_resp.text().contains("@example.test"), "no email in history");
         // Newest first (`checked_in_at DESC, id DESC`): speaker was checked in 3rd -> index 0!
@@ -1385,6 +1385,143 @@ async fn check_in_progress_counts_confirmed_roles_and_enforces_event_scope() {
                 "checked_in_speakers": 0, "approved_speakers": 0,
             })
         );
+    })
+    .await;
+}
+
+/// Sync time of offline check-ins (ADR-multi-account 3.10.5, R8; PLAN D6): the sync endpoint
+/// stores the batch's server time in `synced_at` (never before `checked_in_at`), online
+/// admissions leave it NULL, and the history exposes it.
+#[tokio::test]
+#[serial]
+async fn synced_at_is_set_by_offline_sync_and_null_for_online_admissions() {
+    use chrono::{DateTime, Duration, SecondsFormat, Utc};
+    use uuid::Uuid;
+
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "synced-at-admin@example.test").await;
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let ev_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let ev = row(&ctx, &ev_pid).await;
+
+        let mut codes = Vec::new();
+        for email in [
+            "synced-at-online@example.test",
+            "synced-at-offline@example.test",
+        ] {
+            let user = create_user(&ctx, email, TEST_PASSWORD, true).await;
+            let tok = login(&request, &user.email, TEST_PASSWORD).await;
+            let r = request
+                .post(&format!("/api/v1/events/{ev_pid}/registrations"))
+                .with_session(&tok)
+                .json(&json!({ "reason": "Synced-at test attendee application." }))
+                .await;
+            assert_eq!(r.status_code(), 201, "{}", r.text());
+            let reg_pid = json_body(&r.text())["id"].as_str().unwrap().to_string();
+            assert_eq!(
+                request
+                    .post(&format!("/api/v1/admin/registrations/{reg_pid}/approve"))
+                    .with_session(&admin_token)
+                    .await
+                    .status_code(),
+                200
+            );
+            let part = event_participations::Entity::find()
+                .filter(event_participations::Column::Pid.eq(Uuid::parse_str(&reg_pid).unwrap()))
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap();
+            codes.push(
+                TicketModel::find_by_participation_id(&ctx.db, part.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .ticket_code,
+            );
+        }
+
+        let now = Utc::now();
+        execute(
+            &ctx,
+            "UPDATE events SET starts_at = $1, ends_at = $2 WHERE id = $3",
+            vec![
+                (now - Duration::hours(1)).into(),
+                (now + Duration::hours(3)).into(),
+                ev.id.into(),
+            ],
+        )
+        .await;
+
+        let online = request
+            .post(&format!("/api/v1/admin/events/{ev_pid}/check-ins"))
+            .with_session(&admin_token)
+            .json(&json!({ "method": "manual", "ticket_id": codes[0] }))
+            .await;
+        assert_eq!(online.status_code(), 201, "{}", online.text());
+
+        let scanned_at = (now - Duration::minutes(20)).to_rfc3339_opts(SecondsFormat::Secs, true);
+        let before_sync = Utc::now();
+        let sync = request
+            .post(&format!("/api/v1/admin/events/{ev_pid}/check-ins/sync"))
+            .with_session(&admin_token)
+            .json(&json!({
+                "entries": [{ "ticket_id": codes[1], "method": "qr", "scanned_at": scanned_at }]
+            }))
+            .await;
+        let after_sync = Utc::now();
+        assert_eq!(sync.status_code(), 200, "{}", sync.text());
+        assert_eq!(json_body(&sync.text())["checked_in_count"], 1);
+
+        let rows = event_check_ins::Entity::find()
+            .filter(event_check_ins::Column::EventId.eq(ev.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        let offline_row = rows.iter().find(|r| r.method == "qr").expect("offline row");
+        let online_row = rows
+            .iter()
+            .find(|r| r.method == "manual")
+            .expect("online row");
+        assert_eq!(
+            online_row.synced_at, None,
+            "online admissions leave synced_at NULL"
+        );
+        let synced_at = offline_row.synced_at.expect("sync sets synced_at");
+        assert!(synced_at >= offline_row.checked_in_at);
+        assert!(
+            synced_at.to_utc() >= before_sync - Duration::seconds(1)
+                && synced_at.to_utc() <= after_sync + Duration::seconds(1),
+            "synced_at is the batch's server time: {synced_at}"
+        );
+        assert_eq!(
+            offline_row
+                .checked_in_at
+                .to_rfc3339_opts(SecondsFormat::Secs, true),
+            scanned_at,
+            "checked_in_at keeps the scan time"
+        );
+
+        let hist = request
+            .get(&format!("/api/v1/admin/events/{ev_pid}/check-ins"))
+            .with_session(&admin_token)
+            .await;
+        assert_eq!(hist.status_code(), 200, "{}", hist.text());
+        let body = json_body(&hist.text());
+        let items = body["data"].as_array().unwrap();
+        let offline_item = items
+            .iter()
+            .find(|i| i["ticket_id"] == codes[1].as_str())
+            .expect("offline item");
+        let online_item = items
+            .iter()
+            .find(|i| i["ticket_id"] == codes[0].as_str())
+            .expect("online item");
+        assert!(online_item["synced_at"].is_null());
+        let shown = DateTime::parse_from_rfc3339(offline_item["synced_at"].as_str().unwrap())
+            .expect("RFC 3339 synced_at");
+        assert_eq!(shown.timestamp(), synced_at.timestamp());
     })
     .await;
 }

@@ -885,3 +885,70 @@ async fn reject_and_revoke_enforce_expected_status_against_concurrent_transition
     let detail_json: Value = serde_json::from_str(&detail_res.text()).unwrap();
     assert_eq!(detail_json["status"], "registered");
 }
+
+/// MA-T3-07: the stream reads `account_context` from the query string; another account's pid
+/// answers 409 without a stream, the session's own pid opens it.
+#[tokio::test]
+#[serial]
+async fn ma_t3_07_event_stream_with_another_account_context_is_409() {
+    let boot = boot_test::<App>().await.expect("boot_test");
+    let ctx = &boot.app_context;
+    enable_global_realtime(ctx).await;
+    let (addr, srv) = spawn_http_router(&boot).await;
+    let client = reqwest::Client::new();
+
+    let a = create_user(ctx, "ma-t3-07-a@example.test", TEST_PASSWORD, true).await;
+    let b = create_user(ctx, "ma-t3-07-b@example.test", TEST_PASSWORD, true).await;
+    let b_sess = create_session_for_user(ctx, &b).await;
+
+    let refused = client
+        .get(format!(
+            "http://{addr}/api/v1/events/stream?account_context={}",
+            a.pid
+        ))
+        .header("cookie", b_sess.cookie_value())
+        .send()
+        .await
+        .expect("GET stream with A's context");
+    assert_eq!(refused.status().as_u16(), 409);
+    assert_ne!(
+        refused
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("text/event-stream")
+    );
+    let body: Value = refused.json().await.expect("json error body");
+    assert_eq!(body["error"], "account_context_mismatch");
+    assert_eq!(body["errors"]["reason"], "identity_changed");
+
+    let malformed = client
+        .get(format!(
+            "http://{addr}/api/v1/events/stream?account_context=x"
+        ))
+        .header("cookie", b_sess.cookie_value())
+        .send()
+        .await
+        .expect("GET stream with a malformed context");
+    assert_eq!(malformed.status().as_u16(), 400);
+
+    let ok = client
+        .get(format!(
+            "http://{addr}/api/v1/events/stream?account_context={}",
+            b.pid
+        ))
+        .header("cookie", b_sess.cookie_value())
+        .send()
+        .await
+        .expect("GET stream with B's context");
+    assert_eq!(ok.status().as_u16(), 200);
+    assert!(ok
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream")));
+    assert!(ok.headers().get("x-account-resolved").is_none());
+
+    drop(ok);
+    srv.abort();
+}

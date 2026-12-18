@@ -130,6 +130,14 @@ const fn default_step_up_ip() -> BucketRule {
     BucketRule::new(20, 8)
 }
 
+const fn default_account_switch() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
+const fn default_account_group_mutation() -> BucketRule {
+    BucketRule::new(30, 10)
+}
+
 const fn default_lucky_draw_mutate() -> BucketRule {
     BucketRule::new(30, 10)
 }
@@ -299,6 +307,12 @@ pub struct HttpRateLimitSettings {
     pub oauth_callback_ip: BucketRule,
     #[serde(default = "default_step_up_ip")]
     pub step_up_ip: BucketRule,
+    /// Account switches per browser group (keyed by group pid).
+    #[serde(default = "default_account_switch")]
+    pub account_switch: BucketRule,
+    /// Remove, Logout All Accounts and Regroup per browser group (keyed by group pid).
+    #[serde(default = "default_account_group_mutation")]
+    pub account_group_mutation: BucketRule,
     #[serde(default = "default_lucky_draw_mutate")]
     pub lucky_draw_mutate: BucketRule,
     #[serde(default = "default_referral_code_mutate")]
@@ -387,6 +401,8 @@ impl Default for HttpRateLimitSettings {
             oauth_start_ip: default_oauth_start_ip(),
             oauth_callback_ip: default_oauth_callback_ip(),
             step_up_ip: default_step_up_ip(),
+            account_switch: default_account_switch(),
+            account_group_mutation: default_account_group_mutation(),
             lucky_draw_mutate: default_lucky_draw_mutate(),
             referral_code_mutate: default_referral_code_mutate(),
             rsvp_reconfirm_ip: default_rsvp_reconfirm_ip(),
@@ -456,6 +472,9 @@ impl HttpRateLimitSettings {
         self.oauth_start_ip.validate("oauth_start_ip")?;
         self.oauth_callback_ip.validate("oauth_callback_ip")?;
         self.step_up_ip.validate("step_up_ip")?;
+        self.account_switch.validate("account_switch")?;
+        self.account_group_mutation
+            .validate("account_group_mutation")?;
         self.lucky_draw_mutate.validate("lucky_draw_mutate")?;
         self.referral_code_mutate.validate("referral_code_mutate")?;
         self.rsvp_reconfirm_ip.validate("rsvp_reconfirm_ip")?;

@@ -1,3 +1,4 @@
+mod account_context_guard;
 mod admin_chatops;
 mod admin_chatops_security;
 mod admin_manual_emails;

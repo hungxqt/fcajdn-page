@@ -278,6 +278,7 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "event_presence",
         "user_event_recaps",
         "user_ui_hint_dismissals",
+        "account_session_audit_logs",
     ] {
         assert!(
             harden_sql.contains(table),

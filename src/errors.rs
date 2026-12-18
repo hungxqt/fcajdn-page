@@ -466,6 +466,41 @@ pub enum AppError {
     },
     /// 401 `step_up_invalid`: Step-up proof is missing, expired, already consumed, or mismatched.
     StepUpInvalid,
+    /// 400 `invalid_account_context`: malformed or repeated `X-Account-Context` (or the SSE
+    /// `account_context` query parameter).
+    InvalidAccountContext,
+    /// 409 `account_context_mismatch`: the declared account context differs from the identity
+    /// the session cookie resolves to. `reason` is `identity_changed`, `signed_in` or
+    /// `signed_out`; the body never names the cookie's account.
+    AccountContextMismatch { reason: &'static str },
+    /// 409 `account_group_changed`: the group token changed under the lock, the member is gone,
+    /// or a member uniqueness constraint fired.
+    AccountGroupChanged,
+    /// 401 `account_group_invalid`: no live group matches the presented group token.
+    AccountGroupInvalid,
+    /// 409 `account_group_in_sync`: Regroup found the presented token already valid.
+    AccountGroupInSync,
+    /// 403 `multi_account_disabled`: the `multi_account_enabled` flag is off.
+    MultiAccountDisabled,
+    /// 404 `account_not_found`: `account_id` is not a member of the presented group.
+    AccountNotFound,
+    /// 403 `account_unavailable`: the target account is suspended or deactivated.
+    AccountUnavailable { reason: &'static str },
+    /// 403 `account_reauth_required` (switch): the target member needs re-authentication.
+    AccountReauthRequired {
+        reason: &'static str,
+        account_id: Uuid,
+        allowed_methods: Vec<&'static str>,
+    },
+    /// 409 `account_reauth_required` (join): sign-in into an existing privileged member was
+    /// below step-up strength (PLAN D4, A4). Carries `{reason: "privileged", account_id}`.
+    AccountJoinReauthRequired { account_id: Uuid },
+    /// 409 `account_limit_reached`: the group already holds the maximum number of accounts.
+    AccountLimitReached,
+    /// 409 `reauth_account_mismatch`: the authenticated user is not the expected member.
+    ReauthAccountMismatch,
+    /// 409 `kiosk_requires_single_account`: a kiosk lock needs a session without other members.
+    KioskRequiresSingleAccount,
     /// 429 `rate_limited` (`API-92`). Carries `errors.retry_after_seconds`.
     RateLimited { retry_after_seconds: u64 },
     /// 429 `too_many_requests` (`API-104`, `API-105`). Carries `errors.retry_after_seconds`.
@@ -499,6 +534,7 @@ impl AppError {
             | Self::InvalidToken
             | Self::InvalidWebAuthnResponse
             | Self::OAuthStateInvalid
+            | Self::InvalidAccountContext
             | Self::ChatopsEgressBlocked(_) => StatusCode::BAD_REQUEST,
             Self::Unauthorized
             | Self::InvalidCredentials
@@ -507,7 +543,8 @@ impl AppError {
             | Self::WebAuthnChallengeInvalid
             | Self::InvalidKioskPin
             | Self::OAuthTokenInvalid
-            | Self::StepUpInvalid => StatusCode::UNAUTHORIZED,
+            | Self::StepUpInvalid
+            | Self::AccountGroupInvalid => StatusCode::UNAUTHORIZED,
             Self::EmailNotVerified
             | Self::AccountSuspended
             | Self::AccountDeactivated
@@ -538,7 +575,10 @@ impl AppError {
             | Self::LiveEngagementDisabled
             | Self::PollIneligible { .. }
             | Self::PollAnonymous
-            | Self::SelfReviewForbidden => StatusCode::FORBIDDEN,
+            | Self::SelfReviewForbidden
+            | Self::MultiAccountDisabled
+            | Self::AccountUnavailable { .. }
+            | Self::AccountReauthRequired { .. } => StatusCode::FORBIDDEN,
             Self::NotFound
             | Self::AvatarUnavailable
             | Self::TicketNotFound
@@ -564,7 +604,8 @@ impl AppError {
             | Self::ChatopsEndpointNotFound
             | Self::VolunteerRoleNotFound
             | Self::VolunteerAssignmentNotFound
-            | Self::ResourceNotFound => StatusCode::NOT_FOUND,
+            | Self::ResourceNotFound
+            | Self::AccountNotFound => StatusCode::NOT_FOUND,
             Self::AvatarVersionConflict | Self::PreconditionFailed => {
                 StatusCode::PRECONDITION_FAILED
             }
@@ -703,7 +744,14 @@ impl AppError {
             | Self::VolunteerRoleFull
             | Self::VolunteerAlreadyApplied
             | Self::CapacityBelowApprovedVolunteers
-            | Self::VolunteerRoleLimitReached { .. } => StatusCode::CONFLICT,
+            | Self::VolunteerRoleLimitReached { .. }
+            | Self::AccountContextMismatch { .. }
+            | Self::AccountGroupChanged
+            | Self::AccountGroupInSync
+            | Self::AccountJoinReauthRequired { .. }
+            | Self::AccountLimitReached
+            | Self::ReauthAccountMismatch
+            | Self::KioskRequiresSingleAccount => StatusCode::CONFLICT,
             Self::RateLimited { .. }
             | Self::TooManyRequests { .. }
             | Self::AnnouncementRateLimited { .. }
@@ -932,6 +980,20 @@ impl AppError {
             Self::PreconditionFailed => "precondition_failed",
             Self::StepUpRequired { .. } => "step_up_required",
             Self::StepUpInvalid => "step_up_invalid",
+            Self::InvalidAccountContext => "invalid_account_context",
+            Self::AccountContextMismatch { .. } => "account_context_mismatch",
+            Self::AccountGroupChanged => "account_group_changed",
+            Self::AccountGroupInvalid => "account_group_invalid",
+            Self::AccountGroupInSync => "account_group_in_sync",
+            Self::MultiAccountDisabled => "multi_account_disabled",
+            Self::AccountNotFound => "account_not_found",
+            Self::AccountUnavailable { .. } => "account_unavailable",
+            Self::AccountReauthRequired { .. } | Self::AccountJoinReauthRequired { .. } => {
+                "account_reauth_required"
+            }
+            Self::AccountLimitReached => "account_limit_reached",
+            Self::ReauthAccountMismatch => "reauth_account_mismatch",
+            Self::KioskRequiresSingleAccount => "kiosk_requires_single_account",
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
             Self::AnnouncementRateLimited { .. } => "announcement_rate_limited",
@@ -1275,6 +1337,24 @@ impl From<AppError> for loco_rs::Error {
                     | AppError::VolunteerRoleLimitReached { limit } => {
                         Some(json!({ "limit": limit }))
                     }
+                    AppError::AccountContextMismatch { reason }
+                    | AppError::AccountUnavailable { reason } => Some(json!({ "reason": reason })),
+                    AppError::AccountReauthRequired {
+                        reason,
+                        account_id,
+                        allowed_methods,
+                    } => Some(json!({
+                        "reason": reason,
+                        "account_id": account_id,
+                        "allowed_methods": allowed_methods,
+                    })),
+                    AppError::AccountJoinReauthRequired { account_id } => Some(json!({
+                        "reason": "privileged",
+                        "account_id": account_id,
+                    })),
+                    AppError::AccountLimitReached => Some(json!({
+                        "limit": crate::models::account_session_group_members::MAX_ACCOUNTS_PER_GROUP,
+                    })),
                     _ => None,
                 };
                 Self::CustomError(
@@ -2748,6 +2828,20 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Resolution note must not exceed 500 characters.",
         )
     }),
+    // Multi-account: a concurrent membership change raced this one (ADR-multi-account 3.12).
+    ("23505", "uq_account_session_group_members_session", || {
+        AppError::AccountGroupChanged
+    }),
+    (
+        "23505",
+        "uq_account_session_group_members_group_user",
+        || AppError::AccountGroupChanged,
+    ),
+    (
+        "23505",
+        "uq_account_session_group_members_group_slot",
+        || AppError::AccountGroupChanged,
+    ),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -3265,6 +3359,81 @@ mod tests {
                 AppError::KioskSessionLocked,
                 StatusCode::FORBIDDEN,
                 "kiosk_session_locked",
+            ),
+            (
+                AppError::InvalidAccountContext,
+                StatusCode::BAD_REQUEST,
+                "invalid_account_context",
+            ),
+            (
+                AppError::AccountContextMismatch {
+                    reason: "identity_changed",
+                },
+                StatusCode::CONFLICT,
+                "account_context_mismatch",
+            ),
+            (
+                AppError::AccountGroupChanged,
+                StatusCode::CONFLICT,
+                "account_group_changed",
+            ),
+            (
+                AppError::AccountGroupInvalid,
+                StatusCode::UNAUTHORIZED,
+                "account_group_invalid",
+            ),
+            (
+                AppError::AccountGroupInSync,
+                StatusCode::CONFLICT,
+                "account_group_in_sync",
+            ),
+            (
+                AppError::MultiAccountDisabled,
+                StatusCode::FORBIDDEN,
+                "multi_account_disabled",
+            ),
+            (
+                AppError::AccountNotFound,
+                StatusCode::NOT_FOUND,
+                "account_not_found",
+            ),
+            (
+                AppError::AccountUnavailable {
+                    reason: "suspended",
+                },
+                StatusCode::FORBIDDEN,
+                "account_unavailable",
+            ),
+            (
+                AppError::AccountReauthRequired {
+                    reason: "privileged",
+                    account_id: Uuid::nil(),
+                    allowed_methods: vec!["password"],
+                },
+                StatusCode::FORBIDDEN,
+                "account_reauth_required",
+            ),
+            (
+                AppError::AccountJoinReauthRequired {
+                    account_id: Uuid::nil(),
+                },
+                StatusCode::CONFLICT,
+                "account_reauth_required",
+            ),
+            (
+                AppError::AccountLimitReached,
+                StatusCode::CONFLICT,
+                "account_limit_reached",
+            ),
+            (
+                AppError::ReauthAccountMismatch,
+                StatusCode::CONFLICT,
+                "reauth_account_mismatch",
+            ),
+            (
+                AppError::KioskRequiresSingleAccount,
+                StatusCode::CONFLICT,
+                "kiosk_requires_single_account",
             ),
             (
                 AppError::KioskManualLookupDisabled,

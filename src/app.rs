@@ -582,6 +582,18 @@ impl Hooks for App {
             crate::models::_entities::oauth_transactions::Entity,
         )
         .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "account_session_group_members",
+            crate::models::_entities::account_session_group_members::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "account_session_groups",
+            crate::models::_entities::account_session_groups::Entity,
+        )
+        .await?;
         truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
@@ -652,6 +664,12 @@ impl Hooks for App {
         .await?;
         truncate_table(&ctx.db, user_recovery_codes::Entity).await?;
         truncate_table(&ctx.db, user_totp_credentials::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "account_session_audit_logs",
+            crate::models::_entities::account_session_audit_logs::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, users::Entity).await?;
         crate::models::smtp_rate_limits::Model::reset_singleton(&ctx.db, 1.0).await?;
         Ok(())

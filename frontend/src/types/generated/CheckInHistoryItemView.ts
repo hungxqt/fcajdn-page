@@ -2,4 +2,8 @@
 import type { CheckInActorView } from "./CheckInActorView";
 import type { CheckInParticipantView } from "./CheckInParticipantView";
 
-export type CheckInHistoryItemView = { id: string, ticket_id: string, participant: CheckInParticipantView, checked_in_at: string, method: 'qr' | 'manual' | 'manual_search', checked_in_by: CheckInActorView, };
+export type CheckInHistoryItemView = { id: string, ticket_id: string, participant: CheckInParticipantView, checked_in_at: string, method: 'qr' | 'manual' | 'manual_search', checked_in_by: CheckInActorView, 
+/**
+ * Server time of the offline sync that recorded this row; `null` for online admissions.
+ */
+synced_at: string | null, };

@@ -11,6 +11,16 @@ REVOKE DELETE ON user_avatars FROM app_runtime;
 REVOKE DELETE ON event_banners FROM app_runtime;
 -- Post-v1.7 / Wave 2 (V53 / Q51): unified admin audit log is strictly append-only.
 REVOKE UPDATE, DELETE ON admin_audit_logs FROM app_runtime;
+-- Multi-account Switch: the account sign-in security log is append-only. DELETE stays for the
+-- retention purge (auth_session.account_audit_retention_days). Guarded so the script also runs
+-- on databases migrated only part of the way (migration tests).
+DO $$
+BEGIN
+  IF to_regclass('account_session_audit_logs') IS NOT NULL THEN
+    EXECUTE 'REVOKE UPDATE ON account_session_audit_logs FROM app_runtime';
+  END IF;
+END
+$$;
 -- v1.6: the email ownership policy singleton is never deleted (a missing row means ON/ON);
 -- its audit trail is append-only.
 REVOKE DELETE ON email_ownership_policies FROM app_runtime;
