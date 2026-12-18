@@ -41,7 +41,7 @@ export function FeaturedMeetingCard({ event, viewer }: { event: EventSummaryView
       className="grid grid-cols-1 overflow-hidden rounded-md border border-solid border-border-hairline bg-surface-base shadow-card md:grid-cols-2"
       data-slot="featured-meeting"
     >
-      <div className="relative bg-surface-inverse" data-slot="featured-meeting-media">
+      <div className="theme-stage relative bg-surface-inverse" data-slot="featured-meeting-media">
         <FeaturedCover key={event.banner?.url ?? 'fallback'} event={event} />
       </div>
 

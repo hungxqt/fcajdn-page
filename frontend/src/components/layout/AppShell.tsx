@@ -39,7 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   if (isLuckyDrawPresentRoute || isLivePollsPresentRoute || isKioskRoute) {
     return (
-      <div className="min-h-screen min-w-0 bg-surface-inverse text-text-inverse">
+      <div className="theme-stage min-h-screen min-w-0 bg-surface-inverse text-text-inverse">
         <SkipLink />
         <main id="main-content" tabIndex={-1} className="min-h-screen w-full min-w-0">
           {children}

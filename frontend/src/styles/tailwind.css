@@ -1034,6 +1034,12 @@ dialog::backdrop {
   color: var(--color-glass-dark-text);
 }
 
+/* Stages keep their black surface in Ink (theme-stage); inline stage cards such as the CFP band
+   gain a hairline edge there so they stay defined against the Ink canvas. */
+:root[data-theme='ink'] .stage-edge {
+  box-shadow: 0 0 0 1px var(--color-glass-dark-border);
+}
+
 .home-dark-band-inner {
   box-sizing: border-box;
   max-inline-size: var(--layout-container-max);
@@ -1444,6 +1450,14 @@ html {
 .shell-brand-logo {
   block-size: var(--layout-logo-height-mobile);
   inline-size: auto;
+}
+
+/* The lockup SVG is black on transparent and loads through <img>, so currentColor cannot reach it:
+   Ink inverts it to white on screen. Print is always Light, so the printed logo stays black. */
+@media not print {
+  :root[data-theme='ink'] [data-slot='brand-logo'] img {
+    filter: invert(1);
+  }
 }
 
 .shell-skip-link {
