@@ -14,6 +14,7 @@ import { StepUpModal } from './StepUpModal';
 import { useAccountFormDisclosure } from './accountFocus';
 import { formatEventDateTime } from '../../lib/format';
 import { setCsrfToken } from '../../lib/csrf';
+import { QR } from '../../lib/theme/palette.generated';
 import type { TotpSetupResponse } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
@@ -403,14 +404,14 @@ export function TotpMfaSection() {
               Scan QR code and verify
             </h4>
             <div className="grid grid-cols-1 items-start gap-5 sm:grid-cols-[auto_minmax(0,1fr)]">
-              <div className="inline-flex rounded-md border border-solid border-border-hairline bg-white p-3">
+              <div className="theme-paper inline-flex rounded-md border border-solid border-border-hairline bg-surface-base p-3">
                 <QRCodeSVG
                   value={setupData.otpauth_uri}
                   size={200}
                   level="M"
                   marginSize={4}
-                  bgColor="#FFFFFF"
-                  fgColor="#000000"
+                  bgColor={QR.background}
+                  fgColor={QR.foreground}
                   title="TOTP 2FA QR code"
                   className="block"
                 />

@@ -27,6 +27,7 @@ import {
   revealAdminQuizPoll,
 } from '../../lib/livePollsApi';
 import { useConditionalPoll } from '../../lib/polling';
+import { QR } from '../../lib/theme/palette.generated';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminEventPollView, AdminEventPollsOverviewView } from '../../types/generated';
 
@@ -480,8 +481,8 @@ export function AdminEventPollPresenterPage() {
               value={joinUrl}
               size={176}
               level="M"
-              bgColor="#ffffff"
-              fgColor="#000000"
+              bgColor={QR.background}
+              fgColor={QR.foreground}
             />
           </div>
           <code className="text-xs break-all text-text-subtle">{joinPath}</code>

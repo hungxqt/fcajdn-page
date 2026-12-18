@@ -12,6 +12,7 @@ import { ApiError, issueMyCertificate } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatReadableDateRange, formatReadableDateTime } from '../../lib/eventFormat';
 import type { ShareCardPayload } from '../../lib/shareCards';
+import { QR } from '../../lib/theme/palette.generated';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { CertificateOwnerView } from '../../types/api';
 
@@ -29,14 +30,6 @@ export function MyCertificatePage() {
   const [copied, setCopied] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
-
-  const [qrStyle] = useState(() => {
-    const styles = getComputedStyle(document.documentElement);
-    return {
-      background: styles.getPropertyValue('--color-surface-base').trim() || '#ffffff',
-      foreground: styles.getPropertyValue('--color-surface-inverse').trim() || '#000000',
-    };
-  });
 
   useDocumentTitle(
     certificate ? `${roleTitle(certificate.role_kind)} — ${certificate.event_title}` : null,
@@ -207,7 +200,7 @@ export function MyCertificatePage() {
           </div>
         </div>
 
-        <Card className="certificate-print-sheet border-border-strong p-6 sm:p-8" data-slot="certificate-sheet">
+        <Card className="theme-paper certificate-print-sheet border-border-strong p-6 sm:p-8" data-slot="certificate-sheet">
           <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-6">
             <div className="min-w-0 flex-1">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
@@ -272,13 +265,13 @@ export function MyCertificatePage() {
               </dl>
             </div>
 
-            <div className="ui-flex ui-flex-col ui-items-center ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-4">
+            <div className="theme-paper ui-flex ui-flex-col ui-items-center ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-4">
               <QRCodeSVG
                 value={verifyUrl}
                 level="M"
                 marginSize={2}
-                bgColor={qrStyle.background}
-                fgColor={qrStyle.foreground}
+                bgColor={QR.background}
+                fgColor={QR.foreground}
                 role="img"
                 aria-label={`Certificate verification QR code ${certificate.certificate_code}`}
                 className="block size-ext-140"

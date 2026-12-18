@@ -331,7 +331,8 @@ describe('EventParticipationView', () => {
       await user.click(screen.getByRole('button', { name: /Enlarge QR code/ }));
       const dialog = await screen.findByRole('dialog');
       expect(within(dialog).getByRole('img', { name: 'Enlarged ticket QR code ABCD1234EF5678900123' })).toBeInTheDocument();
-      expect(dialog.className).toMatch(/bg-white/);
+      // Paper scope: white in every theme (Light tokens pinned by .theme-paper).
+      expect(dialog).toHaveClass('theme-paper', 'bg-surface-base');
 
       view.unmount();
       expect(release).toHaveBeenCalled();
