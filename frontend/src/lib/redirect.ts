@@ -5,6 +5,7 @@ export const ACCOUNT_PATHS = {
   profile: '/me/profile',
   notifications: '/me/profile/notifications',
   security: '/me/profile/security',
+  appearance: '/me/profile/appearance',
 } as const;
 
 export const LEGACY_ACCOUNT_PATH = '/settings/notifications';
@@ -22,6 +23,7 @@ const ACCOUNT_SECTIONS = {
   'email-ownership': ACCOUNT_PATHS.notifications,
   notifications: ACCOUNT_PATHS.notifications,
   security: ACCOUNT_PATHS.security,
+  appearance: ACCOUNT_PATHS.appearance,
   'security-methods': ACCOUNT_PATHS.security,
   'mfa-security': ACCOUNT_PATHS.security,
   'deactivate-account': ACCOUNT_PATHS.security,

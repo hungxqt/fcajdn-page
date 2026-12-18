@@ -3,10 +3,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { appRoutes } from '../../routes';
 import { resolveAccountLocation, safeReturnPath } from '../../lib/redirect';
+import { resetThemeStoreForTests } from '../../lib/theme/themeStore';
 
 const profile = '/me/profile';
 const email = '/me/profile/notifications';
 const security = '/me/profile/security';
+const appearance = '/me/profile/appearance';
 const legacy = '/settings/notifications';
 const user = {
   id: 'user-1',
@@ -287,5 +289,54 @@ describe('Account settings initial requests', () => {
     expect(await block.findByText(/Google Sign-In is disabled/)).toBeInTheDocument();
     expect(block.getByRole('heading', { name: 'Change password' })).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => url === '/api/v1/me/security-methods')).toHaveLength(2);
+  });
+});
+
+describe('Account settings Appearance tab', () => {
+  const root = document.documentElement;
+
+  afterEach(() => {
+    resetThemeStoreForTests();
+    root.removeAttribute('data-ink-theme');
+    root.removeAttribute('data-theme');
+    window.localStorage.clear();
+  });
+
+  it('chooses the theme in this browser from the Appearance tab', async () => {
+    resetThemeStoreForTests();
+    root.setAttribute('data-ink-theme', 'enabled');
+    mockAccountApi();
+    renderAt(appearance);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Appearance' })).toBeInTheDocument();
+    const navigation = within(screen.getByRole('navigation', { name: 'Account settings' }));
+    expect(navigation.getByRole('link', { name: 'Appearance' })).toHaveAttribute('aria-current', 'page');
+    expect(navigation.getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Profile', 'Email & notifications', 'Security', 'Appearance',
+    ]);
+
+    const selector = screen.getByRole('radiogroup', { name: 'Theme' });
+    expect(selector).toHaveAccessibleDescription('Saved in this browser. System follows your device setting.');
+    expect(within(selector).getByRole('radio', { name: 'System' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(selector).getByRole('radio', { name: 'Ink' }));
+    expect(within(selector).getByRole('radio', { name: 'Ink' })).toHaveAttribute('aria-checked', 'true');
+    expect(window.localStorage.getItem('fcaj:theme')).toBe('ink');
+    expect(root.getAttribute('data-theme')).toBe('ink');
+  });
+
+  it('maps the #appearance fragment and the legacy link to the Appearance tab', () => {
+    expect(resolveAccountLocation('/settings/notifications', '', '#appearance')).toEqual({
+      pathname: appearance, search: '', hash: '#appearance',
+    });
+  });
+
+  it('hides the tab and falls back to Profile when Ink is disabled', async () => {
+    resetThemeStoreForTests();
+    root.setAttribute('data-ink-theme', 'disabled');
+    mockAccountApi();
+    renderAt(appearance);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Profile' })).toBeInTheDocument();
+    const navigation = within(screen.getByRole('navigation', { name: 'Account settings' }));
+    expect(navigation.queryByRole('link', { name: 'Appearance' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Theme' })).not.toBeInTheDocument();
   });
 });

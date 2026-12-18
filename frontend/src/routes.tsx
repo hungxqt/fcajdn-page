@@ -276,6 +276,7 @@ export const pageRoutes: RouteObject[] = [
       { path: ACCOUNT_PATHS.profile, element: <AccountRoute><AccountPage /></AccountRoute> },
       { path: ACCOUNT_PATHS.notifications, element: <AccountRoute><AccountPage /></AccountRoute> },
       { path: ACCOUNT_PATHS.security, element: <AccountRoute><AccountPage /></AccountRoute> },
+      { path: ACCOUNT_PATHS.appearance, element: <AccountRoute><AccountPage /></AccountRoute> },
       { path: '/me/email-ownership', element: <RequireAuth><EmailOwnershipConfirmPage /></RequireAuth> },
       { path: '/me/email-change', element: <RequireAuth><EmailChangeConfirmPage /></RequireAuth> },
       { path: LEGACY_ACCOUNT_PATH, element: <AccountRoute><AccountPage /></AccountRoute> },
