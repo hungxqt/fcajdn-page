@@ -110,8 +110,19 @@ test('global admins can compare check-ins and registrations across two events', 
   await expect(page.getByText(/See who checked in at both events/)).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1280, height: 800 });
   await selectEvents(page, titleA, titleB);
-  await expect(page.getByText(/No check-ins yet\. This event starts on/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Switch to Registered' })).toBeVisible();
+  const upcomingMessage = page.getByText(/No check-ins yet\. This event starts on/);
+  const switchToRegistered = page.getByRole('button', { name: 'Switch to Registered' });
+  await expect(upcomingMessage).toBeVisible();
+  await expect(switchToRegistered).toBeVisible();
+  for (const width of [390, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(async () => {
+      const message = await upcomingMessage.boundingBox();
+      const button = await switchToRegistered.boundingBox();
+      return message !== null && button !== null && button.y >= message.y + message.height;
+    }, { message: `Switch to Registered should sit below the warning text at ${width}px` }).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByText('No attendees in this group.')).toBeVisible();
   await expect(page.getByText(/Results may change/)).toHaveCount(2);
 

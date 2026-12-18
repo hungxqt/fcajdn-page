@@ -219,10 +219,17 @@ describe('Compare events', () => {
 
     expect(await screen.findByText(/No check-ins yet\. This event starts on 08\/01\/2099\./)).toBeVisible();
     expect(screen.getByText('0 checked in')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Switch to Registered' }));
+    const switchButton = screen.getByRole('button', { name: 'Switch to Registered' });
+    screen.getByRole('button', { name: 'Refresh' }).focus();
+    await user.tab();
+    expect(switchButton).toHaveFocus();
+    await user.keyboard('{Enter}');
+
     expect(await screen.findByText('0 registered')).toBeVisible();
     expect(screen.queryByText(/No check-ins yet/)).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Compare by' })).toHaveValue('registered');
+    const basis = screen.getByRole('combobox', { name: 'Compare by' });
+    expect(basis).toHaveValue('registered');
+    expect(basis).toHaveFocus();
     expect(requests.at(-1)?.get('basis')).toBe('registered');
   });
 

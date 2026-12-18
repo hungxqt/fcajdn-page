@@ -122,6 +122,7 @@ function ComparisonList({ report, onPage }: {
 export function AdminCompareEventsPage() {
   useDocumentTitle('Compare events');
   const [params, setParams] = useSearchParams();
+  const basisSelect = useRef<HTMLSelectElement>(null);
   const [knownEvents, setKnownEvents] = useState<Record<string, EventOption>>({});
   const [picker, setPicker] = useState<Slot>();
   const comparison = readComparison(params);
@@ -174,7 +175,8 @@ export function AdminCompareEventsPage() {
       <div className="ui-flex-col ui-gap-2">
         <label className="ui-flex-col self-start ui-gap-1 ui-font-medium ui-text-sm">
           Compare by
-          <NativeSelect className="min-h-control-lg" value={basis} aria-describedby="comparison-help comparison-rules"
+          <NativeSelect ref={basisSelect} className="min-h-control-lg" value={basis}
+            aria-describedby="comparison-help comparison-rules"
             onChange={(event) => changeBasis(event.target.value as Basis)}>
             <option value="checked_in">Checked in</option>
             <option value="registered">Registered</option>
@@ -230,16 +232,26 @@ export function AdminCompareEventsPage() {
         const showStart = upcoming && missing;
         return (
           <Alert key={slot} tone="warning" title={`Event ${slot.toUpperCase()} · ${event.title}`}
-            action={showStart && (
-              <Button variant="outline" size="lg" onClick={() => changeBasis('registered')}>Switch to Registered</Button>
-            )}>
-            {showStart ? `No check-ins yet. This event starts on ${displayDayInVietnamTime(event.starts_at)}. ` : (
-              <>
-                {live && pending && 'This event is in progress. '}
-                {missing && 'No attendee check-ins recorded. Attendance may be incomplete. '}
-              </>
-            )}
-            {pending && 'Results may change. Refresh to see the latest counts.'}
+            className="@container/compare-warning">
+            <div className="ui-flex flex-col ui-items-start ui-gap-3 @3xl/compare-warning:flex-row">
+              <div className="min-w-0 flex-1">
+                {showStart ? `No check-ins yet. This event starts on ${displayDayInVietnamTime(event.starts_at)}. ` : (
+                  <>
+                    {live && pending && 'This event is in progress. '}
+                    {missing && 'No attendee check-ins recorded. Attendance may be incomplete. '}
+                  </>
+                )}
+                {pending && 'Results may change. Refresh to see the latest counts.'}
+              </div>
+              {showStart && (
+                <Button className="max-w-full" variant="outline" size="lg" onClick={() => {
+                  changeBasis('registered');
+                  basisSelect.current?.focus();
+                }}>
+                  Switch to Registered
+                </Button>
+              )}
+            </div>
           </Alert>
         );
       })}
