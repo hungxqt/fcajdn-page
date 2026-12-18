@@ -130,11 +130,14 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
                 {!registration.review.can_approve && d.blockedApproveLabel ? (
                   <p className="text-xs text-muted m-0">{d.blockedApproveLabel}</p>
                 ) : null}
+                {c.overLimitNotice ? (
+                  <Alert tone="warning">{c.overLimitNotice}</Alert>
+                ) : null}
                 {c.confirmOverLimit ? (
                   <Alert tone="warning" title="Confirm approval above capacity target">
                     The target or venue limit would be exceeded. Capacity is advisory; approve only after checking the warning.
                     <div className="ui-mt-3 flex flex-wrap gap-2">
-                      <Button variant="secondary" disabled={c.submitting !== null} onClick={() => c.setConfirmOverLimit(false)}>Cancel</Button>
+                      <Button variant="secondary" disabled={c.submitting !== null} onClick={() => c.clearOverLimitConfirmation()}>Cancel</Button>
                       <Button
                         disabled={!canApprove}
                         loading={c.submitting === 'approve'}
@@ -178,11 +181,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
               variant="destructive-outline"
               disabled={!registration.review.can_reject || c.submitting !== null}
               loading={c.submitting === 'reject'}
-              onClick={() => {
-                c.setRejectNote('');
-                c.setRejectNoteError(null);
-                c.setModerationModal('reject');
-              }}
+              onClick={() => c.openModerationModal('reject')}
             >
               {d.isPostApproval ? 'Reject approved registration' : 'Reject application'}
             </Button>
@@ -214,11 +213,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
               variant="destructive"
               disabled={!registration.review.can_revoke || c.submitting !== null}
               loading={c.submitting === 'revoke'}
-              onClick={() => {
-                c.setRevokeNote('');
-                c.setRevokeNoteError(null);
-                c.setModerationModal('revoke');
-              }}
+              onClick={() => c.openModerationModal('revoke')}
             >
               {d.isPostApproval ? 'Revoke attendance' : 'Revoke and restrict'}
             </Button>
@@ -228,10 +223,14 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
 
       <ModerationConfirmModal
         open={c.moderationModal !== null}
-        onClose={() => c.setModerationModal(null)}
+        onClose={() => c.closeModerationModal()}
         action={c.moderationModal ?? 'reject'}
         domain="attendee"
-        isPostApproval={d.isPostApproval}
+        isPostApproval={
+          c.moderationSnapshot
+            ? c.moderationSnapshot.status === 'registered'
+            : d.isPostApproval
+        }
         subjectLabel={`${registration.applicant.name} (${registration.applicant.email})`}
         note={c.moderationModal === 'revoke' ? c.revokeNote : c.rejectNote}
         onNoteChange={c.moderationModal === 'revoke' ? c.setRevokeNote : c.setRejectNote}
@@ -239,6 +238,8 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
         onErrorChange={
           c.moderationModal === 'revoke' ? c.setRevokeNoteError : c.setRejectNoteError
         }
+        conflictWarning={c.moderationConflictWarning}
+        confirmDisabled={c.moderationConflict}
         busy={c.submitting === 'reject' || c.submitting === 'revoke'}
         onConfirm={(trimmed) => {
           if (c.moderationModal === 'revoke') {

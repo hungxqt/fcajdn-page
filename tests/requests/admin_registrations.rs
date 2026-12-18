@@ -1432,20 +1432,22 @@ async fn measure_review_transition(
     );
 }
 
+// #89 adds one SELECT per transition to find user_notifications recipients
+// for SSE invalidation after outbox dispatch.
 #[tokio::test]
 #[serial]
 async fn perf_06_approve_pending_sql_budget() {
-    measure_review_transition("approve", "pending", "registered", 34, 19).await;
+    measure_review_transition("approve", "pending", "registered", 35, 20).await;
 }
 
 #[tokio::test]
 #[serial]
 async fn perf_06_reject_pending_sql_budget() {
-    measure_review_transition("reject", "pending", "rejected", 31, 16).await;
+    measure_review_transition("reject", "pending", "rejected", 32, 17).await;
 }
 
 #[tokio::test]
 #[serial]
 async fn perf_06_revoke_approved_sql_budget() {
-    measure_review_transition("revoke", "registered", "revoked", 38, 20).await;
+    measure_review_transition("revoke", "registered", "revoked", 39, 21).await;
 }

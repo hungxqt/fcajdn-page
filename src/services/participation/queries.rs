@@ -32,6 +32,7 @@ use crate::{
     },
     services::fetch_page,
     settings::AppSettings,
+    views::roster_csv::{append_roster_csv_rows, render_roster_csv_with_intake},
 };
 
 use super::review::AttendeeReviewOutcome;
@@ -590,6 +591,133 @@ async fn batch_load_users_and_apps(
     Ok((apps, users_by_id))
 }
 
+fn select_event_attendees(
+    event_id: i64,
+    filter: &AttendeeFilter,
+    project_user: bool,
+) -> Result<Select<event_participations::Entity>, AppError> {
+    let mut select = event_participations::Entity::find()
+        .filter(event_participations::Column::EventId.eq(event_id))
+        .filter(
+            event_participations::Column::ParticipationType
+                .eq(ParticipationType::Attendee.as_str()),
+        )
+        .filter(event_participations::Column::Status.eq(filter.status.as_str()));
+
+    if project_user || filter.q.is_some() {
+        select = select.join(JoinType::InnerJoin, ParticipationRelation::Users.def());
+    }
+    if let Some(q) = filter.q.as_deref() {
+        let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
+        select = select.filter(
+            Condition::any()
+                .add(Expr::cust_with_values(
+                    r#"public.f_vn_fold("users"."name") LIKE $1 ESCAPE chr(92)"#,
+                    [folded_pattern],
+                ))
+                .add(Expr::cust_with_values(
+                    r#"lower("users"."email") LIKE $1 ESCAPE chr(92)"#,
+                    [raw_pattern],
+                )),
+        );
+    }
+
+    if let Some(hours) = filter.stale_hours {
+        select = select.filter(Expr::cust_with_values(
+            r#""event_participations"."registered_at" <= now() - make_interval(hours => $1)"#,
+            [i32::try_from(hours).unwrap_or(i32::MAX)],
+        ));
+    }
+
+    if let Some(rc) = filter.reconfirmation_status {
+        select = select.filter(event_participations::Column::ReconfirmationStatus.eq(rc.as_str()));
+    }
+
+    Ok(if filter.descending {
+        select
+            .order_by_desc(event_participations::Column::RegisteredAt)
+            .order_by_desc(event_participations::Column::Id)
+    } else {
+        select
+            .order_by_asc(event_participations::Column::RegisteredAt)
+            .order_by_asc(event_participations::Column::Id)
+    })
+}
+
+/// Export the exact matching attendee set in API-36 order, without hydrating the review view.
+pub async fn export_registrations_csv(
+    ctx: &AppContext,
+    event_pid: &str,
+    filter: &AttendeeFilter,
+    expected_count: u64,
+) -> Result<(Uuid, String), AppError> {
+    let pid = parse_pid(event_pid)?;
+    let tx = ctx
+        .db
+        .begin_with_config(
+            Some(sea_orm::IsolationLevel::RepeatableRead),
+            Some(sea_orm::AccessMode::ReadOnly),
+        )
+        .await?;
+    let event = events::Model::find_by_pid(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let event_status = event.status_enum()?;
+    let select = select_event_attendees(event.id, filter, true)?;
+    // One extra row detects a stale low count without loading the rest of a larger result.
+    let limit = expected_count.saturating_add(1).min(i64::MAX as u64);
+    let rows = event_participations::Model::find_attendee_roster(&tx, select, limit).await?;
+    if rows.len() as u64 != expected_count {
+        return Err(AppError::ExportCountChanged);
+    }
+    let active_questions =
+        crate::models::event_intake_questions::Model::find_active_for_event(&tx, event.id).await?;
+    let now = Utc::now();
+    if active_questions.is_empty() {
+        tx.commit().await?;
+        let csv = render_roster_csv_with_intake(
+            &rows,
+            event_status,
+            event.starts_at,
+            now,
+            &active_questions,
+            &HashMap::new(),
+        );
+        return Ok((event.pid, csv));
+    }
+
+    let mut csv = render_roster_csv_with_intake(
+        &[],
+        event_status,
+        event.starts_at,
+        now,
+        &active_questions,
+        &HashMap::new(),
+    );
+    // Keep at most one batch of intake answers in memory. Preserve the selection's order.
+    const ANSWER_BATCH_ROWS: usize = 1024;
+    for batch in rows.chunks(ANSWER_BATCH_ROWS) {
+        let app_ids: Vec<i64> = batch.iter().filter_map(|row| row.application_id).collect();
+        let answers =
+            crate::models::attendee_application_answers::Model::find_views_by_application_ids(
+                &tx, &app_ids,
+            )
+            .await?;
+        append_roster_csv_rows(
+            &mut csv,
+            batch,
+            event_status,
+            event.starts_at,
+            now,
+            &active_questions,
+            &answers,
+        );
+    }
+
+    tx.commit().await?;
+    Ok((event.pid, csv))
+}
+
 /// List attendee participations and applications of one event with summary counts (`API-36`,
 /// design 8.6.6), also returning the loaded `events::Model` so callers avoid redundant queries.
 pub async fn list_attendees_v14_with_event(
@@ -621,52 +749,7 @@ pub async fn list_attendees_v14_with_event(
     .await?;
     let actor_email_verified = true;
 
-    let mut select = event_participations::Entity::find()
-        .filter(event_participations::Column::EventId.eq(event.id))
-        .filter(
-            event_participations::Column::ParticipationType
-                .eq(ParticipationType::Attendee.as_str()),
-        )
-        .filter(event_participations::Column::Status.eq(filter.status.as_str()));
-
-    if let Some(q) = filter.q.as_deref() {
-        let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
-        select = select
-            .join(JoinType::InnerJoin, ParticipationRelation::Users.def())
-            .filter(
-                Condition::any()
-                    .add(Expr::cust_with_values(
-                        r#"public.f_vn_fold("users"."name") LIKE $1 ESCAPE chr(92)"#,
-                        [folded_pattern],
-                    ))
-                    .add(Expr::cust_with_values(
-                        r#"lower("users"."email") LIKE $1 ESCAPE chr(92)"#,
-                        [raw_pattern],
-                    )),
-            );
-    }
-
-    if let Some(hours) = filter.stale_hours {
-        select = select.filter(Expr::cust_with_values(
-            r#""event_participations"."registered_at" <= now() - make_interval(hours => $1)"#,
-            [i32::try_from(hours).unwrap_or(i32::MAX)],
-        ));
-    }
-
-    if let Some(rc) = filter.reconfirmation_status {
-        select = select.filter(event_participations::Column::ReconfirmationStatus.eq(rc.as_str()));
-    }
-
-    let select = if filter.descending {
-        select
-            .order_by_desc(event_participations::Column::RegisteredAt)
-            .order_by_desc(event_participations::Column::Id)
-    } else {
-        select
-            .order_by_asc(event_participations::Column::RegisteredAt)
-            .order_by_asc(event_participations::Column::Id)
-    };
-
+    let select = select_event_attendees(event.id, &filter, false)?;
     let fetched = fetch_page(&ctx.db, select, page).await?;
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &fetched.page).await?;
     let app_ids: Vec<i64> = apps.values().map(|a| a.id).collect();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
+import { useEventStream } from '../../../hooks/useEventStream';
 import {
   apiFetch,
   getEventCheckInPack,
@@ -168,6 +169,8 @@ export function useAdminCheckIn() {
   const manualInputRef = useRef<HTMLInputElement | null>(null);
   const historyAbortRef = useRef<AbortController | null>(null);
   const historyReqSeqRef = useRef(0);
+  const loadedHistoryScope = useRef<string | null>(null);
+  const historyRefreshPending = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -314,10 +317,17 @@ export function useAdminCheckIn() {
   }, [lastEventsResult, selectedEventId]);
 
   const fetchHistory = useCallback(
-    async (targetEventId: string, pageArg: number, roleArg: 'all' | ViewerParticipationType) => {
+    async (
+      targetEventId: string,
+      pageArg: number,
+      roleArg: 'all' | ViewerParticipationType,
+      silent = false,
+    ) => {
       if (!targetEventId) {
         historyAbortRef.current?.abort();
         historyAbortRef.current = null;
+        loadedHistoryScope.current = null;
+        historyRefreshPending.current = false;
         setHistory(null);
         setHistoryError(null);
         setHistoryLoading(false);
@@ -328,9 +338,14 @@ export function useAdminCheckIn() {
       const controller = new AbortController();
       historyAbortRef.current = controller;
       const seq = ++historyReqSeqRef.current;
+      const scope = JSON.stringify([targetEventId, pageArg, roleArg]);
+      const skipSpinner = silent && loadedHistoryScope.current === scope && !historyRefreshPending.current;
+      historyRefreshPending.current = !skipSpinner;
 
-      setHistoryLoading(true);
-      setHistoryError(null);
+      if (!skipSpinner) {
+        setHistoryLoading(true);
+        setHistoryError(null);
+      }
 
       try {
         const res = await apiFetch<CheckInHistoryResponse>(
@@ -351,7 +366,9 @@ export function useAdminCheckIn() {
         ) {
           return;
         }
+        loadedHistoryScope.current = scope;
         setHistory(res);
+        setHistoryError(null);
       } catch (err) {
         if (
           (err instanceof DOMException && err.name === 'AbortError') ||
@@ -361,18 +378,28 @@ export function useAdminCheckIn() {
         ) {
           return;
         }
-        setHistoryError(getFriendlyErrorMessage(err));
+        if (!skipSpinner) setHistoryError(getFriendlyErrorMessage(err));
       } finally {
         if (activeSameController(historyAbortRef.current, controller)) {
           historyAbortRef.current = null;
+          historyRefreshPending.current = false;
         }
-        if (seq === historyReqSeqRef.current && selectedEventIdRef.current === targetEventId) {
+        if (seq === historyReqSeqRef.current && selectedEventIdRef.current === targetEventId && !skipSpinner) {
           setHistoryLoading(false);
         }
       }
     },
     [],
   );
+
+  const refreshFromStream = () => setProgressRevision((revision) => revision + 1);
+  useEventStream({
+    module: 'realtime.checkin',
+    topics: selectedEventId ? [`event:${selectedEventId}:checkins`] : [],
+    enabled: Boolean(selectedEventId),
+    onEvent: refreshFromStream,
+    onResync: refreshFromStream,
+  });
 
   // A confirmed receipt refreshes both views if its event is still selected.
   const refreshAfterOnlineReceipt = useCallback((eventId: string) => {
@@ -500,6 +527,7 @@ export function useAdminCheckIn() {
     queueMicrotask(() => {
       if (cancelled) return;
       setManualFieldError(null);
+      loadedHistoryScope.current = null;
       setHistory(null);
       setHistoryError(null);
       setPackError(null);
@@ -515,11 +543,10 @@ export function useAdminCheckIn() {
     return () => { cancelled = true; };
   }, [historyPage, historyRoleFilter, refreshOfflineState, selectedEventId]);
 
-  useEffect(() => {
-    if (!selectedEventId) return;
+  useLayoutEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
-      if (!cancelled) void fetchHistory(selectedEventId, historyPage, historyRoleFilter);
+      if (!cancelled) void fetchHistory(selectedEventId, historyPage, historyRoleFilter, true);
     });
     return () => {
       cancelled = true;

@@ -103,6 +103,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     qa_enabled: true,
     qa_require_check_in: false,
     networking_directory_enabled: true,
+    live_engagement_enabled: true,
     intake_questions: [],
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
@@ -172,7 +173,7 @@ async function submitAndRefreshApplication(initialEvent: EventView, refreshedEve
     </AuthProvider>,
   );
 
-  const heading = await screen.findByRole('heading', { name: 'Join event' });
+  const heading = await screen.findByRole('heading', { name: 'Event registration' });
   const aside = within(heading.closest('aside')!);
   fireEvent.click(await aside.findByRole('button', { name: initialEvent.viewer?.attendee_participation ? 'Apply again' : 'Apply to attend' }));
   fireEvent.change(await screen.findByLabelText(/Reason for attending/i), { target: { value: 'I want to learn more about Rust and async runtimes.' } });
@@ -547,13 +548,20 @@ describe('EventDetailPage characterization suite', () => {
     expect(confirmation).toHaveTextContent('The event started before your application was reviewed.');
     expect(confirmation).not.toHaveTextContent('Pending review');
     expect(within(confirmation).getByRole('link', { name: 'View my application' })).toHaveAttribute('href', '/me/events/ev-1');
-    expect(eventGets()).toBe(refreshCount);
+    // The expiry comes from the clock at once; with live updates off, the returning tab also
+    // re-reads the event so organizer changes made meanwhile show up.
+    await waitFor(() => expect(eventGets()).toBe(refreshCount + 1));
+    expect(confirmation).toHaveTextContent('Application expired');
   });
 
   it('omits the mobile bar when both application windows are closed and the viewer has no participation', async () => {
     setCsrfToken('csrf-user');
+    const closedAt = new Date(Date.now() - 60 * 60_000).toISOString();
     const event = makeEvent({
-      registration_window: { opens_at: null, closes_at: null, is_open: false },
+      starts_at: new Date(Date.now() + 3 * 24 * 60 * 60_000).toISOString(),
+      ends_at: new Date(Date.now() + 3 * 24 * 60 * 60_000 + 4 * 60 * 60_000).toISOString(),
+      registration_closes_at: closedAt,
+      registration_window: { opens_at: null, closes_at: closedAt, is_open: false },
       speaker_application_window: { enabled: false, closes_at: null, is_open: false },
     });
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -572,7 +580,11 @@ describe('EventDetailPage characterization suite', () => {
       </AuthProvider>,
     );
 
-    expect(await screen.findByText('The attendee application window is closed.')).toBeInTheDocument();
+    const aside = within(await screen.findByRole('complementary', { name: 'Event registration' }));
+    expect(await aside.findByText(/^Registration closed /)).toBeInTheDocument();
+    expect(screen.getByText('Registration closed', { selector: '[data-slot="event-status"]' })).toBeInTheDocument();
+    expect(aside.queryByRole('button', { name: /Apply to attend|Apply again/ })).toBeNull();
+    expect(aside.queryByRole('link', { name: /speaker proposal/i })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Participation actions' })).not.toBeInTheDocument();
   });
 
@@ -669,8 +681,195 @@ describe('EventDetailPage characterization suite', () => {
     expect(screen.queryByRole('heading', { name: 'Join event' })).toBeNull();
     expect(screen.queryByText('This event has ended.')).toBeNull();
     expect(screen.queryByText('The speakers will be announced soon.')).toBeNull();
+    expect(screen.queryByText('Speakers will be announced soon.')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Live engagement' })).toBeNull();
     expect(screen.queryByRole('heading', { name: /Live Q&A/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Sign in to participate' })).toBeNull();
+    // Wayfinding back to the list, no calendar export for a finished event, and no empty agenda.
+    expect(screen.getByRole('link', { name: 'Back to all events' })).toHaveAttribute('href', '/events');
+    expect(screen.queryByRole('button', { name: /Add to calendar/i })).toBeNull();
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Agenda' })).toBeNull();
+    });
+    expect(screen.queryByText('The agenda will be announced soon.')).toBeNull();
+  });
+
+  function renderDetail() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/events/ev-1']}>
+          <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  /** Fetch mock for one viewer; `eventFor` decides the event payload per request. */
+  function mockApi({ user, eventFor }: { user: UserView | null; eventFor: () => EventView }) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/bootstrap') return new Response('{}', { status: 404 });
+      if (url === '/api/v1/me') return user ? Response.json(user) : new Response('{}', { status: 401 });
+      if (url === '/api/v1/events/ev-1') return Response.json(eventFor());
+      return Response.json({ data: [], polls: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } });
+    });
+  }
+
+  const inHours = (hours: number) => new Date(Date.now() + hours * 60 * 60_000).toISOString();
+
+  it('shows the registration phase with readable dates, the event capacity and one primary action', async () => {
+    mockApi({
+      user: null,
+      eventFor: () => makeEvent({
+        starts_at: '2027-12-11T02:00:00Z',
+        ends_at: '2027-12-11T10:00:00Z',
+        registration_opens_at: null,
+        registration_closes_at: '2027-12-10T10:00:00Z',
+        registration_window: { opens_at: null, closes_at: '2027-12-10T10:00:00Z', is_open: true },
+        speaker_application_window: { enabled: true, closes_at: '2027-12-05T10:00:00Z', is_open: true },
+        location: { type: 'in_person', venue_name: 'Hall A', venue_address: '1 Bach Dang, Da Nang', online_url: null },
+        capacity: 120,
+        registered_count: null,
+        seats_remaining: 75,
+        viewer: null,
+      }),
+    });
+    renderDetail();
+
+    const aside = within(await screen.findByRole('complementary', { name: 'Event registration' }));
+    expect(screen.getByText('Registration open', { selector: '[data-slot="event-status"]' })).toBeInTheDocument();
+    expect(aside.getByText('Saturday, December 11, 2027')).toBeInTheDocument();
+    expect(aside.getByText('9:00 AM – 5:00 PM (GMT+7)')).toBeInTheDocument();
+    expect(aside.getByText('Registration closes December 10, 2027 at 5:00 PM')).toBeInTheDocument();
+    expect(aside.getByText('Hall A')).toBeInTheDocument();
+    expect(aside.getByText('1 Bach Dang, Da Nang')).toBeInTheDocument();
+    expect(aside.getByRole('link', { name: /View Hall A on map/ })).toHaveAttribute('target', '_blank');
+    expect(aside.getByRole('button', { name: 'Copy address' })).toBeInTheDocument();
+    // Spots remaining with a bar of the share taken; no capacity, confirmed count or percentage.
+    expect(aside.getByText('Spots remaining').nextElementSibling).toHaveTextContent('75');
+    expect(aside.getByRole('progressbar', { name: 'Spots taken' })).toHaveAttribute('value', '45');
+    expect(aside.queryByText(/Event capacity|Target capacity|Confirmed attendees|%/)).toBeNull();
+
+    // One filled action, the speaker proposal as an outline action, the calendar as a quiet one.
+    const register = aside.getByRole('link', { name: 'Apply to attend' });
+    expect(register).toHaveAttribute('href', expect.stringContaining('/login'));
+    expect(aside.getByRole('link', { name: 'Submit a speaker proposal' })).toHaveAttribute('href', expect.stringContaining('/login'));
+    expect(aside.getByRole('button', { name: /Add to calendar/ })).toHaveAttribute('data-slot', 'calendar-action');
+    expect(aside.queryByRole('link', { name: 'Sign in to participate' })).toBeNull();
+
+    // Before check-in opens nothing live is on the page, not even an empty state.
+    expect(await screen.findByText('The agenda will be announced soon.')).toBeInTheDocument();
+    expect(screen.getByText('Speakers will be announced soon.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Live Q&A|Live engagement|Live polls/ })).toBeNull();
+    expect(screen.queryByText(/active here now|No live polls/)).toBeNull();
+  });
+
+  it('turns on only the live features the organizer enabled once the live window opens', async () => {
+    let qaEnabled = true;
+    let engagementEnabled = false;
+    mockApi({
+      user: makeUser(),
+      eventFor: () => makeEvent({
+        starts_at: inHours(-1),
+        ends_at: inHours(2),
+        registration_closes_at: inHours(-2),
+        registration_window: { opens_at: null, closes_at: inHours(-2), is_open: false },
+        speaker_application_window: { enabled: false, closes_at: null, is_open: false },
+        qa_enabled: qaEnabled,
+        live_engagement_enabled: engagementEnabled,
+      }),
+    });
+    const view = renderDetail();
+
+    expect(await screen.findByText('Live', { selector: '[data-slot="event-status"]' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Live Q&A/ })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Live engagement' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Event access' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add to calendar/ })).toBeNull();
+    view.unmount();
+
+    qaEnabled = false;
+    engagementEnabled = true;
+    renderDetail();
+    expect(await screen.findByRole('heading', { name: 'Live engagement' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Live Q&A|Event Q&A/ })).toBeNull();
+    // Zero counts are not printed on the reactions.
+    expect(screen.getByRole('button', { name: 'Applause reaction' })).toBeInTheDocument();
+    expect(screen.queryByText(/active here now|people here now/)).toBeNull();
+  });
+
+  it('applies a switch turned off elsewhere when the tab returns, without a reload', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-10T03:00:00Z'));
+    let qaEnabled = true;
+    mockApi({
+      user: makeUser(),
+      eventFor: () => makeEvent({
+        starts_at: '2027-01-10T02:30:00Z',
+        ends_at: '2027-01-10T08:00:00Z',
+        registration_closes_at: '2027-01-10T02:00:00Z',
+        registration_window: { opens_at: null, closes_at: '2027-01-10T02:00:00Z', is_open: false },
+        speaker_application_window: { enabled: false, closes_at: null, is_open: false },
+        qa_enabled: qaEnabled,
+      }),
+    });
+    renderDetail();
+    expect(await screen.findByRole('heading', { name: /Live Q&A/ })).toBeInTheDocument();
+
+    qaEnabled = false;
+    vi.setSystemTime(new Date('2027-01-10T03:05:00Z'));
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: /Live Q&A/ })).toBeNull());
+  });
+
+  it('shows admins the capacity and confirmed attendees above the shared spots remaining row', async () => {
+    mockApi({
+      user: makeUser({ role: 'admin' }),
+      eventFor: () => makeEvent({
+        starts_at: '2027-12-11T02:00:00Z',
+        ends_at: '2027-12-11T10:00:00Z',
+        registration_closes_at: '2027-12-10T10:00:00Z',
+        registration_window: { opens_at: null, closes_at: '2027-12-10T10:00:00Z', is_open: true },
+        capacity: 120,
+        registered_count: 80,
+        seats_remaining: 40,
+        viewer: { ...makeEvent().viewer!, can_manage: true },
+      }),
+    });
+    renderDetail();
+
+    const aside = within(await screen.findByRole('complementary', { name: 'Event registration' }));
+    const capacity = aside.getByText('Confirmed attendees').closest('dl')!;
+    expect(within(capacity).getByText('80')).toBeInTheDocument();
+    expect(within(capacity).getByText('120')).toBeInTheDocument();
+    // The same spots remaining row and bar as everyone else.
+    expect(aside.getByText('Spots remaining').nextElementSibling).toHaveTextContent('40');
+    expect(aside.getByRole('progressbar', { name: 'Spots taken' })).toHaveAttribute('aria-valuetext', '80 of 120');
+    expect(screen.getByRole('link', { name: 'Manage event' })).toHaveAttribute('href', '/admin/events/ev-1');
+  });
+
+  it('shows a canceled event without registration and with a calendar update', async () => {
+    mockApi({
+      user: makeUser(),
+      eventFor: () => makeEvent({
+        status: 'cancelled',
+        cancelled_at: '2026-12-01T00:00:00Z',
+        cancellation_reason: 'Venue unavailable',
+        starts_at: '2027-12-11T02:00:00Z',
+        ends_at: '2027-12-11T10:00:00Z',
+        registration_window: { opens_at: null, closes_at: null, is_open: false },
+        speaker_application_window: { enabled: true, closes_at: null, is_open: false },
+      }),
+    });
+    renderDetail();
+
+    const aside = within(await screen.findByRole('complementary', { name: 'Event details' }));
+    expect(screen.getByText('Canceled', { selector: '[data-slot="event-status"]' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Venue unavailable');
+    expect(aside.queryByRole('button', { name: /Apply to attend/ })).toBeNull();
+    expect(aside.queryByRole('link', { name: /speaker proposal/i })).toBeNull();
+    expect(aside.getByRole('button', { name: /Update your calendar/ })).toBeInTheDocument();
+    expect(screen.queryByText(/announced soon/)).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Participation actions' })).not.toBeInTheDocument();
   });
 });

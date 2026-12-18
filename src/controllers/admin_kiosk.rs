@@ -14,6 +14,7 @@ use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
+    authz::EventStaffRole,
     errors::AppError,
     extractors::{
         current_user::StaffOrAdmin,
@@ -28,6 +29,7 @@ use crate::{
         },
         http_rate_limit::{self, RateLimitScope},
         name_badges::{export_badges, BadgeExportFilter, BadgeRoleKind, DEFAULT_BADGE_PAGE_SIZE},
+        realtime::{self, ControlSignal, EventAudience, RealtimeModule},
     },
     views::{
         kiosk::{
@@ -177,6 +179,17 @@ async fn put_config(
         admin.session.kiosk_locked_event_id,
     )
     .await?;
+    realtime::publish_event_scoped(
+        &ctx,
+        RealtimeModule::CheckIn,
+        event_pid,
+        format!("event:{event_pid}:checkins"),
+        EventAudience::EventStaff {
+            event_pid,
+            min_role: EventStaffRole::CheckInStaff,
+        },
+    );
+    realtime::notify_audit_logged(&ctx);
     format::json(KioskConfigView::from(snapshot))
 }
 
@@ -196,6 +209,8 @@ async fn lock_session(
         event_pid,
     )
     .await?;
+    realtime::publish_control(&ctx, ControlSignal::InvalidateSession(admin.session.id));
+    realtime::notify_audit_logged(&ctx);
     format::json(KioskLockResponse::from(outcome))
 }
 
@@ -225,7 +240,11 @@ async fn unlock_session(
     )
     .await
     {
-        Ok(()) => format::json(serde_json::json!({ "unlocked": true })),
+        Ok(()) => {
+            realtime::publish_control(&ctx, ControlSignal::InvalidateSession(admin.session.id));
+            realtime::notify_audit_logged(&ctx);
+            format::json(serde_json::json!({ "unlocked": true }))
+        }
         Err(err) => map_unlock_error(err),
     }
 }

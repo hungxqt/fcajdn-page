@@ -2,6 +2,7 @@ import { Check, X } from 'lucide-react';
 import { BatchReviewModal } from '../../../components/admin/BatchReviewModal';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
+import { LiveStatusBadge } from '../../../components/ui/LiveStatusBadge';
 import { QueueFilters } from './QueueFilters';
 import { QueueTable } from './QueueTable';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
@@ -16,6 +17,7 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     showSelection,
     effectiveSelectedIds,
     singleEventSummary,
+    liveBatchEvent,
     mixedEvents,
     selectedEventIds,
     canBatchApprove,
@@ -32,7 +34,10 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     <div className="flex min-w-0 flex-col gap-4">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Attendee review queue</h1>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <h1 className="page-title">Attendee review queue</h1>
+            <LiveStatusBadge module="realtime.review_queue" showWhenPaused={false} />
+          </div>
           <p className="page-subtitle">
             Review applications and choose who attends.
           </p>
@@ -126,13 +131,13 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
       ) : null}
 
       <BatchReviewModal
-        open={Boolean(batchDecision && singleEventSummary)}
+        open={Boolean(batchDecision && liveBatchEvent)}
         decision={batchDecision ?? 'approve'}
-        eventId={singleEventSummary?.id ?? ''}
-        eventTitle={singleEventSummary?.title ?? ''}
+        eventId={liveBatchEvent?.id ?? ''}
+        eventTitle={liveBatchEvent?.title ?? ''}
         registrationIds={effectiveSelectedIds}
-        capacity={singleEventSummary?.capacity}
-        generalRegisteredCount={singleEventSummary?.registered_count}
+        capacity={liveBatchEvent?.capacity}
+        generalRegisteredCount={liveBatchEvent?.registered_count}
         onClose={() => setBatchDecision(null)}
         onSuccess={(res) => void handleBatchSuccess(res)}
         onConflictRefresh={() => void load()}

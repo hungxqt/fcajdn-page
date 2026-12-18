@@ -1,7 +1,7 @@
 import { EventPersonName, EventMobileRow } from "../../pages/admin/event-detail/EventListRow";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, Clock, Download, X } from "lucide-react";
+import { Check, Clock, X } from "lucide-react";
 import { useAdminMobileLayout } from "./useAdminMobileLayout";
 import {
   AdminFilterField,
@@ -9,6 +9,7 @@ import {
 } from "./AdminPage";
 import { pendingAttendeeQueue } from "./eventReviewLinks";
 import { BatchReviewModal } from "./BatchReviewModal";
+import { FilteredRosterExportDialog, type FilteredRosterExport } from "./FilteredRosterExportDialog";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { Badge } from "../ui/Card";
@@ -79,16 +80,13 @@ export function AdminEventAttendeesTab({
   stalePendingCount,
   attendeeSearchInput,
   attendeeSort,
-  csvInclude,
-  exportingCsv,
+  rosterExport,
   generalRegisteredCount,
   onSearchInputChange,
   onStatusChange,
   onReconfirmationStatusChange,
   onToggleStaleOnly,
   onSortChange,
-  onCsvIncludeChange,
-  onExportRosterCsv,
   onPageChange,
   onBatchRefresh,
 }: {
@@ -103,20 +101,18 @@ export function AdminEventAttendeesTab({
   stalePendingCount: number;
   attendeeSearchInput: string;
   attendeeSort: "-applied_at" | "applied_at";
-  csvInclude: "confirmed" | "all";
-  exportingCsv: boolean;
+  rosterExport?: FilteredRosterExport | null;
   generalRegisteredCount: number;
   onSearchInputChange: (val: string) => void;
   onStatusChange: (status: RegistrationStatus) => void;
   onReconfirmationStatusChange?: (status: ReconfirmationStatus | "") => void;
   onToggleStaleOnly: () => void;
   onSortChange: (sort: "-applied_at" | "applied_at") => void;
-  onCsvIncludeChange: (include: "confirmed" | "all") => void;
-  onExportRosterCsv: () => void;
   onPageChange: (page: number) => void;
   onBatchRefresh: () => Promise<void>;
 }) {
   const mobile = useAdminMobileLayout();
+  const searchRef = useRef<HTMLInputElement>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchDecision, setBatchDecision] = useState<BatchReviewDecision | null>(null);
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
@@ -153,6 +149,23 @@ export function AdminEventAttendeesTab({
     () => (showSelection ? selectedIds.filter((id) => selectableById.has(id)) : []),
     [selectedIds, selectableById, showSelection],
   );
+  const [prevAttendees, setPrevAttendees] = useState(attendees);
+  if (attendees !== prevAttendees) {
+    setPrevAttendees(attendees);
+    if (selectedIds.length > 0) {
+      const prunedCount = selectedIds.length - effectiveSelectedIds.length;
+      if (prunedCount > 0) {
+        setSelectedIds(effectiveSelectedIds);
+        if (batchDecision === null) {
+          setSelectionNotice(
+            prunedCount === 1
+              ? "1 selected application is no longer eligible and was removed from your selection."
+              : `${prunedCount} selected applications are no longer eligible and were removed from your selection.`,
+          );
+        }
+      }
+    }
+  }
   const allVisibleSelected =
     selectableRows.length > 0 &&
     selectableRows.every((row) => effectiveSelectedIds.includes(row.id));
@@ -246,6 +259,7 @@ export function AdminEventAttendeesTab({
             className="gap-1"
           >
             <Input
+              ref={searchRef}
               id="event-attendee-search"
               aria-label="Search attendees by name or email"
               type="search"
@@ -351,29 +365,9 @@ export function AdminEventAttendeesTab({
         ) : null}
       </section>
 
-      <section aria-labelledby="event-roster-export-title" className="ui-flex ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-base p-4">
-        <h2 id="event-roster-export-title" className="m-0 text-sm font-semibold">Export roster</h2>
-        <p id="event-roster-export-help" className="m-0 text-sm text-text-muted">
-          The CSV covers event roles, including speakers when present. Table filters, RSVP reconfirmation, and pagination do not affect the export. Confirmed means registered or approved.
-        </p>
-        <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2">
-          <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv" className="min-w-36 gap-1">
-            <NativeSelect
-              id="event-attendee-csv"
-              aria-label="CSV export scope"
-              value={csvInclude}
-              onChange={(e) => onCsvIncludeChange(e.target.value as "confirmed" | "all")}
-            >
-              <option value="confirmed">Confirmed</option>
-              <option value="all">All statuses</option>
-            </NativeSelect>
-          </AdminFilterField>
-          <Button variant="outline" aria-describedby="event-roster-export-help" loading={exportingCsv} onClick={onExportRosterCsv}>
-            <Download className="size-ext-16" aria-hidden="true" />
-            {csvInclude === "confirmed" ? "Export confirmed roster CSV" : "Export all statuses CSV"}
-          </Button>
-        </div>
-      </section>
+      {rosterExport ? (
+        <FilteredRosterExportDialog {...rosterExport} fallbackFocusRef={searchRef} />
+      ) : null}
 
       {attendees?.summary ? (
         <div className="ui-flex ui-flex-wrap ui-items-center gap-x-4 gap-y-1 text-xs text-text-muted tabular-nums">

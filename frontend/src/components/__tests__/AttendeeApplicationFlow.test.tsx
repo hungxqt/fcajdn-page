@@ -686,7 +686,10 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     });
     fireEvent.click(confirmRejectBtn);
     expect(await screen.findByText(/Attendance application rejected/i)).toBeInTheDocument();
-    expect(rejectPayload).toEqual({ review_note: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' });
+    expect(rejectPayload).toEqual({
+      review_note: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.',
+      expected_status: 'pending',
+    });
     startedDetail.unmount();
 
     // 4. AdminRegistrationDetailPage auto-refreshes state after 409 registration_not_pending on approve (a concurrent review)

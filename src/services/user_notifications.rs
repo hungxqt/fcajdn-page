@@ -8,6 +8,7 @@ use crate::{
     errors::AppError,
     extractors::listing::PageParams,
     models::user_notifications,
+    services::realtime::{self, EventAudience, RealtimeModule},
     views::user_notifications::{
         MarkAllNotificationsReadResponse, MarkNotificationReadResponse,
         UserNotificationListResponse, UserNotificationView,
@@ -54,6 +55,12 @@ pub async fn mark_read(
     })?;
     let (row, unread_count) =
         user_notifications::Model::mark_read_for_user(&ctx.db, actor.id, pid).await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::Announcements,
+        "me:notifications",
+        EventAudience::User(actor.id),
+    );
     Ok(MarkNotificationReadResponse {
         notification: UserNotificationView::from_row(row),
         unread_count,
@@ -70,6 +77,14 @@ pub async fn mark_all_read(
 ) -> Result<MarkAllNotificationsReadResponse, AppError> {
     let updated_count =
         user_notifications::Model::mark_all_read_for_user(&ctx.db, actor.id).await?;
+    if updated_count > 0 {
+        realtime::publish(
+            ctx,
+            RealtimeModule::Announcements,
+            "me:notifications",
+            EventAudience::User(actor.id),
+        );
+    }
     Ok(MarkAllNotificationsReadResponse {
         updated_count,
         unread_count: 0,

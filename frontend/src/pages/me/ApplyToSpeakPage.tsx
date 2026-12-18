@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useRealtimeDirtyNotice } from '../../hooks/useRealtimeDirtyNotice';
 import { Alert } from '../../components/ui/Alert';
+import { RemoteUpdateNotice } from '../../components/ui/RemoteUpdateNotice';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
@@ -36,6 +38,16 @@ export function ApplyToSpeakPage() {
     matchedEvent ? `Apply to speak: ${matchedEvent.title}` : 'Apply to speak',
   );
 
+  const loadEventSilent = useCallback(async () => {
+    if (!eventId) return;
+    try {
+      const refreshed = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
+      setEvent(refreshed);
+    } catch {
+      // Ignore silent background refresh failures.
+    }
+  }, [eventId]);
+
   useEffect(() => {
     if (!eventId) return;
     let active = true;
@@ -61,6 +73,27 @@ export function ApplyToSpeakPage() {
       return { submitted: false, attendeeReview: {} };
     }
   };
+
+  const resolvedEventId = event?.id ?? eventId ?? '';
+  const initialParticipation =
+    event?.viewer?.speaker_participation ??
+    (event?.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
+  const initialIsRestricted = Boolean(event?.viewer?.self_service_restricted);
+  const initialActiveSpeaker = Boolean(
+    initialParticipation && ['pending', 'approved', 'revision_requested'].includes(initialParticipation.status),
+  );
+
+  const {
+    hasRemoteUpdate: hasRemoteEventUpdate,
+    dismiss: dismissRemoteEventUpdate,
+    syncNow: syncLatestEvent,
+  } = useRealtimeDirtyNotice({
+    module: 'realtime.event_details',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:detail`] : [],
+    enabled: Boolean(resolvedEventId),
+    isDirty: Boolean(event && !initialIsRestricted && !initialActiveSpeaker),
+    onCleanUpdate: loadEventSilent,
+  });
 
   const handleSubmit = async (payload: SpeakerProposalPayload): Promise<SpeakerProposalResult> => {
     if (!eventId) return { submitted: false };
@@ -145,6 +178,13 @@ export function ApplyToSpeakPage() {
           <h1 className="ui-mt-4 ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Submit a talk</h1>
           <p className="ui-mt-4 ui-m-0 break-words text-text-muted">{event.title}</p>
         </header>
+
+        <RemoteUpdateNotice
+          visible={hasRemoteEventUpdate}
+          message="Event details or registration questions were updated while you were drafting. Sync latest when ready."
+          onSyncLatest={() => syncLatestEvent(loadEventSilent)}
+          onDismiss={dismissRemoteEventUpdate}
+        />
 
         {isRestricted ? (
           <Card className="ui-flex ui-flex-col ui-gap-4">

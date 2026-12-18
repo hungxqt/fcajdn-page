@@ -27,6 +27,7 @@ const event: EventView = {
   has_recap: false, has_recording: false, recap_markdown: null, recording_url: null,
   series: null, topic_tags: [], qa_enabled: true, qa_require_check_in: false,
   networking_directory_enabled: true,
+  live_engagement_enabled: true,
   intake_questions: [],
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', viewer: null,
 };
@@ -69,11 +70,11 @@ describe('shared date/time rendering', () => {
           <Route path="/events/:eventId" element={<EventDetailPage />} />
         </Routes></AuthProvider></MemoryRouter>,
       );
-      expect(await screen.findByText('Sunday, Dec 20, 2026')).toBeInTheDocument();
-      expect(detail.container.textContent).toContain('Starts09:00 AMEnds11:00 AM');
+      expect(await screen.findByText('Sunday, December 20, 2026')).toBeInTheDocument();
+      expect(screen.getByText('9:00 AM – 11:00 AM (GMT+7)')).toBeInTheDocument();
       // Registration deadlines use the same display zone as event times.
-      expect(screen.getByText('12/20/2026, 12:00 AM')).toBeInTheDocument();
-      expect(detail.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
+      expect(screen.getByText('Registration closes December 20, 2026 at 12:00 AM')).toBeInTheDocument();
+      expect(detail.container.textContent).not.toMatch(/Asia\/|America\/|Europe\/|\bUTC\b/);
       detail.unmount();
 
       const admin = render(<MemoryRouter><AdminEventsPage /></MemoryRouter>);
@@ -107,17 +108,16 @@ describe('Admin event editor keeps instants intact', () => {
       expect(dateTime24Value(input)).toBe('2026-12-20T11:00');
       fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
       await waitFor(() => expect(payload).toBeDefined());
-      expect(payload).toMatchObject({
-        starts_at: event.starts_at, ends_at: event.ends_at,
-        registration_opens_at: null, registration_closes_at: event.registration_closes_at,
-        speaker_application_closes_at: event.speaker_application_window.closes_at,
-        speaker_materials_closes_at: event.speaker_materials_closes_at,
-        timezone: 'Asia/Tokyo', title: event.title, capacity: event.capacity,
-      });
+      // The new zone travels with the start and end it was reviewed with, byte for byte; the edit
+      // sends only what changed, so untouched deadlines are not resent at all.
+      expect(payload).toMatchObject({ starts_at: event.starts_at, ends_at: event.ends_at, timezone: 'Asia/Tokyo' });
+      for (const untouched of ['registration_opens_at', 'registration_closes_at', 'speaker_application_closes_at', 'speaker_materials_closes_at', 'title', 'capacity']) {
+        expect(payload).not.toHaveProperty(untouched);
+      }
     },
   );
 
-  it('submits an unchanged event with byte-identical timestamps and timezone', async () => {
+  it('leaves every timestamp and the zone out of an unchanged save', async () => {
     let payload: Record<string, unknown> | undefined;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       if (init?.method === 'PATCH') payload = JSON.parse(String(init.body));
@@ -130,12 +130,9 @@ describe('Admin event editor keeps instants intact', () => {
     await screen.findByLabelText(/Start time/);
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(payload).toBeDefined());
-    expect(payload).toMatchObject({
-      starts_at: event.starts_at, ends_at: event.ends_at,
-      registration_opens_at: null, registration_closes_at: event.registration_closes_at,
-      speaker_application_closes_at: event.speaker_application_window.closes_at,
-      speaker_materials_closes_at: event.speaker_materials_closes_at, timezone: event.timezone,
-    });
+    for (const field of ['starts_at', 'ends_at', 'registration_opens_at', 'registration_closes_at', 'speaker_application_closes_at', 'speaker_materials_closes_at', 'timezone']) {
+      expect(payload).not.toHaveProperty(field);
+    }
   });
 
   it('submits a newly edited time in the selected zone, keeping other timestamps intact', async () => {
@@ -151,7 +148,8 @@ describe('Admin event editor keeps instants intact', () => {
     changeDateTime24(await screen.findByLabelText(/Start time/), '2026-12-20T10:00');
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(payload).toBeDefined());
-    expect(payload).toMatchObject({ starts_at: '2026-12-20T03:00:00.000Z', ends_at: event.ends_at, timezone: event.timezone });
+    expect(payload).toMatchObject({ starts_at: '2026-12-20T03:00:00.000Z', timezone: event.timezone });
+    expect(payload).not.toHaveProperty('ends_at');
   });
 });
 

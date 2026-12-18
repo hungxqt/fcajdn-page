@@ -36,7 +36,7 @@ use event_platform::{
             AdminUserDetailView, AdminUserView, AdminVerifyAccountView,
             ApplicantAttendanceBriefView, EmailOwnershipPolicyAuditView,
             UserAttendanceEventBriefView, UserAttendanceHistoryItemView, UserAttendanceSummaryView,
-            VerificationAuditView,
+            UserRegistrationHistoryItemView, VerificationAuditView,
         },
         announcements::{
             AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
@@ -134,6 +134,10 @@ use event_platform::{
         notifications::{
             AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
             PreferencesResponse, UnsubscribeView,
+        },
+        realtime::{
+            AdminRealtimeAuditEntryView, AdminRealtimeModuleFlagView, AdminRealtimeSettingsView,
+            PublicRealtimeConfigView, RealtimeFlagAuditChangeView,
         },
         registrations::{
             AdminApplicantBrief, AdminApplicationDetailView, AdminRegistrationEventBrief,
@@ -292,6 +296,7 @@ fn export_bindings() {
     export_type::<ApplicantAttendanceBriefView>(&cfg, &mut expected_files);
     export_type::<UserAttendanceEventBriefView>(&cfg, &mut expected_files);
     export_type::<UserAttendanceHistoryItemView>(&cfg, &mut expected_files);
+    export_type::<UserRegistrationHistoryItemView>(&cfg, &mut expected_files);
     export_type::<VerificationAuditView>(&cfg, &mut expected_files);
     export_type::<AdminUserView>(&cfg, &mut expected_files);
     export_type::<AdminUserDetailView>(&cfg, &mut expected_files);
@@ -559,6 +564,26 @@ fn export_bindings() {
         &mut expected_files,
     );
     export_type::<event_platform::views::event_qa::QuestionUpvoteResponseView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapEvent>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapEvents>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapSummary>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapUser>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapResponse>(
         &cfg,
         &mut expected_files,
     );
@@ -978,6 +1003,13 @@ fn export_bindings() {
     export_type::<MemberProfileView>(&cfg, &mut expected_files);
     export_type::<MemberActivityTab>(&cfg, &mut expected_files);
     export_type::<MemberProfileActivityPageView>(&cfg, &mut expected_files);
+
+    // views::realtime
+    export_type::<PublicRealtimeConfigView>(&cfg, &mut expected_files);
+    export_type::<AdminRealtimeModuleFlagView>(&cfg, &mut expected_files);
+    export_type::<RealtimeFlagAuditChangeView>(&cfg, &mut expected_files);
+    export_type::<AdminRealtimeAuditEntryView>(&cfg, &mut expected_files);
+    export_type::<AdminRealtimeSettingsView>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

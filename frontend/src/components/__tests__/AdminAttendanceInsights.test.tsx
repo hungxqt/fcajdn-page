@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { AuthProvider } from '../../context/AuthContext';
+import { AuthProvider, useAuth } from '../../context/AuthContext';
 import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
 import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistrationDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
@@ -55,6 +55,11 @@ function makeAdminMe(): AdminUserView {
       missing_fields: [],
     },
   };
+}
+
+function ViewerRole() {
+  const { user } = useAuth();
+  return <output aria-label="Viewer role">{user?.role}</output>;
 }
 
 describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', () => {
@@ -153,7 +158,10 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
           { status: 200 },
         );
       }
-      if (url.startsWith('/api/v1/admin/users/user-att-1/attendance')) {
+      if (url === '/api/v1/admin/users/user-att-1/registrations?page=1&page_size=20') {
+        return Response.json({ error: 'forbidden' }, { status: 403 });
+      }
+      if (new URL(url, 'https://example.test').pathname === '/api/v1/admin/users/user-att-1/attendance') {
         attendanceQueries.push(url);
         const parsed = new URL(url, 'https://example.test');
         const outcome = parsed.searchParams.get('outcome') ?? 'all';
@@ -273,6 +281,11 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       await screen.findByRole('heading', { name: /Check-in history & attendance/i }),
     ).toBeInTheDocument();
 
+    const registrations = await screen.findByRole('region', { name: 'Registration history' });
+    expect(await within(registrations).findByRole('alert')).toHaveTextContent(
+      'Could not load registration history',
+    );
+
     // Summary counters + cutover-safety explanation caption
     expect(screen.getByText('Checked in (attendee)')).toBeInTheDocument();
     expect(screen.getByText('4')).toBeInTheDocument();
@@ -327,13 +340,17 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders accessible reliability badges linking to /admin/users/:id across the Queue and Detail pages without auto-disabling approval', async () => {
-    const adminMe = makeAdminMe();
+  it.each([
+    { viewer: 'global admin', role: 'admin' },
+    { viewer: 'co-organizer', role: 'user' },
+  ] as const)('shows attendance badges for a $viewer in the queue and registration detail', async ({ role }) => {
+    const viewer = { ...makeAdminMe(), role };
+    const applicantId = 'u/new + 01';
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
-        return new Response(JSON.stringify(adminMe), { status: 200 });
+        return new Response(JSON.stringify(viewer), { status: 200 });
       }
       if (url.startsWith('/api/v1/admin/registrations?')) {
         return new Response(
@@ -346,7 +363,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
                 applied_at: '2026-12-01T10:00:00Z',
                 registered_at: null,
                 cancelled_at: null,
-                applicant: { id: 'u-new', name: 'Người Mới', email: 'new@example.com', status: 'active' },
+                applicant: { id: applicantId, name: 'Người Mới', email: 'new@example.com', status: 'active' },
                 applicant_attendance: {
                   checked_in_count: 0,
                   tracked_completed_registered_count: 0,
@@ -465,6 +482,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     const queueRender = render(
       <MemoryRouter initialEntries={['/admin/registrations']}>
         <AuthProvider>
+          <ViewerRole />
           <Routes>
             <Route path="/admin/registrations" element={<AdminRegistrationsQueuePage />} />
           </Routes>
@@ -472,22 +490,40 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       </MemoryRouter>,
     );
 
+    await waitFor(() => expect(screen.getByLabelText('Viewer role')).toHaveTextContent(role));
+
     // The compact queue cell shows the full applicant name as its title.
     const profileButtons = await Promise.all(
       ['Người Mới', 'Người Chăm Chỉ', 'Người Hay Vắng'].map((name) => screen.findByRole('button', { name })),
     );
-    const attendanceHref = async (index: number, name: RegExp) => {
+    const cases = [
+      { label: 'No check-in history', text: 'No check-ins', tone: 'neutral', href: '/admin/users/u%2Fnew%20%2B%2001' },
+      { label: 'Check-ins: 5 · 0 no-shows', text: '5 check-ins · 0 no-shows', tone: 'ink', href: '/admin/users/u-good' },
+      { label: 'Check-ins: 2 · No-shows: 3/5 events', text: '2 check-ins · 3/5 no-shows', tone: 'warning', href: '/admin/users/u-warn' },
+    ];
+    for (const [index, { label, text, tone, href }] of cases.entries()) {
       fireEvent.click(profileButtons[index]);
-      const dialog = await screen.findByRole('dialog', { name: 'Applicant profile' });
-      const href = within(dialog).getByRole('link', { name }).getAttribute('href');
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      const dialog = within(await screen.findByRole('dialog', { name: 'Applicant profile' }));
+      const close = dialog.getByRole('button', { name: 'Close' });
+      const badge = dialog.getByRole(role === 'admin' ? 'link' : 'img', { name: label });
+      expect(badge).toHaveClass('badge', `badge-${tone}`);
+      expect(badge).toHaveTextContent(text);
+      expect(badge.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+
+      if (role === 'admin') {
+        const profile = await dialog.findByRole('link', { name: 'View user profile' });
+        expect(profile).toHaveAttribute('href', href);
+        expect(profile.parentElement).toBe(close.parentElement);
+        expect(dialog.getByRole('link', { name: label })).toHaveAttribute('href', href);
+      } else {
+        expect(dialog.queryByRole('link', { name: 'View user profile' })).toBeNull();
+        expect(dialog.queryByRole('link', { name: label })).toBeNull();
+        expect(badge.tagName).toBe('SPAN');
+      }
+
+      fireEvent.click(close);
       await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Applicant profile' })).toBeNull());
-      return href;
-    };
-    // Attendance reliability now lives in the applicant profile dialog, not in the table.
-    expect(await attendanceHref(0, /No check-in history/i)).toBe('/admin/users/u-new');
-    expect(await attendanceHref(1, /Check-ins: 5 · 0 no-shows/i)).toBe('/admin/users/u-good');
-    expect(await attendanceHref(2, /Check-ins: 2 · No-shows: 3\/5 events/i)).toBe('/admin/users/u-warn');
+    }
 
     // Review stays available for applicants with a no-show history.
     const reviewButtons = screen.getAllByRole('button', { name: /Review application from/i });
@@ -502,6 +538,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     const detailRender = render(
       <MemoryRouter initialEntries={['/admin/registrations/reg-warn']}>
         <AuthProvider>
+          <ViewerRole />
           <Routes>
             <Route path="/admin/registrations/:registrationId" element={<AdminRegistrationDetailPage />} />
           </Routes>
@@ -509,10 +546,17 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       </MemoryRouter>,
     );
 
-    const detailBadge = await screen.findByRole('link', {
-      name: /Check-ins: 2 · No-shows: 3\/5 events/i,
-    });
-    expect(detailBadge).toHaveAttribute('href', '/admin/users/u-warn');
+    await waitFor(() => expect(screen.getByLabelText('Viewer role')).toHaveTextContent(role));
+
+    const detailLabel = 'Check-ins: 2 · No-shows: 3/5 events';
+    if (role === 'admin') {
+      const detailBadge = await screen.findByRole('link', { name: detailLabel });
+      expect(detailBadge).toHaveAttribute('href', '/admin/users/u-warn');
+    } else {
+      const detailBadge = await screen.findByRole('img', { name: detailLabel });
+      expect(detailBadge.tagName).toBe('SPAN');
+      expect(screen.queryByRole('link', { name: detailLabel })).toBeNull();
+    }
     expect(screen.getByRole('button', { name: /Approve application/i })).toBeEnabled();
     expect(detailRender.container.querySelector('[style]')).toBeNull();
     detailRender.unmount();

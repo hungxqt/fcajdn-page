@@ -71,6 +71,12 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       allowedHosts: collectAllowedHosts(env),
       proxy: {
+        '/api/v1/events/stream': {
+          target: 'http://localhost:5150',
+          changeOrigin: true,
+          timeout: 0,
+          proxyTimeout: 0,
+        },
         '/api': {
           target: 'http://localhost:5150',
           changeOrigin: true,

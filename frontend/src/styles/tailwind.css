@@ -755,7 +755,7 @@ dialog::backdrop {
   text-underline-offset: 3px;
 }
 
-/* Join event card: boxed start/end time with an inset shadow. */
+/* Event grid card: boxed start/end time with an inset shadow. */
 .event-time-range {
   box-sizing: border-box;
   padding: var(--spacing-4) var(--spacing-5);
@@ -767,11 +767,58 @@ dialog::backdrop {
     inset 0 0 0 1px var(--color-border-hairline);
 }
 
+/* Past times sit on surface-muted, where text-past (#737373) is only 4.35:1; text-muted keeps them dimmed and AA. */
 .event-time-range.event-time-well-past {
-  color: var(--color-text-past);
+  color: var(--color-text-muted);
 }
 
-/* Capacity bar: fill shows taken seats, coloured by availability. */
+/* After this event: one row layout for materials and participation (icon | text | actions).
+   Actions sit under the text on phones and in their own column from 640px. */
+.after-event-row {
+  display: grid;
+  grid-template-columns: var(--spacing-7) minmax(0, 1fr);
+  column-gap: var(--spacing-3);
+  row-gap: var(--spacing-3);
+  align-items: start;
+  padding-block: var(--spacing-5);
+}
+
+.after-event-row-icon {
+  margin-block-start: var(--spacing-0-5);
+  color: var(--color-text-muted);
+}
+
+.after-event-row-actions {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.after-event-row-extra {
+  grid-column: 2 / -1;
+}
+
+@media (min-width: 640px) {
+  .after-event-row {
+    grid-template-columns: var(--spacing-7) minmax(0, 1fr) fit-content(40%);
+  }
+
+  .after-event-row-actions {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: center;
+    justify-content: flex-end;
+  }
+}
+
+/* Deep links (#materials, #feedback, ...) land below the sticky header. */
+[data-slot='after-this-event'],
+[data-slot='after-this-event'] [id] {
+  scroll-margin-top: calc(var(--layout-header-height) + var(--spacing-4));
+}
+/* Spots remaining bar on the event page: ink fill for the share of the capacity taken on a muted
+   track, for every viewer. */
 .capacity-meter-bar {
   display: block;
   inline-size: 100%;
@@ -781,7 +828,7 @@ dialog::backdrop {
   border-radius: var(--radius-lg);
   background-color: var(--color-surface-muted);
   appearance: none;
-  color: var(--color-status-success-text);
+  color: var(--color-action-primary);
 }
 
 .capacity-meter-bar::-webkit-progress-bar {
@@ -799,19 +846,76 @@ dialog::backdrop {
   background-color: currentColor;
 }
 
-[data-slot='capacity-meter'][data-tone='success'] .capacity-meter-bar,
-[data-slot='capacity-meter'][data-tone='success'] .capacity-meter-left {
-  color: var(--color-status-success-text);
-}
-
-[data-slot='capacity-meter'][data-tone='warning'] .capacity-meter-bar,
-[data-slot='capacity-meter'][data-tone='warning'] .capacity-meter-left {
+/* Nearly full: the bar takes the seat-availability warning colour (DESIGN.md status tokens). */
+[data-slot='spots-remaining'][data-state='nearly-full'] .capacity-meter-bar {
   color: var(--color-status-warning-text);
 }
 
-[data-slot='capacity-meter'][data-tone='error'] .capacity-meter-bar,
-[data-slot='capacity-meter'][data-tone='error'] .capacity-meter-left {
-  color: var(--color-status-error-text);
+/* Event detail: one column below 1024px with the sidebar right after the header; two columns
+   from 1024px (7/5) and about 65/35 from 1280px. The sidebar sticks only while it fits. */
+.event-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--layout-section-gap-mobile);
+}
+
+@media (min-width: 1024px) {
+  .event-detail-layout {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      'header sidebar'
+      'overview sidebar'
+      'content sidebar';
+    column-gap: var(--spacing-8);
+    row-gap: var(--layout-section-gap);
+  }
+
+  .event-detail-header {
+    grid-area: header;
+  }
+
+  .event-detail-overview {
+    grid-area: overview;
+  }
+
+  .event-detail-content {
+    grid-area: content;
+  }
+
+  .event-detail-sidebar {
+    grid-area: sidebar;
+    align-self: start;
+  }
+
+  .event-detail-sidebar[data-sticky='true'] {
+    position: sticky;
+    top: calc(var(--layout-header-height) + var(--spacing-7));
+  }
+}
+
+@media (min-width: 1280px) {
+  .event-detail-layout {
+    grid-template-columns: minmax(0, 13fr) minmax(0, 7fr);
+  }
+}
+
+/* Event detail sections: one rhythm for every heading and its content. */
+.event-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--layout-section-gap-mobile);
+}
+
+@media (min-width: 1024px) {
+  .event-detail-stack {
+    gap: var(--layout-section-gap);
+  }
+}
+
+/* A live panel with nothing to show yet stays mounted (it keeps polling) without adding a gap. */
+.event-detail-stack > [data-empty='true'] {
+  position: absolute;
 }
 
 /* Event list card: time sits in a recessed well (inset shadow) to give it depth. */
@@ -850,7 +954,7 @@ dialog::backdrop {
 }
 
 .event-time-well-past {
-  color: var(--color-text-past);
+  color: var(--color-text-muted);
   box-shadow: inset 0 0 0 1px var(--color-border-hairline);
 }
 
@@ -1366,24 +1470,6 @@ html {
     var(--layout-sticky-bar-height) + env(safe-area-inset-bottom)
   );
   padding-block-end: calc(var(--spacing-4) + env(safe-area-inset-bottom));
-}
-
-[data-slot="capacity-meter"] progress {
-  appearance: none;
-  border: 0;
-  background: var(--color-surface-muted);
-}
-
-[data-slot="capacity-meter"] progress::-webkit-progress-bar {
-  background: var(--color-surface-muted);
-}
-
-[data-slot="capacity-meter"] progress::-webkit-progress-value {
-  background: var(--color-action-primary);
-}
-
-[data-slot="capacity-meter"] progress::-moz-progress-bar {
-  background: var(--color-action-primary);
 }
 
 html:has([data-slot="event-detail-page"]) {

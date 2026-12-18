@@ -65,6 +65,104 @@ mod tests {
         out
     }
 
+    fn event_model(status: &str, starts_at: DateTime<Utc>, ends_at: DateTime<Utc>) -> Model {
+        let now = base().fixed_offset();
+        Model {
+            id: 1,
+            pid: Uuid::nil(),
+            title: "Event".into(),
+            description: "d".into(),
+            starts_at: starts_at.fixed_offset(),
+            ends_at: ends_at.fixed_offset(),
+            timezone: "Asia/Ho_Chi_Minh".into(),
+            location_type: "online".into(),
+            venue_name: None,
+            venue_address: None,
+            online_url: None,
+            capacity: 10,
+            registered_count: 0,
+            registration_closes_at: None,
+            speaker_id: None,
+            created_by: 1,
+            status: status.into(),
+            published_at: Some(now),
+            cancelled_at: None,
+            cancellation_reason: None,
+            completed_at: None,
+            created_at: now,
+            updated_at: now,
+            speaker_applications_enabled: false,
+            speaker_application_closes_at: None,
+            speaker_materials_closes_at: None,
+            max_speakers: None,
+            approved_speaker_count: 0,
+            schedule_revision: 0,
+            venue_capacity_limit: 10,
+            banner_version: 0,
+            registration_opens_at: None,
+            selection_criteria_note: None,
+            finalized_at: None,
+            finalized_by: None,
+            finalize_reminder_sent_at: None,
+            recap_markdown: None,
+            recording_url: None,
+            series_id: None,
+            topic_tags: Vec::new(),
+            qa_enabled: true,
+            qa_require_check_in: false,
+            rsvp_reconfirmation_enabled: true,
+            rsvp_reconfirmation_lead_hours: 48,
+            rsvp_reconfirmation_auto_release_enabled: false,
+            rsvp_reconfirmation_deadline_hours: None,
+            networking_directory_enabled: true,
+            live_engagement_enabled: true,
+        }
+    }
+
+    #[test]
+    fn live_interaction_window_opens_with_check_in_and_closes_at_the_end() {
+        let starts_at = base();
+        let ends_at = starts_at + Duration::hours(3);
+        let event = event_model("published", starts_at, ends_at);
+        assert_eq!(
+            event.live_interaction_opens_at(),
+            starts_at - Duration::hours(2)
+        );
+
+        let before = starts_at - Duration::hours(2) - Duration::seconds(1);
+        assert_eq!(
+            event.live_interaction_closed_reason(before),
+            Some("not_started")
+        );
+        assert!(!event.is_live_interaction_open(before));
+        assert!(matches!(
+            event.ensure_live_interaction_open(before),
+            Err(AppError::LiveInteractionClosed {
+                reason: "not_started"
+            })
+        ));
+
+        for inside in [
+            starts_at - Duration::hours(2),
+            starts_at,
+            ends_at - Duration::seconds(1),
+        ] {
+            assert_eq!(event.live_interaction_closed_reason(inside), None);
+            assert!(event.is_live_interaction_open(inside));
+            assert!(event.ensure_live_interaction_open(inside).is_ok());
+        }
+
+        assert_eq!(event.live_interaction_closed_reason(ends_at), Some("ended"));
+        assert!(matches!(
+            event.ensure_live_interaction_open(ends_at),
+            Err(AppError::LiveInteractionClosed { reason: "ended" })
+        ));
+
+        // Only a published event reports the window as open; the flags are the callers' concern.
+        let completed = event_model("completed", starts_at, ends_at);
+        assert!(!completed.is_live_interaction_open(starts_at));
+    }
+
     #[test]
     fn schedule_accepts_the_curated_relations() {
         assert!(validate_schedule(&schedule()).is_ok());
@@ -477,6 +575,7 @@ pub struct OrphanedSubmissionFileObject {
 pub struct CompletedEventsOutcome {
     pub completed_count: u64,
     pub outbox_event_ids: Vec<i64>,
+    pub completed_event_pids: Vec<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -971,6 +1070,7 @@ impl Model {
             ),
             rsvp_reconfirmation_deadline_hours: Set(self.rsvp_reconfirmation_deadline_hours),
             networking_directory_enabled: Set(self.networking_directory_enabled),
+            live_engagement_enabled: Set(self.live_engagement_enabled),
             created_by: Set(actor_id),
             status: Set("draft".to_string()),
             ..Default::default()
@@ -1276,6 +1376,46 @@ impl Model {
         !self.is_live_window(now)
     }
 
+    /// When live interactions open: the moment check-in opens,
+    /// `CHECK_IN_EARLY_HOURS` before the start.
+    #[must_use]
+    pub fn live_interaction_opens_at(&self) -> DateTime<Utc> {
+        self.starts_at.to_utc()
+            - Duration::hours(crate::models::event_tickets::CHECK_IN_EARLY_HOURS)
+    }
+
+    /// Why live interactions (Q&A posting and upvotes, poll votes, reactions, presence) refuse
+    /// input at `now`: `not_started` before check-in opens, `ended` once the event has ended, or
+    /// `None` inside the window. The publish status and the organizer flags are checked by the
+    /// callers on top of this single window.
+    #[must_use]
+    pub fn live_interaction_closed_reason(&self, now: DateTime<Utc>) -> Option<&'static str> {
+        if now < self.live_interaction_opens_at() {
+            Some("not_started")
+        } else if now >= self.ends_at.to_utc() {
+            Some("ended")
+        } else {
+            None
+        }
+    }
+
+    /// `Ok` while live interactions accept input at `now`.
+    ///
+    /// # Errors
+    /// `live_interaction_closed` with the reason from [`Self::live_interaction_closed_reason`].
+    pub fn ensure_live_interaction_open(&self, now: DateTime<Utc>) -> Result<(), AppError> {
+        match self.live_interaction_closed_reason(now) {
+            Some(reason) => Err(AppError::LiveInteractionClosed { reason }),
+            None => Ok(()),
+        }
+    }
+
+    /// Published and inside the live window: what public views report as "open for input".
+    #[must_use]
+    pub fn is_live_interaction_open(&self, now: DateTime<Utc>) -> bool {
+        self.status == "published" && self.live_interaction_closed_reason(now).is_none()
+    }
+
     /// Effective physical venue ceiling (`min(global_max, venue_capacity_limit)`; the column is NOT NULL).
     #[must_use]
     pub fn effective_venue_limit(&self, global_max: i32) -> i32 {
@@ -1358,6 +1498,7 @@ impl Model {
         }
 
         let transitioned_ids: Vec<i64> = transitioned.iter().map(|(id, _)| *id).collect();
+        let completed_event_pids: Vec<Uuid> = transitioned.iter().map(|(_, pid)| *pid).collect();
         crate::models::community_topic_requests::Model::archive_for_completed_events(
             &tx,
             &transitioned_ids,
@@ -1383,6 +1524,7 @@ impl Model {
         Ok(CompletedEventsOutcome {
             completed_count,
             outbox_event_ids,
+            completed_event_pids,
         })
     }
 

@@ -85,6 +85,12 @@ impl Hooks for App {
                 settings.notifications.max_sends_per_second,
                 settings.notifications.smtp_burst,
             )));
+        let realtime_hub = crate::services::realtime::RealtimeHub::new(&settings.realtime);
+        let realtime_config =
+            crate::services::realtime::RealtimeFeatureConfig::load_from_db(&ctx.db).await?;
+        ctx.shared_store.insert(std::sync::Arc::new(realtime_hub));
+        ctx.shared_store
+            .insert(std::sync::Arc::new(realtime_config));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
         ctx.shared_store.insert(std::sync::Arc::new(
             crate::services::metrics::MetricsSnapshotCache::default(),
@@ -175,6 +181,7 @@ impl Hooks for App {
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())
             .add_route(controllers::admin_settings::routes())
+            .add_route(controllers::realtime::routes())
             .add_route(controllers::admin_users::routes())
             .add_route(controllers::auth::routes())
             .add_route(controllers::oauth::routes())
@@ -241,6 +248,8 @@ impl Hooks for App {
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
+        tasks.register(tasks::seed_d01_d02::SeedD01D02);
+        tasks.register(tasks::seed_d04::SeedD04);
         tasks.register(tasks::outbox_sweep::OutboxSweep);
         tasks.register(tasks::auth_email_sweep::AuthEmailSweep);
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
@@ -636,6 +645,12 @@ impl Hooks for App {
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policies::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "system_feature_flags",
+            crate::models::_entities::system_feature_flags::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, user_recovery_codes::Entity).await?;
         truncate_table(&ctx.db, user_totp_credentials::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;

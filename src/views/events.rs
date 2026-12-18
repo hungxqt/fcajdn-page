@@ -90,6 +90,18 @@ fn build_registration_window(
     }
 }
 
+/// Seats left are public on the event page while a published event has not reached its
+/// registration deadline (or its start), so applicants see availability before they apply.
+/// Afterwards only admins see them. `registered_count` stays admin-only (`INV-10`).
+fn shows_seats_remaining(event: &events::Model, now: chrono::DateTime<Utc>) -> bool {
+    let deadline = event
+        .registration_closes_at
+        .unwrap_or(event.starts_at)
+        .min(event.starts_at)
+        .to_utc();
+    event.status == "published" && now < deadline
+}
+
 fn build_speaker_application_window(
     event: &events::Model,
     now: chrono::DateTime<Utc>,
@@ -198,7 +210,10 @@ pub struct EventView {
     pub timezone: String,
     pub location: LocationView,
     pub capacity: i32,
+    /// Confirmed attendees. Admins only (`INV-10`); `null` for everyone else.
     pub registered_count: Option<i32>,
+    /// Capacity minus confirmed attendees, never below 0. Admins always; everyone else while a
+    /// published event has not reached its registration deadline or start, `null` afterwards.
     pub seats_remaining: Option<i32>,
     pub registration_opens_at: Option<String>,
     pub registration_closes_at: Option<String>,
@@ -221,6 +236,8 @@ pub struct EventView {
     pub qa_enabled: bool,
     pub qa_require_check_in: bool,
     pub networking_directory_enabled: bool,
+    /// Live reactions and presence during the live window (organizer switch).
+    pub live_engagement_enabled: bool,
     pub intake_questions: Vec<crate::views::intake_questions::IntakeQuestionView>,
     pub created_at: String,
     pub updated_at: String,
@@ -275,7 +292,7 @@ impl EventView {
             capacity: event.capacity,
             registered_count: viewer_is_admin.then_some(event.registered_count),
             registration_opens_at: event.registration_opens_at.map(rfc3339),
-            seats_remaining: viewer_is_admin
+            seats_remaining: (viewer_is_admin || shows_seats_remaining(event, now))
                 .then_some((event.capacity - event.registered_count).max(0)),
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             registration_window,
@@ -297,6 +314,7 @@ impl EventView {
             qa_enabled: event.qa_enabled,
             qa_require_check_in: event.qa_require_check_in,
             networking_directory_enabled: event.networking_directory_enabled,
+            live_engagement_enabled: event.live_engagement_enabled,
             intake_questions: Vec::new(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),

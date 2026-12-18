@@ -81,6 +81,7 @@ pub struct EventPatch {
     pub qa_enabled: Option<bool>,
     pub qa_require_check_in: Option<bool>,
     pub networking_directory_enabled: Option<bool>,
+    pub live_engagement_enabled: Option<bool>,
     pub rsvp_reconfirmation_enabled: Option<bool>,
     pub rsvp_reconfirmation_lead_hours: Option<i32>,
     pub rsvp_reconfirmation_auto_release_enabled: Option<bool>,

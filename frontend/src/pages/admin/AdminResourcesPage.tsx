@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Archive,
   BookOpen,
@@ -30,6 +30,7 @@ import { NativeSelect } from '@/components/ui/NativeSelect';
 import { PaginatedList } from '@/components/ui/PaginatedList';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { useAuth } from '@/context/AuthContext';
+import { useEventStream } from '@/hooks/useEventStream';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { formatEventDateTime } from '@/lib/format';
 import {
@@ -108,10 +109,16 @@ export function AdminResourcesPage() {
   const [triageBusy, setTriageBusy] = useState(false);
   const [triageError, setTriageError] = useState<string | null>(null);
 
+  const curatedLoadedRef = useRef(false);
+  const reportsLoadedRef = useRef(false);
+
   const loadCurated = useCallback(
-    async (signal?: AbortSignal) => {
-      setCuratedLoading(true);
-      setCuratedError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && curatedLoadedRef.current;
+      if (!skipSpinner) {
+        setCuratedLoading(true);
+        setCuratedError(null);
+      }
       try {
         const res = await listAdminResources(
           {
@@ -123,21 +130,28 @@ export function AdminResourcesPage() {
           },
           signal,
         );
-        if (!signal?.aborted) setCuratedPage(res);
+        if (!signal?.aborted) {
+          setCuratedPage(res);
+          setCuratedError(null);
+          curatedLoadedRef.current = true;
+        }
       } catch (err) {
-        if (!signal?.aborted) setCuratedError(getFriendlyErrorMessage(err));
+        if (!signal?.aborted && !skipSpinner) setCuratedError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) setCuratedLoading(false);
+        if (!signal?.aborted && !skipSpinner) setCuratedLoading(false);
       }
     },
     [appliedQuery, healthFilter, pageNum, statusFilter],
   );
 
   const loadReports = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, silent = false) => {
       if (!isAdmin) return;
-      setReportsLoading(true);
-      setReportsError(null);
+      const skipSpinner = silent && reportsLoadedRef.current;
+      if (!skipSpinner) {
+        setReportsLoading(true);
+        setReportsError(null);
+      }
       try {
         const res = await listAdminResourceReports(
           {
@@ -147,15 +161,36 @@ export function AdminResourcesPage() {
           },
           signal,
         );
-        if (!signal?.aborted) setReportsPage(res);
+        if (!signal?.aborted) {
+          setReportsPage(res);
+          setReportsError(null);
+          reportsLoadedRef.current = true;
+        }
       } catch (err) {
-        if (!signal?.aborted) setReportsError(getFriendlyErrorMessage(err));
+        if (!signal?.aborted && !skipSpinner) setReportsError(getFriendlyErrorMessage(err));
       } finally {
-        if (!signal?.aborted) setReportsLoading(false);
+        if (!signal?.aborted && !skipSpinner) setReportsLoading(false);
       }
     },
     [isAdmin, reportPageNum, reportStatusFilter],
   );
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: ['public:resources'],
+    onEvent: () => {
+      void loadCurated(undefined, true);
+      if (isAdmin && activeTab === 'reports') {
+        void loadReports(undefined, true);
+      }
+    },
+    onResync: () => {
+      void loadCurated(undefined, true);
+      if (isAdmin && activeTab === 'reports') {
+        void loadReports(undefined, true);
+      }
+    },
+  });
 
   useEffect(() => {
     const controller = new AbortController();

@@ -33,7 +33,9 @@ use crate::{
         auth_metrics::{self, RetryEndpointMetric},
         cookies, data_export, email_ownership_policies,
         http_rate_limit::{self, RateLimitScope},
-        identity, step_up, totp_mfa,
+        identity,
+        realtime::{self, ControlSignal},
+        step_up, totp_mfa,
     },
     settings::AppSettings,
     views::{
@@ -725,8 +727,16 @@ async fn revoke_session(
     current: CurrentUser,
     Path(session_id): Path<Uuid>,
 ) -> Result<Response> {
-    user_sessions::revoke_by_pid_for_user(&ctx.db, current.user.id, session_id, current.session.id)
-        .await?;
+    if let Some(revoked_id) = user_sessions::revoke_by_pid_for_user_returning_id(
+        &ctx.db,
+        current.user.id,
+        session_id,
+        current.session.id,
+    )
+    .await?
+    {
+        realtime::publish_control(&ctx, ControlSignal::InvalidateSession(revoked_id));
+    }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

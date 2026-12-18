@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import { useRealtimeDirtyNotice } from "../../hooks/useRealtimeDirtyNotice";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { LoadingState } from "../ui/Feedback";
 import { TextInput, TextareaField } from "../ui/FormFields";
+import { RemoteUpdateNotice } from "../ui/RemoteUpdateNotice";
 import { apiFetch } from "../../lib/api";
 import { formatEventTime } from "../../lib/eventFormat";
 import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
@@ -63,6 +65,8 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
   const [saved, setSaved] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
+  const [dirty, setDirty] = useState(false);
+  const hasLoadedRef = useRef(false);
 
   const toggleOpen = (key: string) => {
     setOpenKeys((current) => {
@@ -73,18 +77,26 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
     });
   };
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
+  const load = useCallback(async (silent = false) => {
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setLoadError(null);
+    }
     try {
       const res = await apiFetch<{ data: AgendaItemView[] }>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/agenda`,
       );
       setRows(res.data.map((item) => toRow(item, timeZone)));
+      setDirty(false);
+      setLoadError(null);
+      hasLoadedRef.current = true;
     } catch (err) {
-      setLoadError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) {
+        setLoadError(getFriendlyErrorMessage(err));
+      }
     } finally {
-      setLoading(false);
+      if (!skipSpinner) setLoading(false);
     }
   }, [event.id, timeZone]);
 
@@ -94,13 +106,28 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
     return () => { active = false; };
   }, [load]);
 
+  const {
+    hasRemoteUpdate: hasRemoteAgendaUpdate,
+    dismiss: dismissRemoteAgendaUpdate,
+    markSynced: markAgendaSynced,
+    syncNow: syncLatestAgenda,
+  } = useRealtimeDirtyNotice({
+    module: "realtime.event_details",
+    topics: [`event:${event.id}:schedule`],
+    enabled: Boolean(event.id),
+    isDirty: dirty && !saving,
+    onCleanUpdate: () => void load(true),
+  });
+
   const update = (key: string, patch: Partial<AgendaRow>) => {
     setSaved(false);
+    setDirty(true);
     setRows((current) => current.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   };
 
   const addRow = () => {
     setSaved(false);
+    setDirty(true);
     const key = nextKey();
     setOpenKeys(new Set([key]));
     setRows((current) => {
@@ -115,6 +142,7 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
 
   const removeRow = (key: string) => {
     setSaved(false);
+    setDirty(true);
     setFieldErrors({});
     setRows((current) => current.filter((row) => row.key !== key));
   };
@@ -171,6 +199,8 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
       setRows(res.data.map((item) => toRow(item, timeZone)));
       setOpenKeys(new Set());
       setSaved(true);
+      setDirty(false);
+      markAgendaSynced();
     } catch (err) {
       const errors = extractFieldErrors(err);
       setFieldErrors(errors);
@@ -195,6 +225,12 @@ export function AdminEventAgendaTab({ event }: { event: AdminEventView }) {
 
   return (
     <div className="ui-flex ui-flex-col ui-gap-4" data-slot="admin-agenda">
+      <RemoteUpdateNotice
+        visible={hasRemoteAgendaUpdate}
+        message="The event agenda or schedule was updated elsewhere. Your unsaved row edits were preserved."
+        onSyncLatest={() => syncLatestAgenda(() => load(true))}
+        onDismiss={dismissRemoteAgendaUpdate}
+      />
       {editable ? <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
         <p className="ui-m-0 text-sm text-text-muted">
           Add slots like check-in, opening, breaks or networking. Approved speaker talks with a

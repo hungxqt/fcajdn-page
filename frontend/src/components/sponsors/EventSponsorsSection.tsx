@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ExternalLink, Sparkles } from 'lucide-react';
 import { Badge, Card } from '@/components/ui/Card';
+import { useEventStream } from '@/hooks/useEventStream';
 import { listEventSponsors } from '@/lib/sponsorsApi';
 import { EVENT_SPONSOR_TIER_META, groupEventSponsorsByTier } from '@/lib/sponsors';
 import { toSafeHttpsHref } from '@/lib/validation';
@@ -11,7 +12,7 @@ export interface EventSponsorsSectionProps {
   eventId: string;
   /**
    * - `full`: Tier-grouped showcase cards for the Event Detail page.
-   * - `recap`: Compact "Supported by" band inside After This Event on completed events.
+   * - `recap`: Compact "Supported by" band shown below After this event on completed events.
    */
   variant?: 'full' | 'recap';
   /** Optional preloaded items (useful in Storybook/tests or to skip redundant fetches). */
@@ -27,26 +28,44 @@ export function EventSponsorsSection({
     null,
   );
 
+  const loadSponsors = useCallback(
+    (signal?: AbortSignal, silent = false) => {
+      listEventSponsors(eventId, signal)
+        .then((data) => {
+          if (!signal?.aborted) {
+            setFetchedItems(data);
+          }
+        })
+        .catch(() => {
+          // Non-blocking showcase: hide silently when unavailable rather than breaking event detail.
+          if (!signal?.aborted && !silent) {
+            setFetchedItems([]);
+          }
+        });
+    },
+    [eventId],
+  );
+
   useEffect(() => {
     if (initialItems !== undefined) {
       return undefined;
     }
     const controller = new AbortController();
-    Promise.resolve()
-      .then(() => listEventSponsors(eventId, controller.signal))
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setFetchedItems(data);
-        }
-      })
-      .catch(() => {
-        // Non-blocking showcase: hide silently when unavailable rather than breaking event detail.
-        if (!controller.signal.aborted) {
-          setFetchedItems([]);
-        }
-      });
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        loadSponsors(controller.signal, false);
+      }
+    });
     return () => controller.abort();
-  }, [eventId, initialItems]);
+  }, [initialItems, loadSponsors]);
+
+  useEventStream({
+    module: 'realtime.community',
+    topics: [`event:${eventId}:sponsors`],
+    enabled: initialItems === undefined,
+    onEvent: () => loadSponsors(undefined, true),
+    onResync: () => loadSponsors(undefined, true),
+  });
 
   const items = initialItems !== undefined ? initialItems : fetchedItems;
   if (!items || items.length === 0) {
@@ -60,15 +79,17 @@ export function EventSponsorsSection({
 
   if (variant === 'recap') {
     const flatOrdered = groups.flatMap((group) => group.items);
+    const recapHeadingId = `event-sponsors-recap-heading-${eventId}`;
     return (
-      <div
+      <section
+        aria-labelledby={recapHeadingId}
         data-slot="event-sponsors-recap"
         className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4 ui-flex ui-flex-col ui-gap-3"
       >
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
-          <h3 className="ui-m-0 ui-text-sm font-semibold text-text-strong">
+          <h2 id={recapHeadingId} className="ui-m-0 ui-text-sm font-semibold text-text-strong">
             Supported by
-          </h3>
+          </h2>
           <span className="ui-text-xs text-text-muted">
             Event sponsors &amp; partners
           </span>
@@ -115,7 +136,7 @@ export function EventSponsorsSection({
             );
           })}
         </ul>
-      </div>
+      </section>
     );
   }
 

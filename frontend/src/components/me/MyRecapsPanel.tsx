@@ -63,7 +63,7 @@ export function MyRecapsPanel({
         <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
           <p className="ui-m-0 text-sm text-text-muted">
             No personal event recaps generated yet. Open a completed event&apos;s After this event
-            section to generate your recap.
+            section to create your recap.
           </p>
           <Button asChild size="sm" variant="outline">
             <Link to="/me">View My events</Link>

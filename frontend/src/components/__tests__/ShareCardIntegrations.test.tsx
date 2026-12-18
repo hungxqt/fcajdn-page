@@ -167,7 +167,7 @@ describe('Share cards UI integrations across Certificate, After-This-Event, and 
     });
   });
 
-  it('AfterThisEventSection triggers certificate mint-on-share and personal recap share card', async () => {
+  it('AfterThisEventSection links the certificate page and shares the personal recap card', async () => {
     let mintCalls = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
@@ -249,6 +249,7 @@ describe('Share cards UI integrations across Certificate, After-This-Event, and 
       qa_enabled: true,
       qa_require_check_in: true,
       networking_directory_enabled: true,
+      live_engagement_enabled: true,
       intake_questions: [],
       created_at: '2026-10-01T00:00:00Z',
       updated_at: '2026-10-10T06:00:00Z',
@@ -281,18 +282,14 @@ describe('Share cards UI integrations across Certificate, After-This-Event, and 
       </MemoryRouter>,
     );
 
-    const shareCertBtn = await screen.findByRole('button', { name: /^share card$/i });
-    fireEvent.click(shareCertBtn);
+    // Certificate sharing lives on the certificate page; the hub links there without minting.
+    expect(await screen.findByRole('link', { name: 'Download certificate' })).toHaveAttribute(
+      'href',
+      '/me/participations/part-spk-1/certificate',
+    );
+    expect(mintCalls).toBe(0);
 
-    await waitFor(() => expect(mintCalls).toBe(1));
-    const dialog = await screen.findByRole('dialog');
-    await waitFor(() => {
-      expect(within(dialog).getByRole('img', { name: /speaker certificate/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(within(dialog).getByRole('button', { name: /close dialog/i }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-
+    fireEvent.click(await screen.findByRole('button', { name: 'View recap' }));
     const shareRecapBtn = await screen.findByRole('button', { name: /share recap card/i });
     fireEvent.click(shareRecapBtn);
     const recapDialog = await screen.findByRole('dialog');

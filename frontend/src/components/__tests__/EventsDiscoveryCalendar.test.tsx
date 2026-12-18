@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { EventSummaryView, ListResponse } from '../../types/api';
 import { EventsDiscoveryPage } from '../../pages/public/EventsDiscoveryPage';
+import { useEventStream } from '../../hooks/useEventStream';
+
+vi.mock('../../hooks/useEventStream', () => ({
+  useEventStream: vi.fn(),
+  useEventStreamSubscriptions: vi.fn(),
+}));
 
 vi.mock('../../components/events/EventsCalendar', () => ({
   EventsCalendar: ({ cfpOnly, period, month, filters, onMonthChange }: {
@@ -168,6 +174,35 @@ describe('EventsDiscoveryPage', () => {
     expect(requested).toEqual([1, 2, 3]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(screen.queryByRole('button', { name: 'Load more events' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the next page when a stream refresh overlaps Load more', async () => {
+    let finishRefresh!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finishRefresh = resolve; });
+    const pageResponse = (page: number, title = 'Event on page ' + page) =>
+      response([makeEvent({ id: 'page-' + page, title })], page, 2);
+    const requests: Array<{ page: number; signal?: AbortSignal | null }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, options) => {
+      const page = Number(new URL(String(input), 'http://localhost').searchParams.get('page'));
+      requests.push({ page, signal: options?.signal });
+      return requests.length === 2 ? pending : pageResponse(page);
+    });
+    render(<MemoryRouter initialEntries={['/events']}><EventsDiscoveryPage /></MemoryRouter>);
+
+    expect(await screen.findByText('Event on page 1')).toBeInTheDocument();
+    const [stream] = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+      options.enabled === true && options.topics.includes('public:events')
+    ).pop()!;
+    await act(async () => stream.onEvent([]));
+    expect(requests.map(({ page }) => page)).toEqual([1, 1]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more events' }));
+    expect(await screen.findByText('Event on page 2')).toBeInTheDocument();
+    expect(requests[1].signal?.aborted).toBe(true);
+    await act(async () => finishRefresh(pageResponse(1, 'Outdated first page')));
+
+    expect(screen.getByText('Event on page 2')).toBeInTheDocument();
+    expect(screen.queryByText('Outdated first page')).not.toBeInTheDocument();
   });
 
   it('round 2: Back to a smaller page shows only the pages in the URL, Forward shows them again without refetching', async () => {

@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useRealtime } from '../context/RealtimeContext';
+import { useEventStream } from '../hooks/useEventStream';
 import type { ConditionalFetchResult } from './api';
 import { getFriendlyErrorMessage } from './errors';
+import type { RealtimeModuleKey } from './realtimeApi';
 
 const BACKOFF_SCHEDULE_MS = [4_000, 8_000, 16_000, 30_000] as const;
+
+export interface ConditionalPollRealtimeOptions {
+  module: RealtimeModuleKey;
+  topics: string[];
+  prefixTopics?: string[];
+  fallbackOnlyWhenRealtimeEnabled?: boolean;
+  onInvalidate?: () => void;
+}
 
 export interface UseConditionalPollOptions<T> {
   enabled?: boolean;
@@ -16,6 +27,7 @@ export interface UseConditionalPollOptions<T> {
   externalVisible?: boolean;
   resetKey?: string | number;
   onData?: (nextData: T, prevData: T | null) => void;
+  realtime?: ConditionalPollRealtimeOptions;
 }
 
 export interface UseConditionalPollResult<T> {
@@ -50,7 +62,9 @@ export function useConditionalPoll<T>({
   externalVisible = true,
   resetKey,
   onData,
+  realtime,
 }: UseConditionalPollOptions<T>): UseConditionalPollResult<T> {
+  const { status: sseStatus, isModuleEnabled } = useRealtime();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState<boolean>(enabled);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +100,12 @@ export function useConditionalPoll<T>({
   }, [onData]);
 
   const isActiveSurface = enabled && externalVisible && isDocumentVisible && isOnScreen && !isOffline;
+  const realtimeModuleActive = Boolean(realtime && isModuleEnabled(realtime.module));
+  const shouldSchedulePollTimer = realtime
+    ? realtimeModuleActive
+      ? sseStatus !== 'live'
+      : !realtime.fallbackOnlyWhenRealtimeEnabled
+    : true;
 
   const runFetch = useCallback(
     async (requestedResetKey?: string | number) => {
@@ -235,8 +255,30 @@ export function useConditionalPoll<T>({
     };
   }, [isActiveSurface, enabled, resetKey, runFetch]);
 
+  const refresh = useCallback(() => runFetch(), [runFetch]);
+  const realtimeOnInvalidateRef = useRef(realtime?.onInvalidate);
+
   useEffect(() => {
+    realtimeOnInvalidateRef.current = realtime?.onInvalidate;
+  }, [realtime?.onInvalidate]);
+
+  const handleRealtimeTrigger = useCallback(() => {
     if (!isActiveSurface) return;
+    realtimeOnInvalidateRef.current?.();
+    void runFetch();
+  }, [isActiveSurface, runFetch]);
+
+  useEventStream({
+    module: realtime?.module ?? 'realtime.public_events',
+    topics: realtime?.topics ?? [],
+    prefixTopics: realtime?.prefixTopics,
+    enabled: Boolean(realtime && enabled && externalVisible),
+    onEvent: handleRealtimeTrigger,
+    onResync: handleRealtimeTrigger,
+  });
+
+  useEffect(() => {
+    if (!isActiveSurface || !shouldSchedulePollTimer) return;
 
     const delay =
       errorCount > 0
@@ -248,9 +290,15 @@ export function useConditionalPoll<T>({
     }, delay);
 
     return () => window.clearTimeout(timer);
-  }, [isActiveSurface, data, errorCount, jitterMs, lastSyncedAt, runFetch]);
-
-  const refresh = useCallback(() => runFetch(), [runFetch]);
+  }, [
+    isActiveSurface,
+    shouldSchedulePollTimer,
+    data,
+    errorCount,
+    jitterMs,
+    lastSyncedAt,
+    runFetch,
+  ]);
 
   const updateSnapshot = useCallback((nextData: T, nextEtag?: string | null) => {
     const prevData = dataRef.current;

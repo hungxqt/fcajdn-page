@@ -35,6 +35,7 @@ pub mod networking_directory;
 pub mod notification_preferences;
 pub mod oauth;
 pub mod passkeys;
+pub mod realtime;
 pub mod recaps;
 pub mod registrations;
 pub mod resources;

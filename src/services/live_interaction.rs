@@ -1,5 +1,8 @@
 //! Live reaction streams & ephemeral PostgreSQL presence service (`Finding 42`).
 
+use std::time::Duration;
+
+use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::EntityTrait;
 use uuid::Uuid;
@@ -13,6 +16,7 @@ use crate::{
         event_reactions::{self, validate_reaction_kind, REACTION_KINDS},
         events::{self, EventStatus},
     },
+    services::realtime::{self, EventAudience, RealtimeModule},
     settings::AppSettings,
     views::{
         common::rfc3339,
@@ -25,6 +29,25 @@ use crate::{
 
 const DEFAULT_REACTION_WINDOW_SECS: i64 = 3_600;
 const RECENT_REACTIONS_LIMIT: i64 = 20;
+
+/// New reactions and presence heartbeats need the organizer switch and the live window
+/// (check-in opening to the end). Existing rows stay; turning the switch back on reuses them.
+fn ensure_live_engagement_open(event: &events::Model) -> Result<(), AppError> {
+    match event.status_enum()? {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForRegistration {
+                reason: "cancelled",
+            })
+        }
+        EventStatus::Completed => return Err(AppError::LiveInteractionClosed { reason: "ended" }),
+        EventStatus::Published => {}
+    }
+    if !event.live_engagement_enabled {
+        return Err(AppError::LiveEngagementDisabled);
+    }
+    event.ensure_live_interaction_open(Utc::now())
+}
 
 async fn load_non_draft_or_admin_event(
     ctx: &AppContext,
@@ -111,15 +134,7 @@ pub async fn post_reaction(
     let event = events::Model::find_by_pid(&ctx.db, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    match event.status_enum()? {
-        EventStatus::Draft => return Err(AppError::NotFound),
-        EventStatus::Cancelled => {
-            return Err(AppError::EventNotOpenForRegistration {
-                reason: "cancelled",
-            })
-        }
-        EventStatus::Published | EventStatus::Completed => {}
-    }
+    ensure_live_engagement_open(&event)?;
 
     let user = users::Entity::find_by_id(actor.id)
         .one(&ctx.db)
@@ -130,6 +145,14 @@ pub async fn post_reaction(
     }
 
     event_reactions::Model::insert_reaction(&ctx.db, event.id, actor.id, kind).await?;
+    realtime::publish_event_throttled(
+        ctx,
+        RealtimeModule::LiveQa,
+        pid,
+        format!("event:{pid}:live"),
+        EventAudience::Public,
+        Duration::from_secs(1),
+    );
     get_reactions(
         ctx,
         Some(actor),
@@ -175,9 +198,7 @@ pub async fn heartbeat_presence(
     let event = events::Model::find_by_pid(&ctx.db, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    if event.status_enum()? == EventStatus::Draft && actor.role != Role::Admin {
-        return Err(AppError::NotFound);
-    }
+    ensure_live_engagement_open(&event)?;
 
     event_presence::Model::upsert_heartbeat(
         &ctx.db,
@@ -187,5 +208,13 @@ pub async fn heartbeat_presence(
         is_typing && surface == "qa",
     )
     .await?;
+    realtime::publish_event_throttled(
+        ctx,
+        RealtimeModule::LiveQa,
+        pid,
+        format!("event:{pid}:live"),
+        EventAudience::Public,
+        Duration::from_secs(1),
+    );
     get_presence(ctx, Some(actor), event_pid_raw).await
 }

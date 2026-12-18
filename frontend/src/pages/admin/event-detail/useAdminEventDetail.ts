@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
-import { apiFetch, deleteAdminEvent, downloadApiFile } from '../../../lib/api';
+import { useEventStream, useEventStreamSubscriptions } from '../../../hooks/useEventStream';
+import { useRefreshCoordinator } from '../../../hooks/useRefreshCoordinator';
+import { apiFetch, deleteAdminEvent } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
 import type {
@@ -60,6 +62,24 @@ function normalizeInitialTab(raw: string | null): AdminEventTab {
   }
   return 'attendees';
 }
+
+function buildAttendeeFilters(
+  status: RegistrationStatus,
+  reconfirmationStatus: ReconfirmationStatus | '',
+  staleOnly: boolean,
+  q: string,
+  sort: 'applied_at' | '-applied_at',
+) {
+  return {
+    status,
+    reconfirmation_status: reconfirmationStatus || undefined,
+    stale_hours: status === 'pending' && staleOnly ? 48 : undefined,
+    q: q || undefined,
+    sort,
+  };
+}
+
+export type AttendeeFilters = Readonly<ReturnType<typeof buildAttendeeFilters>>;
 
 export function useAdminEventDetail() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -130,13 +150,13 @@ export function useAdminEventDetail() {
     setAttendeeSort('applied_at');
     setAttendeePage(1);
   }, []);
-  const [attendees, setAttendees] = useState<AttendeeListResponse | null>(null);
+  const [attendeeResult, setAttendeeResult] = useState<{
+    key: string;
+    response: AttendeeListResponse;
+  } | null>(null);
+  const attendees = attendeeResult?.response ?? null;
   const [attendeesLoading, setAttendeesLoading] = useState(false);
   const [attendeesError, setAttendeesError] = useState<string | null>(null);
-  const attendeeRequest = useRef(0);
-  const [csvInclude, setCsvInclude] = useState<'confirmed' | 'all'>('confirmed');
-  const [exportingCsv, setExportingCsv] = useState(false);
-  const exportInFlight = useRef(false);
   // Submissions for this event
   const [submissions, setSubmissions] =
     useState<ListResponse<AdminSpeakerSubmissionSummaryView> | null>(null);
@@ -157,34 +177,125 @@ export function useAdminEventDetail() {
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const loadNotificationSummary = useCallback(async (id: string) => {
+  const eventCoordinator = useRefreshCoordinator();
+  const attendeesCoordinator = useRefreshCoordinator();
+  const submissionsCoordinator = useRefreshCoordinator();
+  const notifCoordinator = useRefreshCoordinator();
+  const eventRef = useRef(event);
+  const attendeesRef = useRef(attendees);
+  const submissionsRef = useRef(submissions);
+  useEffect(() => {
+    eventRef.current = event;
+  }, [event]);
+  useEffect(() => {
+    attendeesRef.current = attendees;
+  }, [attendees]);
+  useEffect(() => {
+    submissionsRef.current = submissions;
+  }, [submissions]);
+  const loadNotificationSummary = useCallback((id: string, silent = false) => {
     if (!isCurrentEvent(id)) return;
-    try {
-      const summary = await apiFetch<NotificationSummaryView>(
-        `/api/v1/admin/events/${encodeURIComponent(id)}/notification-summary`,
-      );
-      if (isCurrentEvent(summary.event_id)) setNotifSummary(summary);
-    } catch {
-      // A summary failure does not prevent viewing or updating the event.
+    if (silent) {
+      notifCoordinator.requestSilent(async (handle) => {
+        try {
+          const summary = await apiFetch<NotificationSummaryView>(
+            `/api/v1/admin/events/${encodeURIComponent(id)}/notification-summary`,
+            { signal: handle.signal },
+          );
+          if (handle.isCurrent() && isCurrentEvent(summary.event_id)) {
+            setNotifSummary(summary);
+          }
+        } catch {
+          // A summary failure does not prevent viewing or updating the event.
+        }
+      });
+      return;
     }
-  }, [isCurrentEvent]);
-  const loadEvent = useCallback(async () => {
+    const handle = notifCoordinator.beginNormal();
+    void apiFetch<NotificationSummaryView>(
+      `/api/v1/admin/events/${encodeURIComponent(id)}/notification-summary`,
+      { signal: handle.signal },
+    )
+      .then((summary) => {
+        if (handle.isCurrent() && isCurrentEvent(summary.event_id)) {
+          setNotifSummary(summary);
+        }
+      })
+      .catch(() => {
+        // A summary failure does not prevent viewing or updating the event.
+      })
+      .finally(() => {
+        handle.finish();
+      });
+  }, [isCurrentEvent, notifCoordinator]);
+
+  const applyLoadedEvent = useCallback((loaded: AdminEventView) => {
+    setEvent(loaded);
+    setLoadError(null);
+    if (loaded.status !== 'published') setAttendeeStaleOnly(false);
+    if (loaded.status !== 'draft') {
+      loadNotificationSummary(loaded.id, true);
+    }
+  }, [loadNotificationSummary]);
+
+  const loadEvent = useCallback(async (silent = false) => {
     if (!eventId) return;
-    await Promise.resolve();
+    if (silent && eventRef.current !== null) {
+      eventCoordinator.requestSilent(async (handle) => {
+        try {
+          if (isGlobalAdminRef.current) {
+            const ev = await apiFetch<AdminEventView>(
+              `/api/v1/admin/events/${encodeURIComponent(eventId)}`,
+              { signal: handle.signal },
+            );
+            if (!ev?.id || !handle.isCurrent() || !isCurrentEvent(ev.id)) return;
+            applyLoadedEvent(ev);
+          } else {
+            const ev = await apiFetch<EventView>(
+              `/api/v1/events/${encodeURIComponent(eventId)}`,
+              { signal: handle.signal },
+            );
+            if (!ev?.id || !handle.isCurrent() || !isCurrentEvent(ev.id)) return;
+            if (!ev.viewer?.staff_role) return;
+            setEvent({
+              ...ev,
+              venue_capacity_limit: ev.capacity,
+              stale_pending_count: 0,
+              pending_application_count: 0,
+              finalized_at: null,
+              rsvp_reconfirmation_enabled: false,
+              rsvp_reconfirmation_lead_hours: 48,
+              rsvp_reconfirmation_auto_release_enabled: false,
+              rsvp_reconfirmation_deadline_hours: null,
+              rsvp_reconfirmation_sent_at: null,
+            });
+            setLoadError(null);
+            if (ev.status !== 'published') setAttendeeStaleOnly(false);
+          }
+        } catch {
+          // Retain current event state on non-blocking background failure.
+        }
+      });
+      return;
+    }
+
+    const handle = eventCoordinator.beginNormal();
     setLoading(true);
     setLoadError(null);
     try {
       if (isGlobalAdminRef.current) {
-        const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
-        if (!ev?.id || !isCurrentEvent(ev.id)) return;
-        setEvent(ev);
-        if (ev.status !== 'published') setAttendeeStaleOnly(false);
-        if (ev.status !== 'draft') {
-          void loadNotificationSummary(ev.id);
-        }
+        const ev = await apiFetch<AdminEventView>(
+          `/api/v1/admin/events/${encodeURIComponent(eventId)}`,
+          { signal: handle.signal },
+        );
+        if (!ev?.id || !handle.isCurrent() || !isCurrentEvent(ev.id)) return;
+        applyLoadedEvent(ev);
       } else {
-        const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
-        if (!ev?.id || !isCurrentEvent(ev.id)) return;
+        const ev = await apiFetch<EventView>(
+          `/api/v1/events/${encodeURIComponent(eventId)}`,
+          { signal: handle.signal },
+        );
+        if (!ev?.id || !handle.isCurrent() || !isCurrentEvent(ev.id)) return;
         if (!ev.viewer?.staff_role) {
           setLoadError('Access denied: you are not assigned as staff for this event.');
           return;
@@ -201,14 +312,19 @@ export function useAdminEventDetail() {
           rsvp_reconfirmation_deadline_hours: null,
           rsvp_reconfirmation_sent_at: null,
         });
+        setLoadError(null);
         if (ev.status !== 'published') setAttendeeStaleOnly(false);
       }
     } catch (err) {
-      setLoadError(getFriendlyErrorMessage(err));
+      if (!(err instanceof DOMException && err.name === 'AbortError') && handle.isCurrent()) {
+        setLoadError(getFriendlyErrorMessage(err));
+      }
     } finally {
-      setLoading(false);
+      const shouldClear = handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setLoading(false);
     }
-  }, [eventId, isCurrentEvent, loadNotificationSummary]);
+  }, [applyLoadedEvent, eventCoordinator, eventId, isCurrentEvent]);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmed = attendeeSearchInput.trim();
@@ -225,80 +341,184 @@ export function useAdminEventDetail() {
     return () => window.clearTimeout(timer);
   }, [attendeeSearchInput, attendeeQ]);
   const canLoadOrganizerData = isGlobalAdmin || event?.viewer?.staff_role === 'co_organizer';
-  const loadAttendees = useCallback(async () => {
-    if (!eventId || !canLoadOrganizerData) return;
-    const request = ++attendeeRequest.current;
-    await Promise.resolve();
-    if (!isCurrentEvent(eventId) || request !== attendeeRequest.current) return;
+  const attendeeFilters = useMemo(
+    () => buildAttendeeFilters(attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort),
+    [attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort],
+  );
+  const attendeeRequestKey = JSON.stringify([eventId, attendeeFilters, attendeePage, canLoadOrganizerData]);
+  const currentAttendeeRequestKey = useRef(attendeeRequestKey);
+  useLayoutEffect(() => {
+    currentAttendeeRequestKey.current = attendeeRequestKey;
+  }, [attendeeRequestKey]);
+
+  const loadAttendees = useCallback(async (silent = false) => {
+    if (!eventId || !canLoadOrganizerData || currentAttendeeRequestKey.current !== attendeeRequestKey) return;
+    const query = { ...attendeeFilters, page: attendeePage, page_size: 10 };
+    const path = `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`;
+    const isCurrentRequest = () =>
+      isCurrentEvent(eventId) && currentAttendeeRequestKey.current === attendeeRequestKey;
+
+    if (silent && attendeesRef.current !== null) {
+      attendeesCoordinator.requestSilent(async (handle) => {
+        try {
+          const res = await apiFetch<AttendeeListResponse>(path, { query, signal: handle.signal });
+          if (handle.isCurrent() && isCurrentRequest()) {
+            setAttendeeResult({ key: attendeeRequestKey, response: res });
+            setAttendeesError(null);
+          }
+        } catch {
+          // Retain current attendees and error state on non-blocking background failure.
+        }
+      });
+      return;
+    }
+
+    const handle = attendeesCoordinator.beginNormal();
     setAttendeesLoading(true);
     setAttendeesError(null);
     try {
-      const res = await apiFetch<AttendeeListResponse>(
-        `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`,
-        {
-          query: {
-            status: attendeeStatus,
-            reconfirmation_status: reconfirmationStatus || undefined,
-            stale_hours: attendeeStatus === 'pending' && attendeeStaleOnly ? 48 : undefined,
-            q: attendeeQ || undefined,
-            sort: attendeeSort,
-            page: attendeePage,
-            page_size: 10,
-          },
-        },
-      );
-      if (isCurrentEvent(eventId) && request === attendeeRequest.current) setAttendees(res);
+      const res = await apiFetch<AttendeeListResponse>(path, { query, signal: handle.signal });
+      if (handle.isCurrent() && isCurrentRequest()) {
+        setAttendeeResult({ key: attendeeRequestKey, response: res });
+      }
     } catch (err) {
-      if (isCurrentEvent(eventId) && request === attendeeRequest.current) setAttendeesError(getFriendlyErrorMessage(err));
+      if (!(err instanceof DOMException && err.name === 'AbortError') && handle.isCurrent() && isCurrentRequest()) {
+        setAttendeesError(getFriendlyErrorMessage(err));
+      }
     } finally {
-      if (isCurrentEvent(eventId) && request === attendeeRequest.current) setAttendeesLoading(false);
+      const shouldClear = handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setAttendeesLoading(false);
     }
-  }, [eventId, isCurrentEvent, canLoadOrganizerData, attendeeStatus, reconfirmationStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
-  const handleExportRosterCsv = async () => {
-    if (!eventId || exportInFlight.current) return;
-    exportInFlight.current = true;
-    setExportingCsv(true);
-    setActionError(null);
-    setActionSuccess(null);
-    try {
-      await downloadApiFile(
-        `/api/v1/admin/events/${encodeURIComponent(eventId)}/roster.csv`,
-        `event-${eventId}-roster.csv`,
-        {
-          query: { include: csvInclude },
-          accept: 'text/csv, application/json',
-        },
-      );
-    } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
-    } finally {
-      exportInFlight.current = false;
-      setExportingCsv(false);
-    }
-  };
-  const loadEventSubmissions = useCallback(async () => {
+  }, [attendeesCoordinator, eventId, isCurrentEvent, canLoadOrganizerData, attendeeFilters, attendeePage, attendeeRequestKey]);
+
+  const total = attendees?.meta?.total_items;
+  const hasAppliedAttendeeResult =
+    attendeeResult?.key === attendeeRequestKey &&
+    !attendeesLoading &&
+    !attendeesError &&
+    attendeeSearchInput.trim() === attendeeQ;
+  const rosterExport = user?.role === 'admin' && eventId ? {
+    eventId,
+    filters: attendeeFilters,
+    count: hasAppliedAttendeeResult && typeof total === 'number' &&
+      Number.isSafeInteger(total) && total >= 0 ? total : null,
+    refreshAttendees: loadAttendees,
+  } : null;
+
+  const loadEventSubmissions = useCallback(async (silent = false) => {
     if (!eventId || !canLoadOrganizerData) return;
-    await Promise.resolve();
+    const query = {
+      event_id: eventId,
+      sort: '-submitted_at',
+      page: subPage,
+      page_size: 10,
+    };
+
+    if (silent && submissionsRef.current !== null) {
+      submissionsCoordinator.requestSilent(async (handle) => {
+        try {
+          const res = await apiFetch<ListResponse<AdminSpeakerSubmissionSummaryView>>(
+            '/api/v1/admin/speaker-submissions',
+            { query, signal: handle.signal },
+          );
+          if (handle.isCurrent() && isCurrentEvent(eventId)) {
+            setSubmissions(res);
+          }
+        } catch {
+          // Retain current submissions list on background sync failure.
+        }
+      });
+      return;
+    }
+
+    const handle = submissionsCoordinator.beginNormal();
     setSubsLoading(true);
     try {
       const res = await apiFetch<ListResponse<AdminSpeakerSubmissionSummaryView>>(
         '/api/v1/admin/speaker-submissions',
-        {
-          query: {
-            event_id: eventId,
-            sort: '-submitted_at',
-            page: subPage,
-            page_size: 10,
-          },
-        },
+        { query, signal: handle.signal },
       );
-      setSubmissions(res);
+      if (handle.isCurrent() && isCurrentEvent(eventId)) {
+        setSubmissions(res);
+      }
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      if (!(err instanceof DOMException && err.name === 'AbortError') && handle.isCurrent()) {
+        setActionError(getFriendlyErrorMessage(err));
+      }
     } finally {
-      setSubsLoading(false);
+      const shouldClear = handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setSubsLoading(false);
     }
-  }, [eventId, canLoadOrganizerData, subPage]);
+  }, [eventId, canLoadOrganizerData, isCurrentEvent, subPage, submissionsCoordinator]);
+  const resolvedEventId = event?.id ?? eventId ?? '';
+
+  useEventStreamSubscriptions({
+    subscriptions: [
+      {
+        module: 'realtime.event_details',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:detail`, `event:${resolvedEventId}:schedule`] : [],
+      },
+      {
+        module: 'realtime.review_queue',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:registrations`, `event:${resolvedEventId}:submissions`] : [],
+        enabled: canLoadOrganizerData,
+      },
+      {
+        module: 'realtime.checkin',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:checkins`] : [],
+        enabled: canLoadOrganizerData,
+      },
+    ],
+    enabled: Boolean(resolvedEventId),
+    onEvent: () => void loadEvent(true),
+    onResync: () => void loadEvent(true),
+  });
+
+  useEventStreamSubscriptions({
+    subscriptions: [
+      {
+        module: 'realtime.review_queue',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:registrations`] : [],
+      },
+      {
+        module: 'realtime.checkin',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:checkins`] : [],
+      },
+    ],
+    enabled: Boolean(resolvedEventId && canLoadOrganizerData),
+    onEvent: () => void loadAttendees(true),
+    onResync: () => void loadAttendees(true),
+  });
+
+  useEventStreamSubscriptions({
+    subscriptions: [
+      {
+        module: 'realtime.event_details',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:detail`, `event:${resolvedEventId}:schedule`] : [],
+      },
+      {
+        module: 'realtime.review_queue',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:submissions`] : [],
+      },
+    ],
+    enabled: Boolean(resolvedEventId && canLoadOrganizerData),
+    onEvent: () => void loadEventSubmissions(true),
+    onResync: () => void loadEventSubmissions(true),
+  });
+
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:announcements`] : [],
+    enabled: Boolean(resolvedEventId && isGlobalAdmin && event?.status !== 'draft'),
+    onEvent: () => {
+      if (resolvedEventId) loadNotificationSummary(resolvedEventId, true);
+    },
+    onResync: () => {
+      if (resolvedEventId) loadNotificationSummary(resolvedEventId, true);
+    },
+  });
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -336,22 +556,24 @@ export function useAdminEventDetail() {
     setBusyAction(true);
     setActionError(null);
     setActionSuccess(null);
-    try {
-      const updated = await apiFetch<AdminEventView>(
-        `/api/v1/admin/events/${encodeURIComponent(event.id)}/publish`,
-        { method: 'POST' },
-      );
-      if (!isCurrentEvent(updated.id)) return;
-      setEvent(updated);
-      setPublishOpen(false);
-      setActionSuccess('Event published and notification emails queued.');
-      void loadNotificationSummary(updated.id);
-    } catch (err) {
-      setPublishOpen(false);
-      setActionError(getFriendlyErrorMessage(err));
-    } finally {
-      setBusyAction(false);
-    }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const updated = await apiFetch<AdminEventView>(
+          `/api/v1/admin/events/${encodeURIComponent(event.id)}/publish`,
+          { method: 'POST' },
+        );
+        if (!isCurrentEvent(updated.id)) return;
+        setEvent(updated);
+        setPublishOpen(false);
+        setActionSuccess('Event published and notification emails queued.');
+        loadNotificationSummary(updated.id, true);
+      } catch (err) {
+        setPublishOpen(false);
+        setActionError(getFriendlyErrorMessage(err));
+      } finally {
+        setBusyAction(false);
+      }
+    });
   };
   const handleCancelEvent = async () => {
     if (!event) return;
@@ -362,24 +584,26 @@ export function useAdminEventDetail() {
     setBusyAction(true);
     setActionError(null);
     setActionSuccess(null);
-    try {
-      const updated = await apiFetch<AdminEventView>(
-        `/api/v1/admin/events/${encodeURIComponent(event.id)}/cancel`,
-        { method: 'POST', body: { reason: cancelReason.trim() } },
-      );
-      if (!isCurrentEvent(updated.id)) return;
-      setEvent(updated);
-      setAttendeeStaleOnly(false);
-      setCancelOpen(false);
-      setCancelReason('');
-      setActionSuccess('Event canceled.');
-      void loadNotificationSummary(updated.id);
-    } catch (err) {
-      setCancelOpen(false);
-      setActionError(getFriendlyErrorMessage(err));
-    } finally {
-      setBusyAction(false);
-    }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const updated = await apiFetch<AdminEventView>(
+          `/api/v1/admin/events/${encodeURIComponent(event.id)}/cancel`,
+          { method: 'POST', body: { reason: cancelReason.trim() } },
+        );
+        if (!isCurrentEvent(updated.id)) return;
+        setEvent(updated);
+        setAttendeeStaleOnly(false);
+        setCancelOpen(false);
+        setCancelReason('');
+        setActionSuccess('Event canceled.');
+        loadNotificationSummary(updated.id, true);
+      } catch (err) {
+        setCancelOpen(false);
+        setActionError(getFriendlyErrorMessage(err));
+      } finally {
+        setBusyAction(false);
+      }
+    });
   };
   const handleDeleteDraft = async () => {
     if (!event) return;
@@ -403,11 +627,11 @@ export function useAdminEventDetail() {
     setAttendeeStatus, reconfirmationStatus, setReconfirmationStatus, openFreedSeatPendingQueue,
     attendeeStaleOnly, setAttendeeStaleOnly, attendeeSearchInput,
     setAttendeeSearchInput, attendeeSort, setAttendeeSort,
-    setAttendeePage, attendees, attendeesLoading, attendeesError, loadAttendees, loadEvent, csvInclude, setCsvInclude,
-    exportingCsv, submissions, setSubPage, subsLoading, notifSummary, loadNotificationSummary, publishOpen,
+    setAttendeePage, attendees, attendeesLoading, attendeesError, loadAttendees, loadEvent, rosterExport,
+    submissions, setSubPage, subsLoading, notifSummary, loadNotificationSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
-    setManualEmailOpen, busyAction, actionError, actionSuccess, handleExportRosterCsv,
+    setManualEmailOpen, busyAction, actionError, actionSuccess,
     handlePublish, handleCancelEvent, handleDeleteDraft, refreshAfterBatchReview,
     prepOverdueCount, setPrepOverdueCount,
   };

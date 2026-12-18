@@ -106,6 +106,7 @@ function makeEvent(status: EventStatus = 'published', overrides: Partial<EventVi
     qa_enabled: true,
     qa_require_check_in: false,
     networking_directory_enabled: true,
+    live_engagement_enabled: true,
     intake_questions: [],
     created_at: '2027-03-01T00:00:00Z',
     updated_at: '2027-04-01T00:00:00Z',

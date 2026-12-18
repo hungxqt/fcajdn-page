@@ -88,15 +88,23 @@ test.describe('Live Polls & Mini-Quizzes E2E', () => {
         await assertNoHorizontalOverflow(attendeePage, `/events/${eventId} (${viewport.width}px)`);
       }
 
-      // Verify conditional polling emits 304 Not Modified cleanly on steady state.
-      const conditional304 = await attendeePage.waitForResponse(
-        (res) =>
-          res.url().includes(`/api/v1/events/${eventId}/polls`) &&
-          res.request().method() === 'GET' &&
-          res.status() === 304,
-        { timeout: 15_000 },
-      );
-      expect(conditional304.status()).toBe(304);
+      // Verify conditional revalidation emits 304 Not Modified cleanly on steady state.
+      // Steady-state timer polling pauses while SSE is live, so revalidate explicitly.
+      let got304 = false;
+      for (let attempt = 0; attempt < 3 && !got304; attempt += 1) {
+        const pollGetPromise = attendeePage.waitForResponse(
+          (res) =>
+            res.url().includes(`/api/v1/events/${eventId}/polls`) &&
+            res.request().method() === 'GET',
+          { timeout: 10_000 },
+        );
+        await attendeePage.getByRole('button', { name: 'Refresh' }).click();
+        const pollRes = await pollGetPromise;
+        if (pollRes.status() === 304) {
+          got304 = true;
+        }
+      }
+      expect(got304).toBe(true);
 
       // 3. Organizer opens full-screen presenter route, verifies zero sidebar + zero voter PII + reveal flow.
       await adminPage.goto(`/admin/events/${eventId}/live-polls/present`);

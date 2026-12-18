@@ -1,6 +1,7 @@
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
+import { RealtimeProvider } from '../../context/RealtimeContext';
 import { clearChunkReloadMarker } from '../../lib/lazyRoute';
 import { resolveAccountLocation } from '../../lib/redirect';
 import { Toaster } from '../ui/shadcn/sonner';
@@ -52,12 +53,14 @@ export function AppDataRoot() {
   return (
     <TooltipProvider>
       <AuthProvider>
-        <NavigationScroll>
-          <AppShell>
-            <Outlet />
-          </AppShell>
-        </NavigationScroll>
-        <Toaster position="bottom-right" />
+        <RealtimeProvider>
+          <NavigationScroll>
+            <AppShell>
+              <Outlet />
+            </AppShell>
+          </NavigationScroll>
+          <Toaster position="bottom-right" />
+        </RealtimeProvider>
       </AuthProvider>
     </TooltipProvider>
   );

@@ -745,6 +745,7 @@ mod tests {
             rsvp_reconfirmation_auto_release_enabled: false,
             rsvp_reconfirmation_deadline_hours: None,
             networking_directory_enabled: true,
+            live_engagement_enabled: true,
             created_at: now,
             updated_at: now,
         }

@@ -25,6 +25,7 @@ use crate::{
         avatars::{self, AvatarDownload},
         begin_locking_tx,
         identity::ensure_active_status,
+        realtime::{self, EventAudience, RealtimeModule},
     },
     settings::AppSettings,
     views::{
@@ -354,6 +355,16 @@ pub async fn upsert_my_consent(
 
     tx.commit().await?;
 
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Community,
+        event.pid,
+        format!("event:{}:directory", event.pid),
+        EventAudience::EventParticipants {
+            event_pid: event.pid,
+        },
+    );
+
     build_consent_view(
         ctx,
         &event,
@@ -406,6 +417,16 @@ pub async fn withdraw_my_consent(
     let is_confirmed =
         event_directory_opt_ins::Model::is_confirmed_participant(&tx, event.id, user.id).await?;
     tx.commit().await?;
+
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::Community,
+        event.pid,
+        format!("event:{}:directory", event.pid),
+        EventAudience::EventParticipants {
+            event_pid: event.pid,
+        },
+    );
 
     build_consent_view(
         ctx,

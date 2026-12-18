@@ -29,6 +29,7 @@ import { AdminEventFeedbackTab } from "../../../components/feedback/AdminEventFe
 import { CuratedRegistrationControls } from "./CuratedRegistrationControls";
 import { Alert } from "../../../components/ui/Alert";
 import { Button } from "../../../components/ui/Button";
+import { LiveStatusBadge } from "../../../components/ui/LiveStatusBadge";
 import { AdminEventSectionNav } from "./AdminEventSectionNav";
 import { getVisibleEventSectionGroups } from "./eventSectionGroups";
 
@@ -61,9 +62,7 @@ export function AdminEventDetailView({
     attendeesError,
     loadAttendees,
     loadEvent,
-    csvInclude,
-    setCsvInclude,
-    exportingCsv,
+    rosterExport,
     submissions,
     setSubPage,
     subsLoading,
@@ -86,7 +85,6 @@ export function AdminEventDetailView({
     busyAction,
     actionError,
     actionSuccess,
-    handleExportRosterCsv,
     handlePublish,
     handleCancelEvent,
     handleDeleteDraft,
@@ -140,9 +138,12 @@ export function AdminEventDetailView({
   return (
     <AdminPage className="gap-3! sm:gap-4!">
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-        <Button asChild variant="outline" size="sm">
-          <Link to="/admin/events">← Admin events</Link>
-        </Button>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/admin/events">← Admin events</Link>
+          </Button>
+          <LiveStatusBadge showWhenPaused={false} />
+        </div>
         <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
           <Button asChild variant="outline" size="sm">
             <Link
@@ -283,8 +284,7 @@ export function AdminEventDetailView({
               stalePendingCount={stalePendingCount}
               attendeeSearchInput={attendeeSearchInput}
               attendeeSort={attendeeSort}
-              csvInclude={csvInclude}
-              exportingCsv={exportingCsv}
+              rosterExport={rosterExport}
               generalRegisteredCount={
                 event.registered_count ?? 0
               }
@@ -312,8 +312,6 @@ export function AdminEventDetailView({
                 setAttendeeSort(sort);
                 setAttendeePage(1);
               }}
-              onCsvIncludeChange={setCsvInclude}
-              onExportRosterCsv={() => void handleExportRosterCsv()}
               onPageChange={setAttendeePage}
               onBatchRefresh={refreshAfterBatchReview}
             />

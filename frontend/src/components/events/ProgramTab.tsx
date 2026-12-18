@@ -10,6 +10,7 @@ export function ProgramTab({
   error,
   onPageChange,
   onRetry,
+  allowCalendarExport,
 }: {
   eventId?: string;
   eventStartsAt?: string | null;
@@ -20,6 +21,7 @@ export function ProgramTab({
   error: string | null;
   onPageChange: (page: number) => void;
   onRetry?: () => void;
+  allowCalendarExport?: boolean;
 }) {
   return (
     <div className="ui-flex ui-flex-col ui-gap-4">
@@ -30,6 +32,7 @@ export function ProgramTab({
         loading={loading}
         error={error}
         onRetry={onRetry ?? (() => undefined)}
+        allowCalendarExport={allowCalendarExport}
       />
       {program ? <Pagination meta={program.meta} onPageChange={onPageChange} /> : null}
     </div>

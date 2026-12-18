@@ -1,11 +1,14 @@
+import { useEventStream } from '../../hooks/useEventStream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
 import { AdminEventFormPage } from './AdminEventFormPage';
 import { clearCsrfToken, setCsrfToken } from '../../lib/csrf';
 import { changeDateTime24, dateTime24Value } from '../../test/dateTime24';
 import type { AdminEventView } from '../../types/api';
+
+vi.mock('../../hooks/useEventStream', () => ({ useEventStream: vi.fn(), useEventStreamSubscriptions: vi.fn() }));
 
 const event: AdminEventView = {
   id: 'edit-event', title: 'Curated cloud day', description: 'Description', status: 'draft',
@@ -28,6 +31,7 @@ const event: AdminEventView = {
   has_recap: false, has_recording: false, recap_markdown: null, recording_url: null,
   series: null, topic_tags: [], qa_enabled: true, qa_require_check_in: false,
   networking_directory_enabled: true,
+  live_engagement_enabled: true,
   intake_questions: [],
 };
 
@@ -50,7 +54,8 @@ describe('AdminEventFormPage edit mode', () => {
   });
 
   it('shows the shared checkbox indicator when proposals are enabled', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(event)));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      Response.json(String(input).includes('/series') ? { data: [] } : event));
     render(<MemoryRouter initialEntries={['/admin/events/edit-event/edit']}><Routes>
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
     </Routes></MemoryRouter>);
@@ -238,11 +243,11 @@ it('hides speaker settings when CFP is off and saves without hidden invalid limi
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
 
   expect(await screen.findByRole('heading', { name: 'Event details' })).toBeVisible();
+  // Proposals end where they started (off): neither the switch nor the hidden invalid limit is sent.
   const request = fetchSpy.mock.calls.find(([, init]) => init?.method === 'PATCH');
-  expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
-    speaker_applications_enabled: false,
-    max_speakers: null,
-  });
+  const body = JSON.parse(String(request?.[1]?.body));
+  expect(body).not.toHaveProperty('speaker_applications_enabled');
+  expect(body).not.toHaveProperty('max_speakers');
 });
 
 it.each(['create', 'edit'] as const)('submits all six schedule fields as the same UTC instants in %s mode', async (mode) => {
@@ -563,5 +568,125 @@ describe('Round 7 event form', () => {
     } else {
       expect(await screen.findByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
     }
+  });
+});
+
+it('keeps a draft started while a delayed event reload is pending', async () => {
+  const replies: Array<(response: Response) => void> = [];
+  let loaded = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('/series')) return Response.json({ data: [] });
+    if (loaded) return new Promise<Response>((resolve) => replies.push(resolve));
+    loaded = true;
+    return Response.json(event);
+  });
+  renderForm('edit');
+  const title = await screen.findByLabelText(/Event name/);
+  const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+    options.topics.includes('event:edit-event:detail')).pop()![0];
+
+  await act(async () => stream.onEvent?.([]));
+  expect(replies).toHaveLength(1);
+  fireEvent.change(title, { target: { value: 'Unsaved title' } });
+  changeDateTime24(screen.getByLabelText(/Start time/), '2026-12-20T09:15');
+  await act(async () => replies[0](Response.json({ ...event, title: 'Remote title' })));
+
+  expect(title).toHaveValue('Unsaved title');
+  expect(dateTime24Value(screen.getByLabelText(/Start time/))).toBe('2026-12-20T09:15');
+  expect(screen.getByRole('button', { name: 'Sync latest' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sync latest' }));
+  expect(replies).toHaveLength(2);
+  fireEvent.change(title, { target: { value: 'Edited during manual sync' } });
+  await act(async () => replies[1](Response.json({ ...event, title: 'Synced title' })));
+  expect(title).toHaveValue('Edited during manual sync');
+  expect(screen.getByRole('button', { name: 'Sync latest' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sync latest' }));
+  await act(async () => replies[2](Response.json({ ...event, title: 'Synced title' })));
+  expect(title).toHaveValue('Synced title');
+  expect(screen.queryByRole('button', { name: 'Sync latest' })).not.toBeInTheDocument();
+});
+
+it('applies only the latest event reload when stream responses arrive in reverse order', async () => {
+  const replies: Array<(response: Response) => void> = [];
+  let loaded = false;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    if (String(input).includes('/series')) return Response.json({ data: [] });
+    if (loaded) return new Promise<Response>((resolve) => replies.push(resolve));
+    loaded = true;
+    return Response.json(event);
+  });
+  renderForm('edit');
+  const title = await screen.findByLabelText(/Event name/);
+  const stream = vi.mocked(useEventStream).mock.calls.filter(([options]) =>
+    options.topics.includes('event:edit-event:detail')).pop()![0];
+  await act(async () => stream.onEvent?.([]));
+  await act(async () => stream.onResync?.({ reason: 'reconnected' }));
+  expect(replies).toHaveLength(2);
+  await act(async () => replies[1](Response.json({ ...event, title: 'New event title' })));
+  await act(async () => replies[0](Response.json({ ...event, title: 'Stale event title' })));
+  expect(title).toHaveValue('New event title');
+});
+
+describe('Event features', () => {
+  const published: AdminEventView = {
+    ...event,
+    status: 'published',
+    published_at: '2026-11-01T00:00:00Z',
+    qa_require_check_in: true,
+  };
+
+  function mockEvent(fixture: AdminEventView) {
+    return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      Response.json(String(input).includes('/series') ? { data: [] } : fixture));
+  }
+
+  function patchBody(fetchSpy: ReturnType<typeof mockEvent>) {
+    const request = fetchSpy.mock.calls.find(([, init]) => init?.method === 'PATCH');
+    return JSON.parse(String(request?.[1]?.body)) as Record<string, unknown>;
+  }
+
+  it('shows the saved switches and saves only the one that changed after publish', async () => {
+    const user = userEvent.setup();
+    setCsrfToken('test-csrf');
+    const fetchSpy = mockEvent({ ...published, networking_directory_enabled: false });
+    renderForm('edit');
+
+    await screen.findByDisplayValue(published.title);
+    fireEvent.click(section('Participation options').querySelector('summary')!);
+    const engagement = screen.getByRole('checkbox', { name: 'Enable live reactions and presence' });
+    expect(screen.getByRole('checkbox', { name: 'Enable live event & session Q&A' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Require event check-in before posting Q&A questions' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Enable opt-in Attendee Networking Directory' })).not.toBeChecked();
+    expect(engagement).toBeChecked();
+
+    await user.click(engagement);
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('heading', { name: 'Event details' })).toBeVisible();
+    expect(patchBody(fetchSpy)).toEqual({ live_engagement_enabled: false });
+  });
+
+  it('keeps the check-in rule while Q&A is off', async () => {
+    const user = userEvent.setup();
+    setCsrfToken('test-csrf');
+    const fetchSpy = mockEvent(published);
+    renderForm('edit');
+
+    await screen.findByDisplayValue(published.title);
+    fireEvent.click(section('Participation options').querySelector('summary')!);
+    await user.click(screen.getByRole('checkbox', { name: 'Enable live event & session Q&A' }));
+    expect(screen.queryByRole('checkbox', { name: /Require event check-in/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('heading', { name: 'Event details' })).toBeVisible();
+    expect(patchBody(fetchSpy)).toEqual({ qa_enabled: false });
+  });
+
+  it.each(['completed', 'cancelled'] as const)('explains that a %s event can no longer be edited', async (status) => {
+    mockEvent({ ...published, status });
+    renderForm('edit');
+    expect(await screen.findByText(/can no longer be changed/)).toBeVisible();
+    expect(screen.getByText(status === 'completed' ? 'This event is completed' : 'This event is canceled')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
   });
 });

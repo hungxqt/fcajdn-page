@@ -16,7 +16,11 @@ use crate::{
         speaker_submissions::{self, NewSubmissionRow, ProposalContentPatch},
         users,
     },
-    services::{begin_locking_tx, outbox},
+    services::{
+        analytics::CommunityImpactCache,
+        begin_locking_tx, outbox,
+        realtime::{self, ControlSignal, EventAudience, RealtimeModule},
+    },
     settings::AppSettings,
 };
 
@@ -333,6 +337,10 @@ pub(crate) async fn submit_proposal_with_attendee_answers(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    realtime::notify_submission_changed(ctx, event.pid, &[actor.id], false, false);
+    if attendee_application_result == "created" {
+        realtime::notify_registration_changed(ctx, event.pid, &[actor.id], false, false);
+    }
     if let Err(err) =
         crate::services::chatops::triggers::on_speaker_submission_received(ctx, &submission, &event)
             .await
@@ -497,6 +505,14 @@ pub async fn edit_pending_proposal(
 
     tx.commit().await?;
 
+    realtime::notify_submission_changed(
+        ctx,
+        event.pid,
+        &[actor.id],
+        part.status == "approved",
+        false,
+    );
+
     tracing::info!(submission_pid = %updated_sub.pid, "speaker proposal edited");
     Ok((updated_sub, part, event))
 }
@@ -591,13 +607,14 @@ pub async fn withdraw_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if part.status == "approved" {
+    let was_approved = part.status == "approved";
+    if was_approved {
         events::Model::drop_approved_speaker_count(&tx, event.id).await?;
         event.approved_speaker_count -= 1;
     }
 
     let now = Utc::now().fixed_offset();
-    if part.status == "approved" {
+    if was_approved {
         crate::models::event_tickets::Model::invalidate_for_participations_in_tx(
             &tx,
             &[part.id],
@@ -618,6 +635,17 @@ pub async fn withdraw_proposal(
     .await?;
 
     tx.commit().await?;
+
+    if was_approved {
+        if let Some(cache) = ctx
+            .shared_store
+            .get::<std::sync::Arc<CommunityImpactCache>>()
+        {
+            cache.invalidate().await;
+        }
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(actor.id));
+    }
+    realtime::notify_submission_changed(ctx, event.pid, &[actor.id], was_approved, was_approved);
 
     tracing::info!(
         submission_pid = %sub.pid,
@@ -734,6 +762,8 @@ pub async fn resubmit_proposal(
 
     tx.commit().await?;
 
+    realtime::notify_submission_changed(ctx, event.pid, &[actor.id], false, false);
+
     tracing::info!(
         submission_pid = %updated_sub.pid,
         actor_pid = %actor.pid,
@@ -843,6 +873,25 @@ pub async fn update_owner_slide_sharing(
         .await?;
 
     tx.commit().await?;
+
+    let is_approved = part.status == "approved";
+    let affects_public_resources = updated_sub.admin_public_slides_approved;
+    realtime::notify_submission_changed(
+        ctx,
+        event.pid,
+        &[actor.id],
+        is_approved,
+        affects_public_resources,
+    );
+    if is_approved {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::EventResources,
+            event.pid,
+            format!("event:{}:resources", event.pid),
+            EventAudience::Public,
+        );
+    }
 
     tracing::info!(
         submission_pid = %updated_sub.pid,
@@ -979,6 +1028,15 @@ pub async fn update_owner_resources(
         .await?;
 
     tx.commit().await?;
+
+    realtime::notify_submission_changed(ctx, event.pid, &[actor.id], true, true);
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        event.pid,
+        format!("event:{}:resources", event.pid),
+        EventAudience::Public,
+    );
 
     tracing::info!(
         submission_pid = %updated_sub.pid,

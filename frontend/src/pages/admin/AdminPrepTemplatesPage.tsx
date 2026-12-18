@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Archive,
@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
@@ -106,11 +107,15 @@ export function AdminPrepTemplatesPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const hasLoadedRef = useRef(false);
 
   const loadTemplates = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && hasLoadedRef.current;
+      if (!skipSpinner) {
+        setLoading(true);
+        setLoadError(null);
+      }
       try {
         const res = await listPrepTemplates({
           include_archived: includeArchived,
@@ -118,13 +123,15 @@ export function AdminPrepTemplatesPage() {
         });
         if (!signal?.aborted) {
           setTemplates(res.templates);
+          setLoadError(null);
+          hasLoadedRef.current = true;
         }
       } catch (err) {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoadError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
@@ -141,6 +148,13 @@ export function AdminPrepTemplatesPage() {
     });
     return () => controller.abort();
   }, [loadTemplates]);
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['admin:prep_templates'],
+    onEvent: () => void loadTemplates(undefined, true),
+    onResync: () => void loadTemplates(undefined, true),
+  });
 
   const openCreateModal = () => {
     setFormError(null);

@@ -16,6 +16,8 @@ export interface ModerationConfirmModalProps {
   onNoteChange: (value: string) => void;
   error?: string | null;
   onErrorChange?: (error: string | null) => void;
+  conflictWarning?: string | null;
+  confirmDisabled?: boolean;
   busy?: boolean;
   onConfirm: (trimmedNote: string) => void | Promise<void>;
 }
@@ -51,6 +53,8 @@ export function ModerationConfirmModal({
   onNoteChange,
   error,
   onErrorChange,
+  conflictWarning,
+  confirmDisabled = false,
   busy = false,
   onConfirm,
 }: ModerationConfirmModalProps) {
@@ -122,6 +126,7 @@ export function ModerationConfirmModal({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (confirmDisabled || busy) return;
     const validationErr = validateModerationNote(note, action);
     if (validationErr) {
       onErrorChange?.(validationErr);
@@ -142,6 +147,8 @@ export function ModerationConfirmModal({
       initialFocusRef={cancelButtonRef}
     >
       <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
+        {conflictWarning ? <Alert tone="warning">{conflictWarning}</Alert> : null}
+
         {subjectLabel ? (
           <p className="ui-m-0 text-sm text-text-default">
             Target: <strong className="text-text-strong">{subjectLabel}</strong>
@@ -212,7 +219,7 @@ export function ModerationConfirmModal({
             type="submit"
             variant={action === 'revoke' ? 'destructive' : 'destructive-outline'}
             loading={busy}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
           >
             {confirmLabel}
           </Button>

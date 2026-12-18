@@ -96,6 +96,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     qa_enabled: true,
     qa_require_check_in: false,
     networking_directory_enabled: true,
+    live_engagement_enabled: true,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
     viewer: {
@@ -649,15 +650,11 @@ describe('Unified Reject & Revoke Lifecycle', () => {
           stalePendingCount={0}
           attendeeSearchInput=""
           attendeeSort="-applied_at"
-          csvInclude="confirmed"
-          exportingCsv={false}
           generalRegisteredCount={2}
           onSearchInputChange={vi.fn()}
           onStatusChange={vi.fn()}
           onToggleStaleOnly={vi.fn()}
           onSortChange={vi.fn()}
-          onCsvIncludeChange={vi.fn()}
-          onExportRosterCsv={vi.fn()}
           onPageChange={vi.fn()}
           onBatchRefresh={vi.fn().mockResolvedValue(undefined)}
         />

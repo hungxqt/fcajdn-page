@@ -279,7 +279,7 @@ async function installShareCardRoutes(page: Page, fixtures: ReturnType<typeof bu
   });
 }
 
-test.describe('One-Click Share Cards across After-This-Event, Certificate, and Engagement Hub', () => {
+test.describe('One-Click Share Cards across After this event, Certificate, and Engagement Hub', () => {
   test('renders PNG share cards under strict CSP across 375px, 768px, and 1440px viewports', async ({
     browser,
     request,
@@ -299,13 +299,26 @@ test.describe('One-Click Share Cards across After-This-Event, Certificate, and E
 
     await loginViaUi(page, member.email, member.password);
 
-    // 1. After This Event section -> open Speaker Certificate ShareCardDialog & download PNG.
-    await page.goto(`/events/${E2E_EVENT_ID}#after-this-event`);
+    // 1. After this event -> Your participation -> Personal recap share card (#personal-recap opens it).
+    await page.goto(`/events/${E2E_EVENT_ID}#personal-recap`);
     await expect(page.getByRole('heading', { name: 'After this event' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your participation' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Download attendance certificate' })).toHaveAttribute(
+      'href',
+      `/me/participations/${E2E_ATT_PART_ID}/certificate`,
+    );
+    await page.getByRole('button', { name: /share recap card/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(
+      page.getByRole('dialog').getByRole('img', { name: /share card preview/i }),
+    ).toHaveAttribute('src', /^blob:/);
+    await assertCleanPage(page, 'after-this-event-recap-share-dialog');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
 
-    const shareButtons = page.getByRole('button', { name: /^Share card$/i });
-    await expect(shareButtons.nth(1)).toBeVisible();
-    await shareButtons.nth(1).click();
+    // Speaker certificate page -> ShareCardDialog & download PNG (certificate sharing lives there).
+    await page.goto(`/me/participations/${E2E_SPK_PART_ID}/certificate`);
+    await page.getByRole('button', { name: /create share card/i }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -334,18 +347,9 @@ test.describe('One-Click Share Cards across After-This-Event, Certificate, and E
     // Standard PNG magic signature: 89 50 4E 47
     expect(Array.from(bytes.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
 
-    await assertCleanPage(page, 'after-this-event-share-dialog');
+    await assertCleanPage(page, 'speaker-certificate-share-dialog');
     await dialog.getByRole('button', { name: /close dialog/i }).click();
     await expect(dialog).toBeHidden();
-
-    // Also test Personal Recap share trigger.
-    await page.getByRole('button', { name: /share recap card/i }).click();
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(
-      page.getByRole('dialog').getByRole('img', { name: /share card preview/i }),
-    ).toHaveAttribute('src', /^blob:/);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toBeHidden();
 
     // 2. Standalone Certificate page trigger across tablet viewport (768px).
     await page.setViewportSize({ width: 768, height: 1024 });

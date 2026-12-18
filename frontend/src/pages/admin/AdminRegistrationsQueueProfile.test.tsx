@@ -425,6 +425,8 @@ describe('admin review queue applicant profile', () => {
 
     fireEvent.click(nameButton);
     const dialog = await screen.findByRole('dialog', { name: 'Applicant profile' });
+    expect(within(dialog).queryByRole('link', { name: 'View user profile' })).toBeNull();
+    expect(within(dialog).getByRole('img', { name: 'No check-in history' }).tagName).toBe('SPAN');
     expect(within(dialog).getByText('Student at Uni X')).toBeInTheDocument();
     expect(within(dialog).getByText('1–3 years of cloud experience')).toBeInTheDocument();
     const linkedin = within(dialog).getByRole('link', { name: /LinkedIn/ });

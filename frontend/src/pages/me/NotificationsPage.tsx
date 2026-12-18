@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Check, CheckCheck, ExternalLink } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { emitNotificationsChanged } from '../../lib/notificationEvents';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { Alert } from '../../components/ui/Alert';
@@ -65,6 +66,8 @@ export function NotificationsPage() {
   const [busyAll, setBusyAll] = useState(false);
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [streamRevision, setStreamRevision] = useState(0);
+  const loadedRequest = useRef<string | null>(null);
   const activeRequest = useRef<AbortController | null>(null);
   const requestKey = `${unreadOnly}:${page}:${revision}`;
 
@@ -82,10 +85,12 @@ export function NotificationsPage() {
   useLayoutEffect(() => {
     const controller = new AbortController();
     activeRequest.current = controller;
+    const silent = loadedRequest.current === requestKey;
+    if (!silent) loadedRequest.current = null;
 
     async function load() {
       if (controller.signal.aborted) return;
-      setLoadError(null);
+      if (!silent) setLoadError(null);
       try {
         const response = await listMyNotifications({
           unread_only: unreadOnly,
@@ -101,9 +106,10 @@ export function NotificationsPage() {
           selectPage(lastPage, true);
           return;
         }
+        loadedRequest.current = requestKey;
         setResult({ requestKey, unreadOnly, response });
       } catch (err) {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !silent) {
           setLoadError({ requestKey, message: getFriendlyErrorMessage(err) });
         }
       }
@@ -111,7 +117,15 @@ export function NotificationsPage() {
 
     void Promise.resolve().then(load);
     return () => controller.abort();
-  }, [page, requestKey, selectPage, unreadOnly, updateUnreadCount]);
+  }, [page, requestKey, selectPage, streamRevision, unreadOnly, updateUnreadCount]);
+
+  const reloadFromStream = () => setStreamRevision((value) => value + 1);
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: ['me:notifications'],
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
+  });
 
   const handleMarkRead = async (item: UserNotificationView) => {
     if (item.read) return;

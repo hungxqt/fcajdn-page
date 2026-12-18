@@ -52,6 +52,7 @@ import type {
   UploadTargetView,
   UserAttendanceEventBriefView,
   UserAttendanceHistoryItemView,
+  UserRegistrationHistoryItemView,
   UserView,
   ViewerParticipationView,
   ViewerView,
@@ -329,6 +330,7 @@ export type UserAttendanceOutcome = 'checked_in' | 'no_show';
 export type UserAttendanceOutcomeFilter = 'all' | UserAttendanceOutcome;
 export type UserAttendanceEventSummary = UserAttendanceEventBriefView;
 export type UserAttendanceListResponse = ListResponse<UserAttendanceHistoryItemView>;
+export type UserRegistrationHistoryResponse = ListResponse<UserRegistrationHistoryItemView>;
 
 export type FeedbackStarRating = 1 | 2 | 3 | 4 | 5;
 export type FeedbackDistribution = FeedbackDistributionView;
@@ -376,6 +378,7 @@ export type AdminAuditAction =
   | 'speaker.revoked'
   | 'participation_restriction.lifted'
   | 'policy.email_ownership_updated'
+  | 'policy.realtime_feature_flags_updated'
   | 'event_series.created'
   | 'event_series.updated'
   | 'topic_request.moderated'
@@ -528,11 +531,15 @@ export interface EventMutationPayload {
   qa_enabled?: boolean;
   qa_require_check_in?: boolean;
   networking_directory_enabled?: boolean;
+  live_engagement_enabled?: boolean;
   rsvp_reconfirmation_enabled?: boolean;
   rsvp_reconfirmation_lead_hours?: number | null;
   rsvp_reconfirmation_auto_release_enabled?: boolean;
   rsvp_reconfirmation_deadline_hours?: number | null;
 }
+
+/** An edit sends only the fields that changed, so it never overwrites settings saved elsewhere. */
+export type EventPatchPayload = Partial<EventMutationPayload>;
 
 export interface SubmissionPayload {
   topic_title: string;

@@ -230,7 +230,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     );
 
     // Multi-day event renders en-US Vietnam dates and 12-hour times without raw IANA zone labels
-    expect(container.textContent).toContain('09:00 AM – 09:45 AM');
+    expect(container.textContent).toContain('9:00 AM – 9:45 AM');
     expect(container.textContent).toContain('10:00 AM – 10:30 AM');
     // The public agenda is one line per slot: time and title only.
     expect(screen.queryByText('Hội trường A')).not.toBeInTheDocument();

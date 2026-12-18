@@ -143,6 +143,27 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         )
         .await;
 
+        let event = row(&ctx, &ev_pid).await;
+        execute(
+            &ctx,
+            "WITH attendee AS (
+                 UPDATE event_participations SET reconfirmation_status = 'pending'
+                  WHERE pid = $1 RETURNING id, event_id, user_id
+             )
+             INSERT INTO event_check_ins (pid, ticket_id, event_id, user_id, checked_in_by,
+                                          checked_in_at, method)
+             SELECT gen_random_uuid(), t.id, attendee.event_id, attendee.user_id, $2,
+                    '2020-01-01T00:00:00Z', 'manual'
+               FROM attendee JOIN event_tickets t ON t.participation_id = attendee.id",
+            vec![Uuid::parse_str(&reg_carol_id).unwrap().into(), admin.id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE users SET name = $1 WHERE id = $2",
+            vec!["+Carol, \"Attendee\"".into(), att_ok.id.into()],
+        ).await;
+
         // Access control & validation checks.
         assert_eq!(
             request
@@ -225,6 +246,33 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         );
         assert!(lines[1].contains("\"'+1+2, Track A\""), "{}", lines[1]);
         assert!(lines[2].contains("att.ok@example.test"), "{}", lines[2]);
+
+        assert!(lines[2].contains("\"'+Carol, \"\"Attendee\"\"\""));
+        assert!(lines[2].contains(",2020-01-01T00:00:00Z,"));
+        let explicit = request
+            .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv?include=confirmed"))
+            .with_session(&admin_tok)
+            .await;
+        assert_eq!(explicit.status_code(), 200);
+        assert_eq!(explicit.as_bytes(), confirmed.as_bytes());
+
+        let registrations = request
+            .get(&format!(
+                "/api/v1/admin/events/{}/registrations.csv?expected_count=1&reconfirmation_status=pending",
+                event.pid
+            ))
+            .with_session(&admin_tok)
+            .await;
+        assert_eq!(registrations.status_code(), 200, "{}", registrations.text());
+        assert_eq!(registrations.header(header::CONTENT_TYPE), "text/csv; charset=utf-8");
+        assert_eq!(registrations.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+        assert_eq!(registrations.header(header::CACHE_CONTROL), "no-store");
+        assert_eq!(
+            registrations.header(header::CONTENT_DISPOSITION).to_str().unwrap(),
+            format!(r#"attachment; filename="event-{ev_pid}-registrations.csv""#)
+        );
+        assert!(registrations.as_bytes().starts_with(&[0xEF, 0xBB, 0xBF]));
+        assert_eq!(registrations.text(), format!("\u{FEFF}{}\r\n{}\r\n", lines[0], lines[2]));
 
         // include=all includes pending speaker and pending attendee.
         let all = request

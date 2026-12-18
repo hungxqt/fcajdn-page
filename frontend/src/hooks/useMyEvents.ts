@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEventStream } from './useEventStream';
 import { apiFetch } from '../lib/api';
 import { getFriendlyErrorMessage } from '../lib/errors';
 import { buildMyEvents, type MyEvent } from '../lib/myEvents';
@@ -32,7 +33,7 @@ export interface UseMyEvents {
   truncated: boolean;
   /** Time of the last successful load; the Upcoming/Past split is computed against it. */
   loadedAt: number;
-  reload: () => Promise<void>;
+  reload: (silent?: boolean) => Promise<void>;
 }
 
 /** Loads the member's attendee registrations and speaker submissions and groups them by event. */
@@ -44,14 +45,18 @@ export function useMyEvents(): UseMyEvents {
   const [loadedAt, setLoadedAt] = useState(() => Date.now());
   const seqRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const hasLoadedRef = useRef(false);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (silent = false) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     const seq = ++seqRef.current;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [registrations, submissions] = await Promise.all([
         fetchAllPages<RegistrationView>('/api/v1/me/registrations', controller.signal),
@@ -61,11 +66,15 @@ export function useMyEvents(): UseMyEvents {
       setEntries(buildMyEvents(registrations.items, submissions.items));
       setTruncated(registrations.truncated || submissions.truncated);
       setLoadedAt(Date.now());
+      setError(null);
+      hasLoadedRef.current = true;
     } catch (err) {
       if (seq !== seqRef.current || (err instanceof DOMException && err.name === 'AbortError')) return;
-      setError(getFriendlyErrorMessage(err));
+      if (!skipSpinner) {
+        setError(getFriendlyErrorMessage(err));
+      }
     } finally {
-      if (seq === seqRef.current) setLoading(false);
+      if (seq === seqRef.current && !skipSpinner) setLoading(false);
     }
   }, []);
 
@@ -76,6 +85,27 @@ export function useMyEvents(): UseMyEvents {
       controllerRef.current?.abort();
     };
   }, [reload]);
+
+  useEventStream({
+    module: 'realtime.attendee_registration',
+    topics: ['me:registrations', 'me:tickets'],
+    onEvent: () => void reload(true),
+    onResync: () => void reload(true),
+  });
+
+  useEventStream({
+    module: 'realtime.speaker_proposals',
+    topics: ['me:submissions'],
+    onEvent: () => void reload(true),
+    onResync: () => void reload(true),
+  });
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:events'],
+    onEvent: () => void reload(true),
+    onResync: () => void reload(true),
+  });
 
   return { entries, loading, error, truncated, loadedAt, reload };
 }

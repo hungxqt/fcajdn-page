@@ -30,6 +30,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   application_not_pending: 'This application is no longer pending review.',
 
   not_found: 'The requested resource could not be found.',
+  export_count_changed: 'The number of matching registrations has changed. Review the updated count and confirm the export again.',
   event_not_found: 'This event does not exist or has been removed.',
   event_not_open_for_registration: 'Registration is not open for this event.',
   registration_window_closed: 'The registration deadline has passed.',
@@ -234,6 +235,8 @@ const ERROR_MESSAGES: Record<string, string> = {
 
   qa_disabled: 'Live Q&A is currently disabled for this event.',
   qa_check_in_required: 'Check in at the event or have an approved speaker session to post a question.',
+  live_engagement_disabled: 'Live reactions and presence are turned off for this event.',
+  live_interaction_closed: 'Live interaction is not open for this event right now.',
   directory_ineligible: 'Only confirmed attendees, approved speakers, and event organizers can access the networking directory.',
   directory_disabled: 'The attendee networking directory is currently turned off for this event.',
   invalid_tag: 'Tags may only contain ASCII letters, numbers, spaces, underscores, or hyphens, starting and ending with a letter or number.',
@@ -385,6 +388,14 @@ function getContextualErrorMessage(err: ApiError): string | null {
       case 'registration_closed': return 'The registration deadline has passed.';
       case 'cancelled': return 'The event was canceled, so registrations and reviews are unavailable.';
       case 'completed': return 'The event has ended, so registrations and reviews are unavailable.';
+      default: break;
+    }
+  }
+
+  if (err.code === 'live_interaction_closed' && reason) {
+    switch (reason) {
+      case 'not_started': return 'Live interaction opens when check-in starts, shortly before the event.';
+      case 'ended': return 'The event has ended, so live interaction is closed.';
       default: break;
     }
   }

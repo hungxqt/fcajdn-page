@@ -1,12 +1,16 @@
 import { EventPersonName } from "../../pages/admin/event-detail/EventListRow";
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Activity, Eye, EyeOff, Map, Pin, Plus, Trash2 } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
+import { useRealtimeDirtyNotice } from '../../hooks/useRealtimeDirtyNotice';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { LoadingState } from '../ui/Feedback';
 import { TextInput } from '../ui/FormFields';
+import { LiveStatusBadge } from '../ui/LiveStatusBadge';
 import { NativeSelect } from '../ui/NativeSelect';
+import { RemoteUpdateNotice } from '../ui/RemoteUpdateNotice';
 import { AdminEventPollsManager } from './AdminEventPollsManager';
 import {
   deleteAdminEventVenueMap,
@@ -50,15 +54,80 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
   const [hasExistingMap, setHasExistingMap] = useState(false);
   const [savingMap, setSavingMap] = useState(false);
   const [mapMessage, setMapMessage] = useState<string | null>(null);
+  const [mapBaselineJson, setMapBaselineJson] = useState(() =>
+    JSON.stringify({ title: 'Main Venue Floor', width: '1000', height: '600', zones: [] }),
+  );
+  const hasLoadedRef = useRef(false);
 
-  const loadAll = useCallback(async (signal?: AbortSignal) => {
+  const mapSnapshotJson = useMemo(
+    () => JSON.stringify({ title: mapTitle, width: mapWidth, height: mapHeight, zones }),
+    [mapTitle, mapWidth, mapHeight, zones],
+  );
+  const isMapDirty = mapSnapshotJson !== mapBaselineJson;
+
+  const loadLiveTelemetryAndQa = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const [liveRes, qRes] = await Promise.all([
+          showTelemetry ? getAdminLiveEventAnalytics(eventId, signal).catch(() => null) : Promise.resolve(null),
+          listEventQuestions(eventId, { include_hidden: true, signal }).catch(() => null),
+        ]);
+        if (signal?.aborted) return;
+        if (liveRes && typeof liveRes === 'object' && 'active_presence_count' in liveRes) {
+          setLive(liveRes);
+        }
+        if (qRes && Array.isArray(qRes.data)) {
+          setQuestions(qRes.data);
+        }
+      } catch {
+        // Ignore silent live refresh errors.
+      }
+    },
+    [eventId, showTelemetry],
+  );
+
+  const reloadVenueMap = useCallback(
+    async (signal?: AbortSignal) => {
+      const mapRes = await getEventVenueMap(eventId, signal).catch(() => null);
+      if (signal?.aborted) return;
+      if (mapRes && Array.isArray(mapRes.zones)) {
+        const nextBaseline = JSON.stringify({
+          title: mapRes.title,
+          width: String(mapRes.width),
+          height: String(mapRes.height),
+          zones: mapRes.zones,
+        });
+        setHasExistingMap(true);
+        setMapTitle(mapRes.title);
+        setMapWidth(String(mapRes.width));
+        setMapHeight(String(mapRes.height));
+        setZones(mapRes.zones);
+        setMapBaselineJson(nextBaseline);
+      } else {
+        setHasExistingMap(false);
+        setMapTitle('Main Venue Floor');
+        setMapWidth('1000');
+        setMapHeight('600');
+        setZones([]);
+        setMapBaselineJson(
+          JSON.stringify({ title: 'Main Venue Floor', width: '1000', height: '600', zones: [] }),
+        );
+      }
+    },
+    [eventId],
+  );
+
+  const loadAll = useCallback(async (signal?: AbortSignal, silent = false) => {
     await Promise.resolve();
     if (signal?.aborted) return;
-    setLoading(true);
-    setError(null);
+    const skipSpinner = silent && hasLoadedRef.current;
+    if (!skipSpinner) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const showLoadError = (err: unknown) => {
-        if (!signal?.aborted) setError(getFriendlyErrorMessage(err));
+        if (!signal?.aborted && !skipSpinner) setError(getFriendlyErrorMessage(err));
         return null;
       };
       const [liveRes, qRes] = await Promise.all([
@@ -68,22 +137,18 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
       if (signal?.aborted) return;
       setLive(liveRes && typeof liveRes === 'object' && 'active_presence_count' in liveRes ? liveRes : null);
       setQuestions(Array.isArray(qRes?.data) ? qRes.data : []);
-      const mapRes = await getEventVenueMap(eventId, signal).catch(() => null);
-      if (!signal?.aborted && mapRes && Array.isArray(mapRes.zones)) {
-        setHasExistingMap(true);
-        setMapTitle(mapRes.title);
-        setMapWidth(String(mapRes.width));
-        setMapHeight(String(mapRes.height));
-        setZones(mapRes.zones);
+      if (!skipSpinner) {
+        await reloadVenueMap(signal);
       }
+      hasLoadedRef.current = true;
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
         setError(getFriendlyErrorMessage(err));
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && !skipSpinner) setLoading(false);
     }
-  }, [eventId, showTelemetry]);
+  }, [eventId, reloadVenueMap, showTelemetry]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,6 +159,27 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
     });
     return () => controller.abort();
   }, [loadAll]);
+
+  useEventStream({
+    module: 'realtime.live_qa',
+    topics: [`event:${eventId}:qa`, `event:${eventId}:live`],
+    enabled: Boolean(eventId),
+    onEvent: () => void loadLiveTelemetryAndQa(),
+    onResync: () => void loadLiveTelemetryAndQa(),
+  });
+
+  const {
+    hasRemoteUpdate: hasRemoteMapUpdate,
+    dismiss: dismissRemoteMapUpdate,
+    markSynced: markMapSynced,
+    syncNow: syncLatestMap,
+  } = useRealtimeDirtyNotice({
+    module: 'realtime.event_details',
+    topics: [`event:${eventId}:detail`],
+    enabled: Boolean(eventId),
+    isDirty: isMapDirty && !savingMap,
+    onCleanUpdate: () => void reloadVenueMap(),
+  });
 
   const handleModerate = async (
     questionId: string,
@@ -121,6 +207,15 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
       });
       setHasExistingMap(true);
       setZones(saved.zones);
+      setMapBaselineJson(
+        JSON.stringify({
+          title: saved.title,
+          width: String(saved.width),
+          height: String(saved.height),
+          zones: saved.zones,
+        }),
+      );
+      markMapSynced();
       setMapMessage('Venue map saved.');
     } catch (err) {
       setError(getFriendlyErrorMessage(err));
@@ -137,6 +232,10 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
       await deleteAdminEventVenueMap(eventId);
       setHasExistingMap(false);
       setZones([]);
+      setMapBaselineJson(
+        JSON.stringify({ title: mapTitle, width: mapWidth, height: mapHeight, zones: [] }),
+      );
+      markMapSynced();
       setMapMessage('Venue map removed.');
     } catch (err) {
       setError(getFriendlyErrorMessage(err));
@@ -158,6 +257,7 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
             <h2 className="section-title m-0 flex items-center gap-2">
               <Activity className="size-5" aria-hidden="true" />
               Live event telemetry
+              <LiveStatusBadge module="realtime.live_qa" showWhenPaused={false} />
             </h2>
             <Button size="sm" variant="outline" onClick={() => void loadAll()}>
               Refresh metrics
@@ -271,6 +371,13 @@ export function AdminEventLiveOpsTab({ eventId, showTelemetry = true }: { eventI
           ) : null}
         </div>
         {mapMessage ? <Alert tone="success" className="mb-3">{mapMessage}</Alert> : null}
+        <RemoteUpdateNotice
+          visible={hasRemoteMapUpdate}
+          className="mb-3"
+          message="Event or venue map details were updated elsewhere. Your unsaved layout edits were preserved."
+          onSyncLatest={() => syncLatestMap(() => reloadVenueMap())}
+          onDismiss={dismissRemoteMapUpdate}
+        />
         <form className="form-stack" onSubmit={handleSaveMap} noValidate>
           <div className="grid grid-cols-1 ui-gap-3 sm:grid-cols-3">
             <TextInput

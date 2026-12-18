@@ -37,6 +37,7 @@ use crate::{
     services::{
         begin_locking_tx,
         event_staff::{ensure_organizer_or_admin_candidate, lock_event_staff_role_in_tx},
+        realtime::{self, EventAudience, RealtimeModule},
     },
     views::{
         common::rfc3339,
@@ -470,6 +471,13 @@ pub async fn create_prep_template(
 
     let detail = load_template_detail(&tx, created).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:prep_templates",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(detail)
 }
 
@@ -531,6 +539,13 @@ pub async fn update_prep_template(
 
     let detail = load_template_detail(&tx, updated).await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:prep_templates",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(detail)
 }
 
@@ -581,6 +596,15 @@ pub async fn set_prep_template_archived(
 
     let detail = load_template_detail(&tx, final_row).await?;
     tx.commit().await?;
+    if changed {
+        realtime::publish(
+            ctx,
+            RealtimeModule::AdminDashboard,
+            "admin:prep_templates",
+            EventAudience::AdminOnly,
+        );
+        realtime::notify_audit_logged(ctx);
+    }
     Ok(detail)
 }
 
@@ -970,6 +994,17 @@ pub async fn apply_prep_template(
 
     let response = hydrate_event_prep_checklist(&tx, &event, now).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        event.pid,
+        format!("event:{}:prep", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(response)
 }
 
@@ -1057,6 +1092,17 @@ pub async fn create_prep_task(
         .pop()
         .ok_or_else(|| AppError::Internal("created prep task hydration missing".into()))?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        event.pid,
+        format!("event:{}:prep", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1182,6 +1228,17 @@ pub async fn update_prep_task(
         .pop()
         .ok_or_else(|| AppError::Internal("updated prep task hydration missing".into()))?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        event.pid,
+        format!("event:{}:prep", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1251,6 +1308,17 @@ pub async fn reorder_prep_tasks(
 
     let response = hydrate_event_prep_checklist(&tx, &event, now).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        event.pid,
+        format!("event:{}:prep", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(response)
 }
 
@@ -1292,5 +1360,16 @@ pub async fn delete_prep_task(
     .await?;
 
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        event.pid,
+        format!("event:{}:prep", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(())
 }

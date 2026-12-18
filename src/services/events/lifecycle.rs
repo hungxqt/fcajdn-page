@@ -1,5 +1,7 @@
 //! Event write-side lifecycle transitions, lock guards, capacity adjustments, cloning, and deletions.
 
+use std::{sync::Arc, time::Duration};
+
 use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::{
@@ -10,7 +12,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, Actor, Role},
+    authz::{policies, Actor, EventStaffRole, Role},
     errors::AppError,
     models::{
         _entities::users,
@@ -21,9 +23,31 @@ use crate::{
         },
         speaker_submissions,
     },
-    services::{begin_locking_tx, outbox, submission_files},
+    services::{
+        analytics::CommunityImpactCache,
+        begin_locking_tx, outbox,
+        realtime::{self, EventAudience, RealtimeModule},
+        submission_files,
+    },
     settings::AppSettings,
 };
+
+fn event_audience_for_status(event_pid: Uuid, status: EventStatus) -> EventAudience {
+    if status == EventStatus::Draft {
+        EventAudience::EventStaff {
+            event_pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    }
+}
+
+async fn invalidate_community_impact(ctx: &AppContext) {
+    if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+        cache.invalidate().await;
+    }
+}
 
 use super::{
     parse_pid,
@@ -153,6 +177,12 @@ pub async fn clone_event(
         .await?;
     }
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:events",
+        EventAudience::AdminOnly,
+    );
     tracing::info!(
         source_event_pid = %guarded.event.pid,
         cloned_event_pid = %cloned.pid,
@@ -294,6 +324,12 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     .insert(&tx)
     .await?;
     tx.commit().await?;
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:events",
+        EventAudience::AdminOnly,
+    );
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event created");
     Ok(event)
 }
@@ -584,6 +620,9 @@ pub async fn update(
     if let Some(networking_directory_enabled) = patch.networking_directory_enabled {
         am.networking_directory_enabled = Set(networking_directory_enabled);
     }
+    if let Some(live_engagement_enabled) = patch.live_engagement_enabled {
+        am.live_engagement_enabled = Set(live_engagement_enabled);
+    }
     am.rsvp_reconfirmation_enabled = Set(new_reconf_enabled);
     am.rsvp_reconfirmation_lead_hours = Set(new_reconf_lead_hours);
     am.rsvp_reconfirmation_auto_release_enabled = Set(new_reconf_auto_release);
@@ -620,6 +659,39 @@ pub async fn update(
     tx.commit().await?;
     if let Some(id) = schedule_changed_outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
+    }
+    let updated_status = event.status_enum().unwrap_or(EventStatus::Draft);
+    let audience = event_audience_for_status(event.pid, updated_status);
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:events",
+        EventAudience::AdminOnly,
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:detail", event.pid),
+        audience.clone(),
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:schedule", event.pid),
+        audience,
+    );
+    if updated_status != EventStatus::Draft {
+        realtime::publish(
+            ctx,
+            RealtimeModule::PublicEvents,
+            "public:events",
+            EventAudience::Public,
+        );
+    }
+    if was_published && reconf_policy_changed {
+        realtime::notify_audit_logged(ctx);
     }
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event updated");
     Ok(event)
@@ -658,6 +730,37 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
     };
     AdminAuditModel::record_in_tx(&tx, actor.id, event_pid, audit_payload).await?;
     tx.commit().await?;
+
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:events",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(ctx);
+    if previous_status != EventStatus::Draft {
+        invalidate_community_impact(ctx).await;
+        realtime::publish(
+            ctx,
+            RealtimeModule::PublicEvents,
+            "public:events",
+            EventAudience::Public,
+        );
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::EventDetails,
+            event_pid,
+            format!("event:{event_pid}:detail"),
+            EventAudience::Public,
+        );
+        realtime::publish_throttled(
+            ctx,
+            RealtimeModule::Community,
+            "community:impact",
+            EventAudience::Public,
+            Duration::from_secs(5),
+        );
+    }
 
     submission_files::purge_deleted_event_objects(ctx, &orphaned_files).await;
     crate::services::event_photos::purge_deleted_event_photo_objects(ctx, &orphaned_photo_keys)
@@ -773,6 +876,34 @@ RETURNING id",
         .map(|row| row.try_get::<i64>("", "id"))
         .transpose()?;
     tx.commit().await?;
+    invalidate_community_impact(ctx).await;
+    realtime::publish(
+        ctx,
+        RealtimeModule::PublicEvents,
+        "public:events",
+        EventAudience::Public,
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:detail", event.pid),
+        EventAudience::Public,
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:events",
+        EventAudience::AdminOnly,
+    );
+    realtime::publish_throttled(
+        ctx,
+        RealtimeModule::Community,
+        "community:impact",
+        EventAudience::Public,
+        Duration::from_secs(5),
+    );
+    realtime::notify_audit_logged(ctx);
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event published");
     Ok((event, outbox_id))
 }
@@ -819,6 +950,34 @@ pub async fn cancel(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    invalidate_community_impact(ctx).await;
+    realtime::publish(
+        ctx,
+        RealtimeModule::PublicEvents,
+        "public:events",
+        EventAudience::Public,
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        event.pid,
+        format!("event:{}:detail", event.pid),
+        EventAudience::Public,
+    );
+    realtime::publish(
+        ctx,
+        RealtimeModule::AdminDashboard,
+        "admin:events",
+        EventAudience::AdminOnly,
+    );
+    realtime::publish_throttled(
+        ctx,
+        RealtimeModule::Community,
+        "community:impact",
+        EventAudience::Public,
+        Duration::from_secs(5),
+    );
+    realtime::notify_audit_logged(ctx);
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event cancelled");
     Ok(event)
 }
@@ -906,6 +1065,31 @@ pub async fn update_recap(
         .await?;
     tx.commit().await?;
 
+    let recap_status = updated.status_enum().unwrap_or(EventStatus::Completed);
+    let audience = event_audience_for_status(updated.pid, recap_status);
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        updated.pid,
+        format!("event:{}:detail", updated.pid),
+        audience.clone(),
+    );
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventResources,
+        updated.pid,
+        format!("event:{}:resources", updated.pid),
+        audience,
+    );
+    if recap_status != EventStatus::Draft {
+        realtime::publish(
+            ctx,
+            RealtimeModule::EventResources,
+            "public:resources",
+            EventAudience::Public,
+        );
+    }
+
     tracing::info!(
         event_pid = %updated.pid,
         actor_pid = %actor.pid,
@@ -985,6 +1169,14 @@ pub async fn put_intake_questions(
         crate::models::event_intake_questions::Model::replace_for_event_in_tx(&tx, &g.event, items)
             .await?;
     tx.commit().await?;
+
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::EventDetails,
+        g.event.pid,
+        format!("event:{}:detail", g.event.pid),
+        event_audience_for_status(g.event.pid, g.status),
+    );
 
     tracing::info!(
         event_pid = %g.event.pid,

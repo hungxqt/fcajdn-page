@@ -1,5 +1,6 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { CheckCircle2, Clock, ExternalLink } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Badge, Card } from '../ui/Card';
 import { Checkbox } from '../ui/Checkbox';
@@ -67,25 +68,41 @@ export function AttendeeLabChecklistCard({
   const progressId = `${baseId}-progress`;
   const titleId = 'lab-checklist-title';
 
+  const loadChecklist = useCallback(
+    (signal?: AbortSignal, silent = false) => {
+      if (!eventId) return;
+      getEventLabChecklist(eventId, signal)
+        .then((res) => {
+          if (signal?.aborted) return;
+          if (!res || !Array.isArray(res.items) || res.total_items <= 0) {
+            setChecklist(null);
+            return;
+          }
+          setChecklist(res);
+        })
+        .catch(() => {
+          if (!signal?.aborted && !silent) {
+            setChecklist(null);
+          }
+        });
+    },
+    [eventId],
+  );
+
   useEffect(() => {
     if (!eventId) return undefined;
     const controller = new AbortController();
-    getEventLabChecklist(eventId, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        if (!res || !Array.isArray(res.items) || res.total_items <= 0) {
-          setChecklist(null);
-          return;
-        }
-        setChecklist(res);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setChecklist(null);
-        }
-      });
+    loadChecklist(controller.signal, false);
     return () => controller.abort();
-  }, [eventId]);
+  }, [eventId, loadChecklist]);
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: [`event:${eventId}:lab`],
+    enabled: Boolean(eventId),
+    onEvent: () => loadChecklist(undefined, true),
+    onResync: () => loadChecklist(undefined, true),
+  });
 
   useEffect(() => {
     if (scrollOnHash && checklist && checklist.total_items > 0) {

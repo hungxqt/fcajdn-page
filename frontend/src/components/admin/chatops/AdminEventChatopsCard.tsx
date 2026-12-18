@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Webhook } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useEventStream } from '../../../hooks/useEventStream';
 import { chatopsProviderLabel, listChatopsEndpoints } from '../../../lib/chatopsApi';
 import type { ChatopsEndpointView, EventView } from '../../../types/api';
 import { Badge, Card } from '../../ui/Card';
@@ -13,19 +14,33 @@ import { StatusPill } from '../../ui/StatusPill';
 export function AdminEventChatopsCard({ event }: { event: EventView }) {
   const [endpoints, setEndpoints] = useState<ChatopsEndpointView[] | null>(null);
 
+  const loadEndpoints = useCallback(
+    (signal?: AbortSignal) => {
+      listChatopsEndpoints({ event_id: event.id }, signal)
+        .then((res) => {
+          if (!signal?.aborted && Array.isArray(res?.endpoints)) {
+            setEndpoints(res.endpoints);
+          }
+        })
+        .catch(() => {
+          // Non-blocking secondary summary card on event detail.
+        });
+    },
+    [event.id],
+  );
+
   useEffect(() => {
     const controller = new AbortController();
-    listChatopsEndpoints({ event_id: event.id }, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted && Array.isArray(res?.endpoints)) {
-          setEndpoints(res.endpoints);
-        }
-      })
-      .catch(() => {
-        // Non-blocking secondary summary card on event detail.
-      });
+    loadEndpoints(controller.signal);
     return () => controller.abort();
-  }, [event.id]);
+  }, [loadEndpoints]);
+
+  useEventStream({
+    module: 'realtime.admin_dashboard',
+    topics: ['admin:chatops'],
+    onEvent: () => loadEndpoints(),
+    onResync: () => loadEndpoints(),
+  });
 
   const manageUrl = `/admin/chatops?event_id=${encodeURIComponent(event.id)}`;
 

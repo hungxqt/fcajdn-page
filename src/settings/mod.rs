@@ -10,6 +10,7 @@ mod notifications;
 mod oauth;
 mod participation;
 mod production_guard;
+mod realtime;
 mod storage_assets;
 
 use std::sync::Arc;
@@ -56,6 +57,7 @@ pub use participation::{
     REGISTRATION_MAX_BATCH_REVIEW_LIMIT, STALE_PENDING_HOURS_MAX, STALE_PENDING_HOURS_MIN,
 };
 pub use production_guard::{enforce_production, production_findings, production_storage_findings};
+pub use realtime::RealtimeSettings;
 pub use storage_assets::{
     AvatarsSettings, EventBannersSettings, EventPhotosSettings, SponsorLogosSettings,
     SubmissionFilesSettings, AVATAR_DECODE_MEMORY_CAP, AVATAR_MAX_BODY_BYTES_CAP,
@@ -122,6 +124,8 @@ pub struct AppSettings {
     pub chatops: ChatopsSettings,
     #[serde(default)]
     pub community_impact: CommunityImpactSettings,
+    #[serde(default)]
+    pub realtime: RealtimeSettings,
 }
 
 const fn default_calendar_cache_ttl_seconds() -> u64 {
@@ -676,6 +680,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .community_impact
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .realtime
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)

@@ -1,6 +1,14 @@
+use std::{sync::Arc, time::Duration};
+
 use loco_rs::prelude::*;
 
-use crate::models::events;
+use crate::{
+    models::events,
+    services::{
+        analytics::CommunityImpactCache,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
+};
 
 /// Scheduler job (design 10.1): `published` events whose `ends_at` has passed become
 /// `completed`. Idempotent; safe to run concurrently with itself.
@@ -22,6 +30,39 @@ cargo loco task complete_past_events"
         let outcome = events::Model::complete_past_with_outbox(&app_context.db).await?;
         for outbox_id in &outcome.outbox_event_ids {
             crate::services::outbox::enqueue_after_commit(app_context, *outbox_id).await;
+        }
+        if !outcome.completed_event_pids.is_empty() {
+            if let Some(cache) = app_context.shared_store.get::<Arc<CommunityImpactCache>>() {
+                cache.invalidate().await;
+            }
+            realtime::publish(
+                app_context,
+                RealtimeModule::PublicEvents,
+                "public:events",
+                EventAudience::Public,
+            );
+            realtime::publish(
+                app_context,
+                RealtimeModule::AdminDashboard,
+                "admin:events",
+                EventAudience::AdminOnly,
+            );
+            realtime::publish_throttled(
+                app_context,
+                RealtimeModule::Community,
+                "community:impact",
+                EventAudience::Public,
+                Duration::from_secs(5),
+            );
+            for &event_pid in &outcome.completed_event_pids {
+                realtime::publish_event_scoped(
+                    app_context,
+                    RealtimeModule::EventDetails,
+                    event_pid,
+                    format!("event:{event_pid}:detail"),
+                    EventAudience::Public,
+                );
+            }
         }
         tracing::info!(
             task = "complete_past_events",

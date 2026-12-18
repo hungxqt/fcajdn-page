@@ -1,4 +1,4 @@
-/* Wave 5 CSP-safe platform styles: View Transitions, Scroll-Driven Parallax,
+/* Wave 5 CSP-safe platform styles: View Transitions,
  * content-visibility: auto, native <dialog> scroll containment, Web Components,
  * interactive SVG venue map & responsive accessible data tables.
  * Zero inline styles required. */
@@ -23,51 +23,13 @@ dialog::backdrop {
   }
 }
 
-/* 3. Scroll-driven parallax event hero header (with strict @supports gate) */
-.wave5-parallax-wrapper {
-  overflow: clip;
-}
-
-.wave5-parallax-layer {
-  will-change: transform;
-}
-
-@keyframes wave5-hero-parallax {
-  from {
-    transform: translateY(-16px) scale(1.03);
-  }
-  to {
-    transform: translateY(16px) scale(1.03);
-  }
-}
-
-@supports ((animation-timeline: view()) and (animation-range: entry)) {
-  .wave5-parallax-wrapper {
-    view-timeline: --wave5-hero-tl block;
-  }
-
-  .wave5-parallax-layer {
-    animation: wave5-hero-parallax linear both;
-    animation-timeline: --wave5-hero-tl;
-    animation-range: entry 0% exit 100%;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wave5-parallax-layer {
-    animation: none !important;
-    transform: none !important;
-    will-change: auto;
-  }
-}
-
-/* 4. Offscreen rendering deferral (items outside initial above-the-fold viewport) */
+/* 3. Offscreen rendering deferral (items outside initial above-the-fold viewport) */
 .wave5-deferred-card {
   content-visibility: auto;
   contain-intrinsic-size: auto none auto 220px;
 }
 
-/* 5. Custom elements host layout & fail-open :not(:defined) guard */
+/* 4. Custom elements host layout & fail-open :not(:defined) guard */
 ui-card:not(:defined),
 ui-toggle:not(:defined),
 ui-form-control:not(:defined) {
@@ -172,7 +134,7 @@ ui-form-control[hidden] {
   display: none;
 }
 
-/* 6. Interactive structured SVG venue map tokens (CSP safe, zero inline styles) */
+/* 5. Interactive structured SVG venue map tokens (CSP safe, zero inline styles) */
 .venue-map-svg {
   display: block;
   width: 100%;
@@ -233,7 +195,7 @@ ui-form-control[hidden] {
   font-size: 11px;
 }
 
-/* 7. Responsive accessible tables */
+/* 6. Responsive accessible tables */
 .wave5-table-wrapper {
   overflow: auto;
   max-inline-size: 100%;

@@ -5,6 +5,8 @@
 //! `409 confirmation_required` until the client repeats it with `confirm_over_limit = true`.
 //! Rejection stores the internal note, notifies the applicant immediately, and promotes nobody.
 
+use std::sync::Arc;
+
 use chrono::Utc;
 use loco_rs::app::AppContext;
 use sea_orm::{
@@ -24,9 +26,10 @@ use crate::{
         events::{self, capacity_warnings, EventStatus},
     },
     services::{
+        analytics::CommunityImpactCache,
         begin_locking_tx, event_staff,
         moderation::{self, ModerationAction, ModerationDomain},
-        outbox,
+        outbox, realtime,
     },
     settings::{AppSettings, RegistrationSettings},
 };
@@ -364,6 +367,16 @@ pub async fn approve_confirmed(
         outbox::enqueue_after_commit(ctx, id).await;
     }
     if outcome.transitioned {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+        realtime::notify_registration_changed(
+            ctx,
+            outcome.event.pid,
+            &[outcome.applicant.id],
+            true,
+            true,
+        );
         if let Err(err) =
             crate::services::chatops::triggers::on_capacity_updated(ctx, &outcome.event).await
         {
@@ -431,11 +444,43 @@ pub async fn reject_in_tx_with_outbox_and_request_id(
     review_note: &str,
     request_id: Option<String>,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
+    reject_in_tx_with_outbox_inner(
+        tx,
+        admin,
+        settings,
+        registration_pid,
+        review_note,
+        None,
+        request_id,
+    )
+    .await
+}
+
+async fn reject_in_tx_with_outbox_inner(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    registration_pid: &str,
+    review_note: &str,
+    expected_status: Option<&str>,
+    request_id: Option<String>,
+) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
     event_staff::ensure_organizer_or_admin_candidate(tx, admin).await?;
     let cleaned_note = normalize_required_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
 
     let mut ctx = lock_application_for_review(tx, admin, pid).await?;
+
+    if expected_status
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_some_and(|expected| ctx.part.status != expected)
+    {
+        return Err(AppError::InvalidStateTransition {
+            from: ctx.part.status,
+            to: "rejected".to_string(),
+        });
+    }
 
     // Idempotent 200 if already rejected (preserve original review_note and decision metadata)
     if ctx.part.status == RegistrationStatus::Rejected.as_str() {
@@ -582,18 +627,39 @@ pub async fn reject_with_request_id(
     review_note: &str,
     request_id: Option<String>,
 ) -> Result<AttendeeReviewOutcome, AppError> {
+    reject_with_expected_status_and_request_id(
+        ctx,
+        admin,
+        registration_pid,
+        review_note,
+        None,
+        request_id,
+    )
+    .await
+}
+
+/// [`reject_with_request_id`] enforcing an optional expected participation status inside the transaction.
+pub async fn reject_with_expected_status_and_request_id(
+    ctx: &AppContext,
+    admin: &Actor,
+    registration_pid: &str,
+    review_note: &str,
+    expected_status: Option<&str>,
+    request_id: Option<String>,
+) -> Result<AttendeeReviewOutcome, AppError> {
     event_staff::ensure_organizer_or_admin_candidate(&ctx.db, admin).await?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_required_review_note(review_note, &settings.registration)?;
     let _ = parse_pid(registration_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (outcome, outbox_id) = reject_in_tx_with_outbox_and_request_id(
+    let (outcome, outbox_id) = reject_in_tx_with_outbox_inner(
         &tx,
         admin,
         &settings.registration,
         registration_pid,
         &cleaned_note,
+        expected_status,
         request_id,
     )
     .await?;
@@ -602,6 +668,14 @@ pub async fn reject_with_request_id(
         outbox::enqueue_after_commit(ctx, id).await;
     }
     if outcome.transitioned {
+        realtime::notify_registration_changed(
+            ctx,
+            outcome.event.pid,
+            &[outcome.applicant.id],
+            false,
+            false,
+        );
+        realtime::notify_audit_logged(ctx);
         if let Err(err) =
             crate::services::chatops::triggers::on_capacity_updated(ctx, &outcome.event).await
         {
@@ -1360,6 +1434,43 @@ pub async fn batch_review_with_request_id(
 
     for outbox_id in outbox_ids {
         outbox::enqueue_after_commit(ctx, outbox_id).await;
+    }
+    if outcome.approved_count > 0 || outcome.rejected_count > 0 {
+        if outcome.approved_count > 0 {
+            if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+                cache.invalidate().await;
+            }
+        }
+        let changed_pids: Vec<Uuid> = outcome
+            .items
+            .iter()
+            .filter(|i| matches!(i.outcome, "approved" | "rejected"))
+            .map(|i| i.id)
+            .collect();
+        let mut affected_user_ids: Vec<i64> = if changed_pids.is_empty() {
+            Vec::new()
+        } else {
+            event_participations::Entity::find()
+                .filter(event_participations::Column::Pid.is_in(changed_pids))
+                .all(&ctx.db)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| p.user_id)
+                .collect()
+        };
+        affected_user_ids.sort_unstable();
+        affected_user_ids.dedup();
+        realtime::notify_registration_changed(
+            ctx,
+            outcome.event_pid,
+            &affected_user_ids,
+            outcome.approved_count > 0,
+            outcome.approved_count > 0,
+        );
+        if outcome.rejected_count > 0 {
+            realtime::notify_audit_logged(ctx);
+        }
     }
     if outcome.approved_count > 0 {
         match events::Model::find_by_pid(&ctx.db, outcome.event_pid).await {

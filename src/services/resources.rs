@@ -49,7 +49,10 @@ use crate::{
         events::EventStatus,
         resource_access_counters, tags,
     },
-    services::{begin_locking_tx, event_staff},
+    services::{
+        begin_locking_tx, event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
 };
 
 pub const MAX_PUBLIC_RESOURCE_PAGE_SIZE: u64 = 50;
@@ -1140,7 +1143,7 @@ async fn federated_target_exists_publicly<C: ConnectionTrait>(
     Ok(row.is_some_and(|r| r.found))
 }
 
-/// Atomically increment click/access counter for a publicly visible resource (`POST /track`).
+/// Atomically increment click/access counter for a publicly visible resource (`POST /open`).
 ///
 /// # Errors
 /// Returns `404 resource_not_found` if target is missing or not publicly visible.
@@ -1212,6 +1215,12 @@ pub async fn submit_resource_report(
 
     tx.commit().await?;
     invalidate_facets_cache(ctx).await;
+    realtime::publish(
+        ctx,
+        RealtimeModule::EventResources,
+        "public:resources",
+        EventAudience::Public,
+    );
 
     tracing::info!(
         report_pid = %report.pid,
@@ -1518,6 +1527,22 @@ pub async fn create_curated_resource(
 
     tx.commit().await?;
     invalidate_facets_cache(ctx).await;
+    realtime::publish(
+        ctx,
+        RealtimeModule::EventResources,
+        "public:resources",
+        EventAudience::Public,
+    );
+    if let Some(ev_pid) = input.event_id {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::EventResources,
+            ev_pid,
+            format!("event:{ev_pid}:resources"),
+            EventAudience::Public,
+        );
+    }
+    realtime::notify_audit_logged(ctx);
 
     let mut hydrated = hydrate_curated_items(&ctx.db, vec![created]).await?;
     hydrated
@@ -1662,6 +1687,22 @@ pub async fn update_curated_resource(
     AuditModel::record_in_tx(&tx, actor.id, updated.pid, payload).await?;
     tx.commit().await?;
     invalidate_facets_cache(ctx).await;
+    realtime::publish(
+        ctx,
+        RealtimeModule::EventResources,
+        "public:resources",
+        EventAudience::Public,
+    );
+    if let Some(ev_pid) = audit_event_pid {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::EventResources,
+            ev_pid,
+            format!("event:{ev_pid}:resources"),
+            EventAudience::Public,
+        );
+    }
+    realtime::notify_audit_logged(ctx);
 
     let mut hydrated = hydrate_curated_items(&ctx.db, vec![updated]).await?;
     hydrated
@@ -1928,6 +1969,13 @@ pub async fn resolve_resource_report(
 
     tx.commit().await?;
     invalidate_facets_cache(ctx).await;
+    realtime::publish(
+        ctx,
+        RealtimeModule::EventResources,
+        "public:resources",
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
 
     query_hydrated_reports(
         &ctx.db,

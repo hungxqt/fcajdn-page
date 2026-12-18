@@ -1,4 +1,6 @@
-//! Admin system settings endpoints (API-62, API-63; design v1.6, 8.20).
+//! Admin system settings endpoints (API-62, API-63; design v1.6, 8.20; realtime flags).
+
+use std::collections::BTreeMap;
 
 use loco_rs::prelude::{
     debug_handler, format, get, patch, AppContext, Response, Result, Routes, State,
@@ -11,8 +13,15 @@ use crate::{
         current_user::RequireAdmin,
         valid_json::{present, ValidJson},
     },
-    services::email_ownership_policies::{self, PolicyPatch},
-    views::admin::AdminEmailOwnershipSettingsView,
+    services::{
+        email_ownership_policies::{self, PolicyPatch},
+        realtime::{
+            self,
+            config::{self as realtime_config, RealtimeFlagsPatch},
+            types::{EventAudience, RealtimeModule},
+        },
+    },
+    views::{admin::AdminEmailOwnershipSettingsView, realtime::AdminRealtimeSettingsView},
 };
 
 #[derive(Debug, Deserialize, Validate)]
@@ -24,6 +33,15 @@ pub struct UpdateEmailOwnershipSettingsParams {
     pub require_email_ownership_for_event_emails: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     pub require_mfa_for_admins: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateRealtimeSettingsParams {
+    #[serde(default, deserialize_with = "present")]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub modules: Option<BTreeMap<String, bool>>,
 }
 
 /// `GET /api/v1/admin/settings/email-ownership` (API-62).
@@ -59,9 +77,50 @@ async fn patch_email_ownership(
         },
     )
     .await?;
+    realtime::publish(
+        &ctx,
+        RealtimeModule::AuditLogs,
+        "admin:settings",
+        EventAudience::AdminOnly,
+    );
+    realtime::notify_audit_logged(&ctx);
     format::render()
         .header("Cache-Control", "no-store")
         .json(AdminEmailOwnershipSettingsView::from_snapshot(&snapshot))
+}
+
+/// `GET /api/v1/admin/settings/realtime`.
+#[debug_handler]
+async fn get_realtime(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+) -> Result<Response> {
+    let snapshot = realtime_config::get_admin_settings(&ctx, &admin.actor, &admin.user).await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(AdminRealtimeSettingsView::from_snapshot(&snapshot))
+}
+
+/// `PATCH /api/v1/admin/settings/realtime`.
+#[debug_handler]
+async fn patch_realtime(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    ValidJson(params): ValidJson<UpdateRealtimeSettingsParams>,
+) -> Result<Response> {
+    let snapshot = realtime_config::update_admin_settings(
+        &ctx,
+        &admin.actor,
+        admin.user.token_version,
+        RealtimeFlagsPatch {
+            enabled: params.enabled,
+            modules: params.modules,
+        },
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(AdminRealtimeSettingsView::from_snapshot(&snapshot))
 }
 
 pub fn routes() -> Routes {
@@ -69,4 +128,6 @@ pub fn routes() -> Routes {
         .prefix("/api/v1/admin/settings")
         .add("/email-ownership", get(get_email_ownership))
         .add("/email-ownership", patch(patch_email_ownership))
+        .add("/realtime", get(get_realtime))
+        .add("/realtime", patch(patch_realtime))
 }

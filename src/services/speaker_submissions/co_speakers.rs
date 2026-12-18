@@ -27,7 +27,10 @@ use crate::{
             STATUS_ACCEPTED, STATUS_DECLINED, STATUS_PENDING, STATUS_REVOKED,
         },
     },
-    services::{begin_locking_tx, outbox},
+    services::{
+        begin_locking_tx, outbox,
+        realtime::{self, ControlSignal},
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -297,6 +300,9 @@ pub async fn invite(
         });
     }
 
+    let event_pid = event.pid;
+    let part_user_id = part.user_id;
+    let invitee_id = invitee.id;
     let now = Utc::now().fixed_offset();
     let active = co_model::ActiveModel {
         pid: Set(Uuid::new_v4()),
@@ -319,6 +325,7 @@ pub async fn invite(
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
+    realtime::notify_submission_changed(ctx, event_pid, &[part_user_id, invitee_id], false, false);
 
     Ok(SubmissionCoSpeakerRow {
         invite: inserted,
@@ -436,6 +443,16 @@ pub async fn revoke(
     }
 
     tx.commit().await?;
+    realtime::notify_submission_changed(
+        ctx,
+        event.pid,
+        &[part_pre.user_id, invite_pre.user_id],
+        was_accepted,
+        false,
+    );
+    if was_accepted {
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(invite_pre.user_id));
+    }
     Ok(())
 }
 
@@ -564,6 +581,9 @@ pub async fn accept(
         });
     }
 
+    let event_pid = event.pid;
+    let primary_user_id = primary_part.user_id;
+    let is_approved = primary_part.status == "approved";
     let now = Utc::now().fixed_offset();
     let mut am = invite.into_active_model();
     am.status = Set(STATUS_ACCEPTED.to_string());
@@ -583,6 +603,16 @@ pub async fn accept(
     }
 
     tx.commit().await?;
+    realtime::notify_submission_changed(
+        ctx,
+        event_pid,
+        &[primary_user_id, actor.id],
+        is_approved,
+        false,
+    );
+    if is_approved {
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(actor.id));
+    }
     find_hydrated_mine(&ctx.db, actor.id, invite_pid).await
 }
 
@@ -640,6 +670,17 @@ pub async fn decline(
     let was_accepted = invite.status == STATUS_ACCEPTED;
     let now = Utc::now().fixed_offset();
     let sub_id = invite.submission_id;
+    let primary_user_id = if let Some(sub_row) = speaker_submissions::Entity::find_by_id(sub_id)
+        .one(&tx)
+        .await?
+    {
+        event_participations::Entity::find_by_id(sub_row.participation_id)
+            .one(&tx)
+            .await?
+            .map(|p| p.user_id)
+    } else {
+        None
+    };
     let mut am = invite.into_active_model();
     am.status = Set(STATUS_DECLINED.to_string());
     am.responded_at = Set(Some(now));
@@ -667,6 +708,16 @@ pub async fn decline(
     }
 
     tx.commit().await?;
+    let mut notify_users = vec![actor.id];
+    if let Some(uid) = primary_user_id {
+        if uid != actor.id {
+            notify_users.push(uid);
+        }
+    }
+    realtime::notify_submission_changed(ctx, event.pid, &notify_users, was_accepted, false);
+    if was_accepted {
+        realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(actor.id));
+    }
     find_hydrated_mine(&ctx.db, actor.id, invite_pid).await
 }
 

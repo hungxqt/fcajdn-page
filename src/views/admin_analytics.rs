@@ -330,3 +330,51 @@ pub struct AdminLiveEventAnalyticsView {
     #[ts(type = "number")]
     pub unique_poll_voters_count: i64,
 }
+
+/// One event in an attendee comparison. Check-in coverage is independent of the selected basis.
+#[derive(Debug, Serialize, TS)]
+pub struct EventOverlapEvent {
+    pub id: Uuid,
+    pub title: String,
+    #[ts(type = "'published' | 'completed'")]
+    pub status: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub has_check_ins: bool,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct EventOverlapEvents {
+    pub a: EventOverlapEvent,
+    pub b: EventOverlapEvent,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct EventOverlapSummary {
+    #[ts(type = "number")]
+    pub a_total: u64,
+    #[ts(type = "number")]
+    pub b_total: u64,
+    #[ts(type = "number")]
+    pub both: u64,
+    #[ts(type = "number")]
+    pub a_only: u64,
+    #[ts(type = "number")]
+    pub b_only: u64,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct EventOverlapUser {
+    pub id: Uuid,
+    pub name: String,
+    pub masked_email: String,
+}
+
+/// Counts cover the whole comparison. Pagination applies only to the selected segment.
+#[derive(Debug, Serialize, TS)]
+pub struct EventOverlapResponse {
+    pub events: EventOverlapEvents,
+    pub summary: EventOverlapSummary,
+    pub data: Vec<EventOverlapUser>,
+    pub meta: super::common::PageMeta,
+}

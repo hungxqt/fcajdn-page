@@ -99,7 +99,7 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 37] = [
+const VIEW_KEYS: [&str; 38] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
@@ -113,6 +113,7 @@ const VIEW_KEYS: [&str; 37] = [
     "has_recording",
     "id",
     "intake_questions",
+    "live_engagement_enabled",
     "location",
     "max_speakers",
     "networking_directory_enabled",
@@ -336,7 +337,8 @@ async fn event_view_has_the_documented_shape() {
         assert_eq!(body["description"], "Description");
         assert_eq!(body["capacity"], 10);
         assert!(body["registered_count"].is_null());
-        assert!(body["seats_remaining"].is_null());
+        // Seats left are public while registration is open: capacity 10 minus 3 confirmed.
+        assert_eq!(body["seats_remaining"], 7);
         assert_eq!(body["timezone"], "Asia/Ho_Chi_Minh");
         assert_eq!(body["location"]["venue_name"], "Venue");
         assert!(body["location"]["venue_address"].is_null());
@@ -512,6 +514,7 @@ async fn public_list_items_are_summaries() {
                             | "recap_markdown"
                             | "recording_url"
                             | "intake_questions"
+                            | "live_engagement_enabled"
                             | "networking_directory_enabled"
                             | "qa_enabled"
                             | "qa_require_check_in"

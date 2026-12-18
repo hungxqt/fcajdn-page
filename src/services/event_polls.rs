@@ -43,7 +43,10 @@ use crate::{
         events::{self, EventStatus},
         users,
     },
-    services::{begin_locking_tx, event_staff},
+    services::{
+        begin_locking_tx, event_staff,
+        realtime::{self, EventAudience, RealtimeModule},
+    },
     views::{
         common::rfc3339,
         event_polls::{
@@ -473,6 +476,7 @@ pub fn compute_results_visible(
 fn build_public_poll_view(
     event_pid: Uuid,
     event_status: EventStatus,
+    live_window_open: bool,
     poll: &PollModel,
     options: &[OptionModel],
     option_counts: &HashMap<(i64, i64), i64>,
@@ -496,15 +500,20 @@ fn build_public_poll_view(
     }
     let has_voted = !my_selected_option_ids.is_empty();
     let results_visible = compute_results_visible(results_visibility, status, has_voted);
-    let (viewer_can_vote, viewer_ineligible_reason) = compute_viewer_vote_gate(
-        event_status,
-        status,
-        eligibility_mode,
-        poll.allow_vote_change,
-        is_revealed,
-        has_voted,
-        viewer,
-    );
+    let (viewer_can_vote, viewer_ineligible_reason) = if live_window_open {
+        compute_viewer_vote_gate(
+            event_status,
+            status,
+            eligibility_mode,
+            poll.allow_vote_change,
+            is_revealed,
+            has_voted,
+            viewer,
+        )
+    } else {
+        // Outside the live window `cast_vote` refuses every vote (`live_interaction_closed`).
+        (false, Some("poll_closed".to_string()))
+    };
 
     let option_views = options
         .iter()
@@ -711,6 +720,7 @@ async fn hydrate_single_public_poll<C: ConnectionTrait>(
     build_public_poll_view(
         event.pid,
         event.status_enum()?,
+        event.is_live_interaction_open(Utc::now()),
         poll,
         &options,
         &option_counts,
@@ -740,6 +750,7 @@ pub async fn list_public_polls(
     if event_status == EventStatus::Draft && !can_manage {
         return Err(AppError::NotFound);
     }
+    let live_window_open = event.is_live_interaction_open(Utc::now());
 
     let polls = PollModel::list_participant_visible_for_event(&ctx.db, event.id).await?;
     let poll_ids: Vec<i64> = polls.iter().map(|p| p.id).collect();
@@ -769,9 +780,15 @@ pub async fn list_public_polls(
             viewer_vote_version: viewer_subs.get(&p.id).map_or(0, |s| s.vote_version),
         })
         .collect();
+    // The live window changes who may vote, so it is part of the validator.
+    let etag_status = format!(
+        "{}:{}",
+        event.status,
+        if live_window_open { "live" } else { "closed" }
+    );
     let etag = compute_poll_list_etag(
         event.id,
-        &event.status,
+        &etag_status,
         viewer_flags.map_or(0, |v| v.user_id),
         viewer_flags.map_or(0, ViewerEligibilityFlags::to_etag_mask),
         can_manage,
@@ -810,6 +827,7 @@ pub async fn list_public_polls(
         poll_views.push(build_public_poll_view(
             event.pid,
             event_status,
+            live_window_open,
             poll,
             opts,
             &option_counts,
@@ -883,6 +901,8 @@ pub async fn cast_vote(
         EventStatus::Cancelled | EventStatus::Completed => return Err(AppError::PollNotOpen),
         EventStatus::Published => {}
     }
+    // Votes are a live interaction: an open poll accepts them from check-in until the end.
+    event.ensure_live_interaction_open(Utc::now())?;
 
     let locked_users = users::Model::find_by_ids_for_share(&tx, &[actor.id]).await?;
     let caller = locked_users
@@ -1048,6 +1068,16 @@ pub async fn cast_vote(
 
     tx.commit().await?;
 
+    if !idempotent_replay {
+        realtime::publish_event_scoped(
+            ctx,
+            RealtimeModule::LiveQa,
+            event.pid,
+            format!("event:{}:polls", event.pid),
+            EventAudience::Public,
+        );
+    }
+
     Ok((
         CastPollVoteResponseView {
             idempotent_replay,
@@ -1203,6 +1233,17 @@ pub async fn create_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, created_poll).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        },
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1386,8 +1427,25 @@ pub async fn update_poll(
     )
     .await?;
 
+    let is_draft_poll = updated_poll.status == PollStatus::Draft.as_str();
     let view = hydrate_single_admin_poll(&tx, &event, updated_poll).await?;
     tx.commit().await?;
+    let audience = if is_draft_poll {
+        EventAudience::EventStaff {
+            event_pid: event.pid,
+            min_role: EventStaffRole::CoOrganizer,
+        }
+    } else {
+        EventAudience::Public
+    };
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        audience,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1464,6 +1522,14 @@ pub async fn open_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1513,6 +1579,14 @@ pub async fn close_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1577,6 +1651,14 @@ pub async fn reveal_quiz_answer(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1625,6 +1707,14 @@ pub async fn archive_poll(
 
     let view = hydrate_single_admin_poll(&tx, &event, updated).await?;
     tx.commit().await?;
+    realtime::publish_event_scoped(
+        ctx,
+        RealtimeModule::LiveQa,
+        event.pid,
+        format!("event:{}:polls", event.pid),
+        EventAudience::Public,
+    );
+    realtime::notify_audit_logged(ctx);
     Ok(view)
 }
 
@@ -1823,6 +1913,7 @@ mod tests {
         let public_hidden = build_public_poll_view(
             Uuid::new_v4(),
             EventStatus::Published,
+            true,
             &unrevealed,
             &opts,
             &counts,
@@ -1843,6 +1934,7 @@ mod tests {
         let public_revealed = build_public_poll_view(
             Uuid::new_v4(),
             EventStatus::Published,
+            true,
             &revealed,
             &opts,
             &counts,
@@ -1875,6 +1967,7 @@ mod tests {
         let not_voted_view = build_public_poll_view(
             Uuid::new_v4(),
             EventStatus::Published,
+            true,
             &after_vote_poll,
             &opts,
             &counts,
@@ -1900,6 +1993,7 @@ mod tests {
         let voted_still_hidden = build_public_poll_view(
             Uuid::new_v4(),
             EventStatus::Published,
+            true,
             &after_close_poll,
             &opts,
             &counts,

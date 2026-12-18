@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, Calendar, Layers } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { CalendarSubscribeDialog } from '../../components/calendar/CalendarSubscribeDialog';
 import { DateGroupedEventList } from '../../components/events/DateGroupedEventList';
 import { Alert } from '../../components/ui/Alert';
@@ -26,31 +27,55 @@ export function SeriesDetailPage() {
   const [subscribedMsg, setSubscribedMsg] = useState<string | null>(null);
   const [subscribing, setSubscribing] = useState(false);
   const [subscribeDialogOpen, setSubscribeDialogOpen] = useState(false);
+  const detailRef = useRef(detail);
+  useEffect(() => {
+    detailRef.current = detail;
+  }, [detail]);
 
   useDocumentTitle(detail ? detail.title : 'Event series');
+
+  const loadSeriesDetail = useCallback(
+    (signal?: AbortSignal, silent = false) => {
+      if (!seriesId) return;
+      const skipSpinner = silent && detailRef.current !== null;
+      void Promise.resolve()
+        .then(() => {
+          if (signal?.aborted) return null;
+          if (!skipSpinner) setLoading(true);
+          return getPublicSeries(seriesId, signal);
+        })
+        .then((res) => {
+          if (res && !signal?.aborted) {
+            setDetail(res);
+            setError(null);
+          }
+        })
+        .catch((err) => {
+          if (!(err instanceof DOMException && err.name === 'AbortError') && !skipSpinner) {
+            setError(getFriendlyErrorMessage(err));
+          }
+        })
+        .finally(() => {
+          if (!signal?.aborted && !skipSpinner) setLoading(false);
+        });
+    },
+    [seriesId],
+  );
 
   useEffect(() => {
     if (!seriesId) return;
     const controller = new AbortController();
-    void Promise.resolve()
-      .then(() => {
-        if (controller.signal.aborted) return null;
-        setLoading(true);
-        return getPublicSeries(seriesId, controller.signal);
-      })
-      .then((res) => {
-        if (res && !controller.signal.aborted) setDetail(res);
-      })
-      .catch((err) => {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
-          setError(getFriendlyErrorMessage(err));
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+    loadSeriesDetail(controller.signal, false);
     return () => controller.abort();
-  }, [seriesId]);
+  }, [seriesId, loadSeriesDetail]);
+
+  useEventStream({
+    module: 'realtime.public_events',
+    topics: ['public:series', 'public:events'],
+    enabled: Boolean(seriesId),
+    onEvent: () => loadSeriesDetail(undefined, true),
+    onResync: () => loadSeriesDetail(undefined, true),
+  });
 
   if (loading) return <LoadingState label="Loading series..." />;
   if (error || !detail) {

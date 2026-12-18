@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { useEventStream } from '../../hooks/useEventStream';
 import { ReportResourceDialog } from '../../components/resources/ReportResourceDialog';
 import { ResourceCard } from '../../components/resources/ResourceCard';
 import { ResourceFilters } from '../../components/resources/ResourceFilters';
@@ -70,6 +71,7 @@ export function ResourceLibraryPage() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [reportTarget, setReportTarget] = useState<ResourceLibraryItemView | null>(null);
   const [reportNotice, setReportNotice] = useState<string | null>(null);
+  const hasLoadedRef = useRef(false);
 
   const updateParams = useCallback(
     (mutate: (next: URLSearchParams) => void) => {
@@ -90,9 +92,12 @@ export function ResourceLibraryPage() {
   }, []);
 
   const loadResources = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && hasLoadedRef.current;
+      if (!skipSpinner) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const res = await listPublicResources(
           {
@@ -113,17 +118,32 @@ export function ResourceLibraryPage() {
           if (res?.meta) {
             setMeta(res.meta);
           }
+          setError(null);
+          hasLoadedRef.current = true;
         }
       } catch (err) {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        if (!signal?.aborted && !skipSpinner) setLoading(false);
       }
     },
     [eventId, featuredOnly, kind, page, q, seriesId, sort, tag],
   );
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: ['public:resources'],
+    onEvent: () => {
+      void loadResources(undefined, true);
+      void loadFacets();
+    },
+    onResync: () => {
+      void loadResources(undefined, true);
+      void loadFacets();
+    },
+  });
 
   useEffect(() => {
     const controller = new AbortController();

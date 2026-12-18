@@ -5,7 +5,7 @@
 //! counters alone, a `registered` cancellation releases exactly one seat, and a masked rejection
 //! (applicant still sees `pending`, `rejection_notified_at IS NULL`) can be withdrawn silently.
 
-use std::str::FromStr;
+use std::{str::FromStr, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use loco_rs::app::AppContext;
@@ -20,7 +20,7 @@ use crate::{
         event_participations::{self, CancelledBy, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
-    services::begin_locking_tx,
+    services::{analytics::CommunityImpactCache, begin_locking_tx, realtime},
 };
 
 use super::validation::{not_open_reason, parse_pid};
@@ -266,6 +266,20 @@ pub async fn cancel_with_reason(
     let (registration, application, event, prev_status) =
         cancel_in_tx(&tx, actor, &owned, cleaned_reason).await?;
     tx.commit().await?;
+
+    let registered_released = prev_status == RegistrationStatus::Registered.as_str();
+    if registered_released {
+        if let Some(cache) = ctx.shared_store.get::<Arc<CommunityImpactCache>>() {
+            cache.invalidate().await;
+        }
+    }
+    realtime::notify_registration_changed(
+        ctx,
+        event.pid,
+        &[actor.id],
+        registered_released,
+        registered_released,
+    );
 
     if prev_status == RegistrationStatus::Registered.as_str() {
         if let Err(err) = crate::services::chatops::triggers::on_seat_released(ctx, event.id).await

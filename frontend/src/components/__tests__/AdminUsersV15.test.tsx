@@ -909,6 +909,15 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       if (url === '/api/v1/me') {
         return new Response(JSON.stringify(adminMe), { status: 200 });
       }
+      if (
+        url === '/api/v1/admin/users/user-det-1/attendance?outcome=all&page=1&page_size=20'
+        || url === '/api/v1/admin/users/user-det-1/registrations?page=1&page_size=20'
+      ) {
+        return Response.json({
+          data: [],
+          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
+        });
+      }
       if (url === '/api/v1/admin/users/user-det-1' && (!init?.method || init.method === 'GET')) {
         return new Response(JSON.stringify(baseDetail), { status: 200 });
       }
@@ -1009,6 +1018,15 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       const url = typeof input === 'string' ? input : input.toString();
       if (url === '/api/v1/me') {
         return new Response(JSON.stringify(adminMe), { status: 200 });
+      }
+      if (
+        url === '/api/v1/admin/users/user-legacy/attendance?outcome=all&page=1&page_size=20'
+        || url === '/api/v1/admin/users/user-legacy/registrations?page=1&page_size=20'
+      ) {
+        return Response.json({
+          data: [],
+          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
+        });
       }
       if (url === '/api/v1/admin/users/user-legacy') {
         return new Response(JSON.stringify(legacyDetail), { status: 200 });

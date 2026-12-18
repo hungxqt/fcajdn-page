@@ -256,8 +256,7 @@ describe('Wave 5 components & accessibility workflows', () => {
         <AuthProvider>
           <EventLiveInteractionSection
             eventId="ev-1"
-            eventStatus="published"
-            qaEnabled
+            availability={{ qa: 'live', polls: 'off', engagement: true }}
             qaRequireCheckIn={false}
             locationPathWithSearch="/events/ev-1"
           />
@@ -266,7 +265,7 @@ describe('Wave 5 components & accessibility workflows', () => {
     );
 
     expect(await screen.findByText('Will slides be shared right after the keynote?')).toBeInTheDocument();
-    expect(screen.getByText(/8 active here now/)).toBeInTheDocument();
+    expect(screen.getByText(/8 people here now/)).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Ask a question' }));
     const textbox = await screen.findByLabelText(/Ask the speakers or organizers/i);
@@ -283,7 +282,7 @@ describe('Wave 5 components & accessibility workflows', () => {
       screen.getByText('How does PG 17 logical replication behave on failover?'),
     ).toBeInTheDocument();
 
-    const upvoteBtn = screen.getByRole('button', { name: '3' });
+    const upvoteBtn = screen.getByRole('button', { name: 'Upvote question (3 votes)' });
     fireEvent.click(upvoteBtn);
     await waitFor(() => expect(upvoteBtn).toHaveAttribute('aria-pressed', 'true'));
     expect(upvoteBtn).toHaveTextContent('4');

@@ -46,7 +46,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     clearCsrfToken();
   });
 
-  it('renders "Add to calendar (.ics)" on published, completed, and cancelled EventDetailPage (hiding on draft), guards double clicks, and surfaces inline errors', async () => {
+  it('offers the .ics export as "Add to calendar" before the event and "Update your calendar" once cancelled (hidden on draft and completed), guards double clicks, and surfaces inline errors', async () => {
     let currentStatus: 'draft' | 'published' | 'completed' | 'cancelled' = 'draft';
     let icsCalls = 0;
     let resolveIcs!: (res: Response) => void;
@@ -93,10 +93,12 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Event draft')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Add to calendar \(\.ics\)/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /(Add to|Update your) calendar/i })).not.toBeInTheDocument();
     draftView.unmount();
 
-    // Completed & Cancelled events expose .ics export
+    // A finished event has nothing left to add to a calendar. A cancelled one keeps the export so an
+    // entry added earlier can be updated to "cancelled".
+    const calendarLabel = { completed: null, cancelled: /Update your calendar \(downloads an \.ics file\)/i } as const;
     for (const st of ['completed', 'cancelled'] as const) {
       currentStatus = st;
       const view = render(
@@ -109,7 +111,9 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
         </MemoryRouter>,
       );
       expect(await screen.findByRole('heading', { level: 1, name: `Event ${st}` })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Add to calendar \(\.ics\)/i })).toBeInTheDocument();
+      const label = calendarLabel[st];
+      if (label) expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+      else expect(screen.queryByRole('button', { name: /(Add to|Update your) calendar/i })).not.toBeInTheDocument();
       view.unmount();
     }
 
@@ -125,7 +129,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       </MemoryRouter>,
     );
 
-    const icsBtn = await screen.findByRole('button', { name: /Add to calendar \(\.ics\)/i });
+    const icsBtn = await screen.findByRole('button', { name: /Add to calendar \(downloads an \.ics file\)/i });
     fireEvent.click(icsBtn);
     fireEvent.click(icsBtn);
     expect(icsCalls).toBe(1);
@@ -139,7 +143,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       }),
     );
 
-    const readyBtn = await screen.findByRole('button', { name: /Add to calendar \(\.ics\)/i });
+    const readyBtn = await screen.findByRole('button', { name: /Add to calendar \(downloads an \.ics file\)/i });
     expect(readyBtn).not.toBeDisabled();
 
     failIcs = true;

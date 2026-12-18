@@ -5,6 +5,8 @@ import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Badge, Card } from "../../components/ui/Card";
 import { LoadingState } from "../../components/ui/Feedback";
+import { LiveStatusBadge } from "../../components/ui/LiveStatusBadge";
+import { useEventStream } from "../../hooks/useEventStream";
 import { getAdminOpsHealth } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
 import { formatEventDateTime } from "../../lib/format";
@@ -232,70 +234,64 @@ export function AdminHealthPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const reqSeqRef = useRef(0);
-  const activeControllerRef = useRef<AbortController | null>(null);
+  const activeRequest = useRef<{ controller: AbortController; manual: boolean } | null>(null);
+  const hasData = useRef(false);
 
-  const loadHealth = useCallback(
-    async (externalSignal?: AbortSignal, isManualRefresh = false) => {
-      if (isManualRefresh && activeControllerRef.current) return;
-      activeControllerRef.current?.abort();
-      const controller = new AbortController();
-      activeControllerRef.current = controller;
+  const loadHealth = useCallback(async (source: "initial" | "manual" | "stream") => {
+    const previous = activeRequest.current;
+    if (source === "manual" && previous?.manual) return;
+    previous?.controller.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    const manual = source === "manual" || previous?.manual === true;
+    const silent = source === "stream" && hasData.current && !manual;
+    activeRequest.current = { controller, manual };
 
-      const onExternalAbort = () => controller.abort();
-      externalSignal?.addEventListener("abort", onExternalAbort, {
-        once: true,
-      });
-
-      const reqId = ++reqSeqRef.current;
-
-      try {
-        await Promise.resolve();
-        if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
-
-        if (isManualRefresh) {
-          setRefreshing(true);
-        } else {
-          setLoading(true);
-        }
+    try {
+      await Promise.resolve();
+      if (signal.aborted) return;
+      if (!silent) {
+        if (manual) setRefreshing(true);
+        else setLoading(true);
         setErrorMsg(null);
-
-        const res = await getAdminOpsHealth(controller.signal);
-        if (controller.signal.aborted || reqId !== reqSeqRef.current) {
-          return;
-        }
-        setData(res);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        if (controller.signal.aborted || reqId !== reqSeqRef.current) {
-          return;
-        }
-        setErrorMsg(getFriendlyErrorMessage(err));
-      } finally {
-        externalSignal?.removeEventListener("abort", onExternalAbort);
-        if (!controller.signal.aborted && reqId === reqSeqRef.current) {
-          setLoading(false);
-          setRefreshing(false);
-        }
-        if (activeControllerRef.current === controller) {
-          activeControllerRef.current = null;
-        }
       }
-    },
-    [],
-  );
+      const res = await getAdminOpsHealth(signal);
+      if (signal.aborted) return;
+      hasData.current = true;
+      setData(res);
+      setErrorMsg(null);
+    } catch (err) {
+      if (!signal.aborted && !silent && !(err instanceof DOMException && err.name === "AbortError")) {
+        setErrorMsg(getFriendlyErrorMessage(err));
+      }
+    } finally {
+      if (!signal.aborted && !silent) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+      if (activeRequest.current?.controller === controller) activeRequest.current = null;
+    }
+  }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    Promise.resolve().then(() => {
-      if (!controller.signal.aborted) {
-        void loadHealth(controller.signal, false);
-      }
+    let mounted = true;
+    void Promise.resolve().then(() => {
+      if (mounted) void loadHealth("initial");
     });
     return () => {
-      controller.abort();
+      mounted = false;
+      activeRequest.current?.controller.abort();
+      activeRequest.current = null;
     };
   }, [loadHealth]);
+
+  const reloadFromStream = () => void loadHealth("stream");
+  useEventStream({
+    module: "realtime.admin_dashboard",
+    topics: ["admin:health"],
+    onEvent: reloadFromStream,
+    onResync: reloadFromStream,
+  });
 
   if (loading && !data) {
     return <LoadingState label="Checking system status..." />;
@@ -318,7 +314,7 @@ export function AdminHealthPage() {
             variant="outline"
             size="lg"
             loading={refreshing}
-            onClick={() => void loadHealth(undefined, true)}
+            onClick={() => void loadHealth("manual")}
           >
             <RotateCw size={14} aria-hidden="true" />
             Refresh
@@ -332,7 +328,7 @@ export function AdminHealthPage() {
               size="sm"
               variant="secondary"
               disabled={refreshing}
-              onClick={() => void loadHealth(undefined, true)}
+              onClick={() => void loadHealth("manual")}
             >
               Try again
             </Button>
@@ -385,15 +381,18 @@ export function AdminHealthPage() {
   return (
     <div className="ui-flex-col ui-gap-6 min-w-0">
       <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-        <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
-          System status
-        </h1>
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+          <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+            System status
+          </h1>
+          <LiveStatusBadge module="realtime.admin_dashboard" showWhenPaused={false} />
+        </div>
         <div className="grid gap-2 justify-items-start sm:justify-items-end">
           <Button
             variant="outline"
             size="lg"
             loading={refreshing}
-            onClick={() => void loadHealth(undefined, true)}
+            onClick={() => void loadHealth("manual")}
           >
             <RotateCw size={14} aria-hidden="true" />
             Refresh

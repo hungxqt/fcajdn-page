@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Check, Share2, Sparkles } from 'lucide-react';
+import { useEventStream } from '../../hooks/useEventStream';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Card';
@@ -41,11 +42,18 @@ function EventPhotoGalleryInner({
   const [takedownPhoto, setTakedownPhoto] = useState<EventPhotoItemView | null>(null);
   const [takedownNotice, setTakedownNotice] = useState<string | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const galleryRef = useRef(gallery);
+  useEffect(() => {
+    galleryRef.current = gallery;
+  }, [gallery]);
 
   const loadPhotos = useCallback(
-    async (signal?: AbortSignal) => {
-      setLoading(true);
-      setError(null);
+    async (signal?: AbortSignal, silent = false) => {
+      const skipSpinner = silent && galleryRef.current !== null;
+      if (!skipSpinner) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const res = await getPublicEventPhotos(
           eventId,
@@ -54,6 +62,7 @@ function EventPhotoGalleryInner({
         );
         if (signal?.aborted) return;
         setGallery(res);
+        setError(null);
         setHiddenOrNotFound(false);
         if (res.total > 0) {
           setKnownNonEmptyAlbum(true);
@@ -65,17 +74,24 @@ function EventPhotoGalleryInner({
           setGallery(null);
           setHiddenOrNotFound(true);
           setKnownNonEmptyAlbum(false);
-        } else {
+        } else if (!skipSpinner) {
           setError(getFriendlyErrorMessage(err));
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !skipSpinner) {
           setLoading(false);
         }
       }
     },
     [eventId, featuredOnly, page],
   );
+
+  useEventStream({
+    module: 'realtime.event_resources',
+    topics: [`event:${eventId}:photos`],
+    onEvent: () => void loadPhotos(undefined, true),
+    onResync: () => void loadPhotos(undefined, true),
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -90,10 +106,14 @@ function EventPhotoGalleryInner({
   const hasPhotosToShow = Boolean(
     gallery && !hiddenOrNotFound && (gallery.total > 0 || (featuredOnly && knownNonEmptyAlbum)),
   );
+  // Report only once the first request has settled, so the parent can tell "still loading" from
+  // "nothing to show". A load error counts as shown: this section renders the error and retry.
+  const settled = !(loading && !gallery) || hiddenOrNotFound;
+  const showsContent = hasPhotosToShow || (Boolean(error) && !hiddenOrNotFound);
 
   useEffect(() => {
-    onAvailabilityChange?.(hasPhotosToShow);
-  }, [hasPhotosToShow, onAvailabilityChange]);
+    if (settled) onAvailabilityChange?.(showsContent);
+  }, [settled, showsContent, onAvailabilityChange]);
 
   const handleShareAlbum = async () => {
     const url = `${window.location.origin}${window.location.pathname}#photos`;
@@ -134,13 +154,13 @@ function EventPhotoGalleryInner({
       <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
         <div className="ui-flex ui-flex-col ui-gap-1 min-w-0">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            <h3
+            <h4
               id="after-event-photos-heading"
               className="ui-m-0 ui-flex ui-items-center ui-gap-2 text-base font-semibold text-text-strong"
             >
               <Camera size={16} aria-hidden="true" />
               Event photos
-            </h3>
+            </h4>
             {gallery ? (
               <Badge tone="neutral">
                 {gallery.total} {gallery.total === 1 ? 'photo' : 'photos'}

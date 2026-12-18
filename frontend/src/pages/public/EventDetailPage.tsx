@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Code2, ExternalLink, Shield, Video } from 'lucide-react';
+import {
+  ArrowLeft,
+  CalendarCheck,
+  CalendarClock,
+  CalendarX,
+  CircleCheck,
+  CircleX,
+  Clock,
+  FilePen,
+  Radio,
+  Shield,
+  type LucideIcon,
+} from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
@@ -9,6 +21,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import { EventBannerImage } from '../../components/events/EventBannerImage';
 import { EventLiveInteractionSection } from '../../components/events/EventLiveInteractionSection';
+import { useEventMaterialRows } from '../../components/events/useEventMaterialRows';
 import { EventLabPrerequisitesPreview } from '../../components/lab/EventLabPrerequisitesPreview';
 import { EventVenueMapSection } from '../../components/events/EventVenueMapSection';
 import { EventSponsorsSection } from '../../components/sponsors/EventSponsorsSection';
@@ -22,21 +35,86 @@ import { APPLICATION_REVIEW_NOTICE, APPLY_TO_ATTEND, type ParticipationAction } 
 import { EventAnnouncementsTab } from '../../components/announcements/EventAnnouncementsTab';
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { useAuth } from '../../context/AuthContext';
+import { useRealtime } from '../../context/RealtimeContext';
+import { useEventStream, useEventStreamSubscriptions } from '../../hooks/useEventStream';
+import { useRefreshCoordinator } from '../../hooks/useRefreshCoordinator';
 import { ApiError, apiFetch, listEventAnnouncements, respondMyRsvpReconfirmation } from '../../lib/api';
+import { visibleOnlineUrl } from '../../lib/onlineAccess';
 import { buildRegistrationAttributionPayload, clearStoredAttribution } from '../../lib/attribution';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import {
+  calendarAction,
+  eventStatusDescriptor,
+  eventTimeline,
+  liveFeatureAvailability,
+  nextTimelineBoundaryMs,
+  type EventStatusKind,
+} from '../../lib/eventLifecycle';
+import { submissionStatusLabel } from '../../lib/format';
 import { isProfileIncompleteError, missingProfileItems, missingProfileLabels, profileRedirectPath } from '../../lib/profile';
 import { attendeeDescription, attendeeKind, attendeeLabel } from '../../lib/myEvents';
 import { loginPath } from '../../lib/redirect';
 import { clearRegistrationDraft } from '../../lib/registrationDraft';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import { RESOURCE_URL_MAX_LENGTH, toSafeHttpsHref } from '../../lib/validation';
 import { AfterThisEventSection } from '../../components/events/AfterThisEventSection';
-import type { AgendaItemView, EventView, IntakeAnswerInput, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, RegistrationView, RsvpReconfirmationAction } from '../../types/api';
+import type { AgendaItemView, EventView, IntakeAnswerInput, ListResponse, ParticipantAnnouncementView, PublicProgramItemView, PublicSpeakerView, RegistrationView, RsvpReconfirmationAction } from '../../types/api';
 
 /** Upper bound of one `setTimeout` (2^31 - 1 ms). */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/** A returning tab re-reads the event when its copy is older than this and live updates are off. */
+const REVALIDATE_AFTER_MS = 30_000;
+
+const STATUS_ICONS: Record<EventStatusKind, LucideIcon> = {
+  draft: FilePen,
+  upcoming: CalendarClock,
+  registration_open: CalendarCheck,
+  registration_closed: CalendarX,
+  starting_soon: Clock,
+  live: Radio,
+  ended: CircleCheck,
+  completed: CircleCheck,
+  cancelled: CircleX,
+};
+
+/** Primary speakers and co-speakers of the program, each once, in program order. */
+function programSpeakers(items: PublicProgramItemView[]): PublicSpeakerView[] {
+  const speakers = new Map<string, PublicSpeakerView>();
+  for (const item of items) {
+    for (const speaker of [item.speaker, ...(item.co_speakers ?? [])]) {
+      if (!speakers.has(speaker.id)) speakers.set(speaker.id, speaker);
+    }
+  }
+  return [...speakers.values()];
+}
+
+/** Published materials (slides, recordings, recap) before the hub that replaces them after the event. */
+function EventMaterialsSection({
+  event,
+  program,
+  eventPath,
+}: {
+  event: EventView;
+  program: ListResponse<PublicProgramItemView> | null;
+  eventPath: string;
+}) {
+  const { rows, slideDownloadError } = useEventMaterialRows({ event, program, eventPath });
+  if (rows.length === 0 && !slideDownloadError) return null;
+  return (
+    <section aria-labelledby="event-materials-heading" data-slot="event-materials">
+      <h2 id="event-materials-heading" className="ui-m-0 ui-mb-3 text-lg font-semibold tracking-heading text-text-strong">
+        Event materials
+      </h2>
+      {slideDownloadError ? <Alert tone="destructive" className="ui-mb-3">{slideDownloadError}</Alert> : null}
+      {rows.length > 0 ? (
+        <ul className="ui-m-0 list-none divide-y divide-border-hairline border-0 border-y border-solid border-border-hairline p-0">
+          {rows}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
 
 /** The event page with `apply=1`, so coming back from the profile page reopens the registration form. */
 function resumeApplyPath(pathname: string, search: string): string {
@@ -108,7 +186,22 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
   const [announcementsReloadNonce, setAnnouncementsReloadNonce] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const loadReqIdRef = useRef(0);
+  const eventCoordinator = useRefreshCoordinator();
+  const programCoordinator = useRefreshCoordinator();
+  const announcementsCoordinator = useRefreshCoordinator();
+  const lastLoadedAtRef = useRef(0);
+  const eventRef = useRef(event);
+  const programRef = useRef(program);
+  const announcementsRef = useRef(announcements);
+  useEffect(() => {
+    eventRef.current = event;
+  }, [event]);
+  useEffect(() => {
+    programRef.current = program;
+  }, [program]);
+  useEffect(() => {
+    announcementsRef.current = announcements;
+  }, [announcements]);
   const confirmation = submittedApplication?.userId === user?.id ? submittedApplication?.registration : null;
 
   useEffect(() => {
@@ -150,41 +243,45 @@ function EventDetail({ eventId }: { eventId?: string }) {
   );
   const announcementsEventId = event?.id ?? null;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    Promise.resolve().then(() => {
-      if (!active) return;
-      if (!announcementsEventId || !canAccessAnnouncements) {
-        setAnnouncements(null);
-        setAnnouncementsError(null);
-        setAnnouncementsLoading(false);
-        return;
-      }
-      setAnnouncementsLoading(true);
+  const loadAnnouncementsNormal = useCallback(() => {
+    if (!announcementsEventId || !canAccessAnnouncements) {
+      announcementsCoordinator.cancelSilent();
+      setAnnouncements(null);
       setAnnouncementsError(null);
-      listEventAnnouncements(announcementsEventId, {
-        page: announcementsPage,
-        page_size: 20,
-        signal: controller.signal,
+      setAnnouncementsLoading(false);
+      return;
+    }
+    const handle = announcementsCoordinator.beginNormal();
+    setAnnouncementsLoading(true);
+    setAnnouncementsError(null);
+    void listEventAnnouncements(announcementsEventId, {
+      page: announcementsPage,
+      page_size: 20,
+      signal: handle.signal,
+    })
+      .then((res) => {
+        if (!handle.isCurrent()) return;
+        setAnnouncements(res);
+        setAnnouncementsError(null);
       })
-        .then((res) => {
-          if (!active) return;
-          setAnnouncements(res);
-        })
-        .catch((error) => {
-          if (!active || (error instanceof DOMException && error.name === 'AbortError')) return;
+      .catch((error) => {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+        if (handle.isCurrent()) {
           setAnnouncementsError(getFriendlyErrorMessage(error));
-        })
-        .finally(() => {
-          if (active) setAnnouncementsLoading(false);
-        });
+        }
+      })
+      .finally(() => {
+        const shouldClear = handle.isLatestNormal();
+        handle.finish();
+        if (shouldClear) setAnnouncementsLoading(false);
+      });
+  }, [announcementsEventId, canAccessAnnouncements, announcementsPage, announcementsCoordinator]);
+
+  useEffect(() => {
+    Promise.resolve().then(() => {
+      loadAnnouncementsNormal();
     });
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [announcementsEventId, canAccessAnnouncements, announcementsPage, announcementsReloadNonce]);
+  }, [loadAnnouncementsNormal, announcementsReloadNonce]);
 
   useDocumentTitle(
     event
@@ -200,14 +297,9 @@ function EventDetail({ eventId }: { eventId?: string }) {
 
   useEffect(() => () => icsAbortRef.current?.abort(), []);
 
-  // `nowMs` decides cancel, registration and feedback state. Re-read the clock once when the next
-  // time boundary passes (one timer, no polling) and whenever the tab becomes visible again.
-  const nextBoundaryMs = event
-    ? [event.registration_closes_at, event.starts_at, event.ends_at]
-      .map((iso) => (iso ? new Date(iso).getTime() : Number.NaN))
-      .filter((ms) => Number.isFinite(ms) && ms > nowMs)
-      .sort((a, b) => a - b)[0] ?? null
-    : null;
+  // `nowMs` decides the phase, registration, live features and feedback. Re-read the clock once
+  // when the next time boundary passes (one timer, no polling) and whenever the tab returns.
+  const nextBoundaryMs = event ? nextTimelineBoundaryMs(event, nowMs) : null;
   useEffect(() => {
     if (nextBoundaryMs === null) return undefined;
     // Browsers cap timeouts at ~24.8 days; a longer wait re-arms from the refreshed clock.
@@ -215,58 +307,220 @@ function EventDetail({ eventId }: { eventId?: string }) {
     const timer = window.setTimeout(() => setNowMs(Date.now()), delay);
     return () => window.clearTimeout(timer);
   }, [nextBoundaryMs]);
+
+  const loadEvent = useCallback(async (retainError = false, silent = false) => {
+    if (!eventId) return;
+    if (silent && eventRef.current !== null) {
+      eventCoordinator.requestSilent(async (handle) => {
+        try {
+          const loadedEvent = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
+            signal: handle.signal,
+          });
+          if (!handle.isCurrent()) return;
+          setEvent(loadedEvent);
+          setLoadError(null);
+          setNowMs(Date.now());
+          lastLoadedAtRef.current = Date.now();
+          if (user && !loadedEvent.viewer?.attendee_participation && loadedEvent.viewer?.participation?.type !== 'attendee') {
+            apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
+              query: { event_id: loadedEvent.id, sort: '-applied_at', page: 1, page_size: 1 },
+              signal: handle.signal,
+            })
+              .then((response) => {
+                if (!handle.isCurrent()) return;
+                const latest = response.data[0] ?? null;
+                setLastClosedReg(latest && ['rejected', 'cancelled', 'revoked'].includes(latest.status) ? latest : null);
+              })
+              .catch(() => {
+                // Non-blocking background check retains existing lastClosedReg on failure.
+              });
+          }
+        } catch {
+          // Preserve existing UI during transient background refresh errors.
+        }
+      });
+      return;
+    }
+
+    const handle = eventCoordinator.beginNormal();
+    setLoading(true);
+    if (!retainError) setLoadError(null);
+    setLastClosedReg(null);
+    try {
+      const loadedEvent = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`, {
+        signal: handle.signal,
+      });
+      if (!handle.isCurrent()) return;
+      setEvent(loadedEvent);
+      setLoadError(null);
+      setNowMs(Date.now());
+      lastLoadedAtRef.current = Date.now();
+      if (user && !loadedEvent.viewer?.attendee_participation && loadedEvent.viewer?.participation?.type !== 'attendee') {
+        apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
+          query: { event_id: loadedEvent.id, sort: '-applied_at', page: 1, page_size: 1 },
+          signal: handle.signal,
+        })
+          .then((response) => {
+            if (!handle.isCurrent()) return;
+            const latest = response.data[0] ?? null;
+            setLastClosedReg(latest && ['rejected', 'cancelled', 'revoked'].includes(latest.status) ? latest : null);
+          })
+          .catch(() => {
+            if (handle.isCurrent()) setLastClosedReg(null);
+          });
+      }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError') && handle.isCurrent()) {
+        setLoadError(getFriendlyErrorMessage(error));
+      }
+    } finally {
+      const shouldClear = handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setLoading(false);
+    }
+  }, [eventId, eventCoordinator, user]);
+
+  const loadProgram = useCallback(async (silent = false) => {
+    if (!eventId) return;
+    if (silent && programRef.current !== null) {
+      programCoordinator.requestSilent(async (handle) => {
+        try {
+          const [programRes, agendaRes] = await Promise.all([
+            apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, {
+              query: { page: programPage, page_size: 20 },
+              signal: handle.signal,
+            }),
+            apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`, {
+              signal: handle.signal,
+            }).catch(() => ({ data: [] as AgendaItemView[] })),
+          ]);
+          if (!handle.isCurrent()) return;
+          setProgram(programRes);
+          setAgendaItems(agendaRes.data);
+          setProgramError(null);
+        } catch {
+          // Preserve existing program view on silent failure.
+        }
+      });
+      return;
+    }
+
+    const handle = programCoordinator.beginNormal();
+    setProgramLoading(true);
+    setProgramError(null);
+    try {
+      const [programRes, agendaRes] = await Promise.all([
+        apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, {
+          query: { page: programPage, page_size: 20 },
+          signal: handle.signal,
+        }),
+        apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`, {
+          signal: handle.signal,
+        }).catch(() => ({ data: [] as AgendaItemView[] })),
+      ]);
+      if (!handle.isCurrent()) return;
+      setProgram(programRes);
+      setAgendaItems(Array.isArray(agendaRes.data) ? agendaRes.data : []);
+      setProgramError(null);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError') && handle.isCurrent()) {
+        setProgramError(getFriendlyErrorMessage(error));
+      }
+    } finally {
+      const shouldClear = handle.isLatestNormal();
+      handle.finish();
+      if (shouldClear) setProgramLoading(false);
+    }
+  }, [eventId, programCoordinator, programPage]);
+
+  // Live updates arrive over SSE. When they are off or not connected, a tab that comes back
+  // re-reads the event so organizer changes (feature switches, schedule) show without a reload.
+  const { status: realtimeStatus, isModuleEnabled } = useRealtime();
+  const detailsSyncedLive = realtimeStatus === 'live' && isModuleEnabled('realtime.event_details');
+  const revalidateRef = useRef({ detailsSyncedLive, loadEvent, loadProgram });
+  useEffect(() => {
+    revalidateRef.current = { detailsSyncedLive, loadEvent, loadProgram };
+  }, [detailsSyncedLive, loadEvent, loadProgram]);
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState !== 'hidden') setNowMs(Date.now());
+      if (document.visibilityState === 'hidden') return;
+      setNowMs(Date.now());
+      const latest = revalidateRef.current;
+      if (latest.detailsSyncedLive || Date.now() - lastLoadedAtRef.current < REVALIDATE_AFTER_MS) return;
+      void latest.loadEvent(false, true);
+      void latest.loadProgram(true);
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
 
-  const loadEvent = useCallback(async (retainError = false) => {
-    if (!eventId) return;
-    const requestId = ++loadReqIdRef.current;
-    setLoading(true);
-    if (!retainError) setLoadError(null);
-    setLastClosedReg(null);
-    try {
-      const loadedEvent = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
-      if (requestId !== loadReqIdRef.current) return;
-      setEvent(loadedEvent);
-      setLoadError(null);
-      setNowMs(Date.now());
-      if (user && !loadedEvent.viewer?.attendee_participation && loadedEvent.viewer?.participation?.type !== 'attendee') {
-        apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', { query: { event_id: loadedEvent.id, sort: '-applied_at', page: 1, page_size: 1 } })
-          .then((response) => {
-            if (requestId !== loadReqIdRef.current) return;
-            const latest = response.data[0] ?? null;
-            setLastClosedReg(latest && ['rejected', 'cancelled', 'revoked'].includes(latest.status) ? latest : null);
-          })
-          .catch(() => {
-            if (requestId === loadReqIdRef.current) setLastClosedReg(null);
-          });
-      }
-    } catch (error) {
-      if (requestId === loadReqIdRef.current) setLoadError(getFriendlyErrorMessage(error));
-    } finally {
-      if (requestId === loadReqIdRef.current) setLoading(false);
-    }
-  }, [eventId, user]);
+  const resolvedEventId = event?.id ?? eventId ?? '';
 
-  const loadProgram = useCallback(async () => {
-    if (!eventId) return;
-    setProgramLoading(true);
-    setProgramError(null);
-    try {
-      const [programRes, agendaRes] = await Promise.all([
-        apiFetch<ListResponse<PublicProgramItemView>>(`/api/v1/events/${encodeURIComponent(eventId)}/program`, { query: { page: programPage, page_size: 20 } }),
-        apiFetch<{ data: AgendaItemView[] }>(`/api/v1/events/${encodeURIComponent(eventId)}/agenda`).catch(() => ({ data: [] as AgendaItemView[] })),
-      ]);
-      setProgram(programRes);
-      setAgendaItems(agendaRes.data);
-    } catch (error) { setProgramError(getFriendlyErrorMessage(error)); }
-    finally { setProgramLoading(false); }
-  }, [eventId, programPage]);
+  const reloadAnnouncementsSilent = useCallback(() => {
+    if (!announcementsEventId || !canAccessAnnouncements) return;
+    if (announcementsRef.current === null) {
+      loadAnnouncementsNormal();
+      return;
+    }
+    const targetEventId = announcementsEventId;
+    const targetPage = announcementsPage;
+    announcementsCoordinator.requestSilent(async (handle) => {
+      try {
+        const res = await listEventAnnouncements(targetEventId, {
+          page: targetPage,
+          page_size: 20,
+          signal: handle.signal,
+        });
+        if (!handle.isCurrent()) return;
+        setAnnouncements(res);
+        setAnnouncementsError(null);
+      } catch {
+        // Non-blocking background sync preserves announcements state.
+      }
+    });
+  }, [announcementsCoordinator, announcementsEventId, announcementsPage, canAccessAnnouncements, loadAnnouncementsNormal]);
+
+  useEventStreamSubscriptions({
+    subscriptions: [
+      {
+        module: 'realtime.event_details',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:detail`] : [],
+      },
+      {
+        module: 'realtime.event_resources',
+        topics: resolvedEventId ? [`event:${resolvedEventId}:resources`] : [],
+      },
+      {
+        module: 'realtime.attendee_registration',
+        topics: ['me:registrations', 'me:tickets'],
+        enabled: Boolean(user),
+      },
+      {
+        module: 'realtime.speaker_proposals',
+        topics: ['me:submissions'],
+        enabled: Boolean(user),
+      },
+    ],
+    enabled: Boolean(resolvedEventId),
+    onEvent: () => void loadEvent(false, true),
+    onResync: () => void loadEvent(false, true),
+  });
+
+  useEventStream({
+    module: 'realtime.event_details',
+    topics: resolvedEventId ? [`event:${resolvedEventId}:schedule`] : [],
+    enabled: Boolean(resolvedEventId),
+    onEvent: () => void loadProgram(true),
+    onResync: () => void loadProgram(true),
+  });
+
+  useEventStream({
+    module: 'realtime.announcements',
+    topics: announcementsEventId ? [`event:${announcementsEventId}:announcements`] : [],
+    enabled: Boolean(canAccessAnnouncements && announcementsEventId),
+    onEvent: reloadAnnouncementsSilent,
+    onResync: reloadAnnouncementsSilent,
+  });
 
   useEffect(() => {
     let active = true;
@@ -331,90 +585,104 @@ function EventDetail({ eventId }: { eventId?: string }) {
   }) => {
     if (!event || !user || actionBusy || awaitingApplicationRefresh) return;
     setApplyFormError(null); setApplyMissingProfile(null); setApplyFieldErrors({}); setActionError(null); setActionSuccess(null); setActionBusy(true);
-    try {
-      const attribution = buildRegistrationAttributionPayload(selfReportedSource);
-      const registration = await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
-        method: 'POST',
-        body: {
-          reason,
-          ...(answers.length > 0 ? { answers } : {}),
-          ...(attribution ? { attribution } : {}),
-        },
-      });
-      clearRegistrationDraft(user.id, event.id);
-      clearStoredAttribution();
-      setApplyModalOpen(false);
-      setSubmittedApplication({ registration, userId: user.id });
-      await loadEvent();
-    } catch (error) {
-      if (isProfileIncompleteError(error)) {
-        // Stay in the modal so the typed reason is kept; the user opens the profile form on purpose.
-        setApplyMissingProfile(missingProfileItems(error));
-      } else if (error instanceof ApiError && error.code === 'validation_failed') {
-        setApplyFieldErrors(extractFieldErrors(error)); setApplyFormError(getFriendlyErrorMessage(error));
-      } else if (error instanceof ApiError && error.code === 'invalid_intake_questions') {
-        // Reload latest active questions while preserving user inputs inside the open modal.
-        setApplyFormError(getFriendlyErrorMessage(error));
-        void loadEvent();
-      } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration', 'registration_revoked'].includes(error.code)) {
-        setApplyModalOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent();
-      } else setApplyFormError(getFriendlyErrorMessage(error));
-    } finally { setActionBusy(false); }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const attribution = buildRegistrationAttributionPayload(selfReportedSource);
+        const registration = await apiFetch<RegistrationView>(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
+          method: 'POST',
+          body: {
+            reason,
+            ...(answers.length > 0 ? { answers } : {}),
+            ...(attribution ? { attribution } : {}),
+          },
+        });
+        clearRegistrationDraft(user.id, event.id);
+        clearStoredAttribution();
+        setApplyModalOpen(false);
+        setSubmittedApplication({ registration, userId: user.id });
+        await loadEvent();
+      } catch (error) {
+        if (isProfileIncompleteError(error)) {
+          // Stay in the modal so the typed reason is kept; the user opens the profile form on purpose.
+          setApplyMissingProfile(missingProfileItems(error));
+        } else if (error instanceof ApiError && error.code === 'validation_failed') {
+          setApplyFieldErrors(extractFieldErrors(error)); setApplyFormError(getFriendlyErrorMessage(error));
+        } else if (error instanceof ApiError && error.code === 'invalid_intake_questions') {
+          // Reload latest active questions while preserving user inputs inside the open modal.
+          setApplyFormError(getFriendlyErrorMessage(error));
+          void loadEvent();
+        } else if (error instanceof ApiError && ['participation_conflict', 'already_registered', 'already_applied', 'event_full', 'application_limit_reached', 'event_not_open_for_registration', 'registration_revoked'].includes(error.code)) {
+          setApplyModalOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent();
+        } else setApplyFormError(getFriendlyErrorMessage(error));
+      } finally { setActionBusy(false); }
+    });
   };
 
   const handleCancelRegistration = async () => {
     if (!attendeeParticipation?.registration_id || actionBusy) return;
     const registrationId = attendeeParticipation.registration_id;
     setActionError(null); setActionSuccess(null); setActionBusy(true);
-    try {
-      const response = await apiFetch<RegistrationView>(`/api/v1/me/registrations/${encodeURIComponent(registrationId)}/cancel`, { method: 'POST' });
-      setCancelConfirmOpen(false);
-      setSubmittedApplication(null);
-      setActionSuccess(response.registered_at ? 'Event registration canceled.' : 'Registration application withdrawn.');
-      await loadEvent();
-    } catch (error) { setCancelConfirmOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent(); }
-    finally { setActionBusy(false); }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const response = await apiFetch<RegistrationView>(`/api/v1/me/registrations/${encodeURIComponent(registrationId)}/cancel`, { method: 'POST' });
+        setCancelConfirmOpen(false);
+        setSubmittedApplication(null);
+        setActionSuccess(response.registered_at ? 'Event registration canceled.' : 'Registration application withdrawn.');
+        await loadEvent();
+      } catch (error) { setCancelConfirmOpen(false); setActionError(getFriendlyErrorMessage(error)); await loadEvent(); }
+      finally { setActionBusy(false); }
+    });
   };
 
   const handleReconfirmAttendee = async (action: RsvpReconfirmationAction) => {
     if (!attendeeParticipation?.registration_id || actionBusy) return;
     const registrationId = attendeeParticipation.registration_id;
     setActionError(null); setActionSuccess(null); setActionBusy(true);
-    try {
-      const res = await respondMyRsvpReconfirmation(registrationId, action);
-      setReleaseConfirmOpen(false);
-      setActionSuccess(
-        res.reconfirmation_status === 'confirmed'
-          ? 'Attendance confirmed. Your QR ticket remains active.'
-          : 'Seat released and QR ticket invalidated.',
-      );
-      await loadEvent();
-    } catch (error) {
-      setReleaseConfirmOpen(false);
-      setActionError(getFriendlyErrorMessage(error));
-      await loadEvent();
-    } finally {
-      setActionBusy(false);
-    }
+    await eventCoordinator.runMutation(async () => {
+      try {
+        const res = await respondMyRsvpReconfirmation(registrationId, action);
+        setReleaseConfirmOpen(false);
+        setActionSuccess(
+          res.reconfirmation_status === 'confirmed'
+            ? 'Attendance confirmed. Your QR ticket remains active.'
+            : 'Seat released and QR ticket invalidated.',
+        );
+        await loadEvent();
+      } catch (error) {
+        setReleaseConfirmOpen(false);
+        setActionError(getFriendlyErrorMessage(error));
+        await loadEvent();
+      } finally {
+        setActionBusy(false);
+      }
+    });
   };
 
   if (loading && !event) return (
-    <div className="mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-6 py-7 md:grid-cols-8 lg:grid-cols-12" aria-label="Loading event details" data-slot="event-detail-loading">
-      <div className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
+    <div className="event-detail-layout mx-auto w-full max-w-(--layout-container-max) pt-7" aria-label="Loading event details" data-slot="event-detail-loading">
+      <div className="event-detail-header ui-flex ui-flex-col ui-gap-4">
         <div className="h-8 w-1/3 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
         <div className="h-16 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
-        <div className="h-40 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
       </div>
-      <div className="col-span-4 h-80 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none md:col-span-3 lg:col-span-5" />
+      <div className="event-detail-overview h-40 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
+      <div className="event-detail-sidebar h-80 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
     </div>
   );
   if (!event || (loadError && !confirmation)) return <Card><Alert tone="destructive">{loadError || 'Event could not be found.'}</Alert><Button className="ui-mt-6" onClick={() => void loadEvent()}>Reload</Button></Card>;
 
+  // Publish status, registration state and event phase are separate inputs; every section reads
+  // them from the same timeline instead of re-deriving them from `event.status`.
+  const timeline = eventTimeline(event, nowMs);
+  const { phase } = timeline;
+  const statusDescriptor = eventStatusDescriptor(event, timeline);
+  const StatusIcon = STATUS_ICONS[statusDescriptor.kind];
+  const liveAvailability = liveFeatureAvailability(event, timeline);
+  const calendar = calendarAction(timeline);
   const isPublished = event.status === 'published';
-  const canExportIcs = ['published', 'completed', 'cancelled'].includes(event.status);
-  const eventStarted = Date.parse(event.starts_at) <= nowMs;
-  const registrationClosesAt = event.registration_window?.closes_at ?? event.registration_closes_at ?? event.starts_at;
-  const registrationOpen = !eventStarted && Date.parse(registrationClosesAt) > nowMs && event.registration_window?.is_open !== false;
+  const eventStarted = timeline.started;
+  const eventEnded = timeline.ended;
+  const beforeStart = phase === 'upcoming';
+  const announcesSoon = phase === 'draft' || phase === 'upcoming';
   const attendee = attendeeParticipation ?? confirmation;
   const attendeeStatus = attendee ? attendeeKind(attendee, isPublished && eventStarted) : null;
   const speakerParticipation = event.viewer?.speaker_participation ?? (event.viewer?.participation?.type === 'speaker' ? event.viewer.participation : null);
@@ -424,25 +692,15 @@ function EventDetail({ eventId }: { eventId?: string }) {
     speakerParticipation &&
       ['pending', 'revision_requested', 'approved'].includes(speakerParticipation.status),
   );
-  const canAttend = isPublished && registrationOpen && !isRestricted && !hasLiveAttendee && !awaitingApplicationRefresh;
-  const canSpeak = isPublished && event.speaker_application_window.is_open && !isRestricted && !hasActiveSpeaker;
-  const eventEnded = event.status === 'completed' || new Date(event.ends_at).getTime() <= nowMs;
+  const canAttend = isPublished && timeline.registration === 'open' && !isRestricted && !hasLiveAttendee && !awaitingApplicationRefresh;
+  const canSpeak = timeline.speakerProposalsOpen && !isRestricted && !hasActiveSpeaker;
   const canAccessFeedback = Boolean(user) && hasConfirmedAttendee && ['published', 'completed'].includes(event.status) && eventEnded;
   const tabParam = new URLSearchParams(location.search).get('tab');
   const feedbackOnly = canAccessFeedback && tabParam === 'feedback';
   const announcementsOnly = canAccessAnnouncements && tabParam === 'announcements';
-  const uniqueSpeakers = Array.from(new Map((program?.data ?? []).map((item) => [item.speaker.id, item.speaker])).values());
-  const safeEventRecordingHref = toSafeHttpsHref(event.recording_url, RESOURCE_URL_MAX_LENGTH);
-  const resourceTalks = (program?.data ?? [])
-    .map((item) => ({
-      item,
-      recordingHref: toSafeHttpsHref(item.recording_url, RESOURCE_URL_MAX_LENGTH),
-      repoHref: toSafeHttpsHref(item.repo_url, RESOURCE_URL_MAX_LENGTH),
-    }))
-    .filter((entry) => Boolean(entry.recordingHref || entry.repoHref));
-  const showKnowledgeHub =
-    event.status !== 'completed' &&
-    Boolean(safeEventRecordingHref || event.recap_markdown?.trim() || resourceTalks.length > 0);
+  const focusedView = feedbackOnly || announcementsOnly;
+  const speakers = programSpeakers(program?.data ?? []);
+  const programPending = programLoading && !program;
 
   const eventPath = `${location.pathname}${location.search}`;
   const attendeeCheckedIn = Boolean(attendeeParticipation?.checked_in);
@@ -450,6 +708,8 @@ function EventDetail({ eventId }: { eventId?: string }) {
   const canCancelAttendee = isPublished && !eventStarted && !attendeeCheckedIn && Boolean(attendeeParticipation?.registration_id) && !loadError;
   const speakerApproved = speakerParticipation?.status === 'approved';
   const ticketPath = `/me/events/${encodeURIComponent(event.id)}#ticket`;
+  const applyPath = `/events/${encodeURIComponent(event.id)}/apply`;
+  const onlineJoinHref = timeline.liveWindowOpen ? visibleOnlineUrl(event) : null;
 
   const canApply = canAttend && !speakerApproved;
   const canPropose = canSpeak && !attendeeStatus;
@@ -460,16 +720,21 @@ function EventDetail({ eventId }: { eventId?: string }) {
     : attendeeStatus
       ? attendeeCheckedIn && attendeeStatus === 'registered' ? 'Checked in' : attendeeLabel(attendeeStatus)
       : speakerParticipation
-        ? `Speaker proposal: ${speakerParticipation.status}`
+        ? `Speaker proposal: ${submissionStatusLabel(speakerParticipation.effective_status || speakerParticipation.status)}`
         : canApply && canPropose ? 'Choose a role' : undefined;
-  const speakerTicketPath = speakerApproved && speakerParticipation.submission_id
+  const speakerTicketPath = speakerApproved && speakerParticipation?.submission_id
     ? `/me/submissions/${encodeURIComponent(speakerParticipation.submission_id)}` : null;
+  // The strongest action across both roles. The sticky bar shows it only while the same action
+  // in the sidebar (`observedAction`) is out of view.
   let mobileAction: React.ReactNode = null;
   let observedAction: ParticipationAction | undefined;
-  if (attendeeStatus === 'registered') {
+  if (onlineJoinHref && !(attendeeStatus === 'registered' && event.location.type === 'hybrid')) {
+    observedAction = 'join-online';
+    mobileAction = <Button asChild size="lg"><a href={onlineJoinHref} target="_blank" rel="noopener noreferrer">Join online</a></Button>;
+  } else if (attendeeStatus === 'registered' && !eventEnded) {
     observedAction = 'attendee-ticket';
     mobileAction = <Button asChild size="lg"><Link to={ticketPath}>View ticket</Link></Button>;
-  } else if (speakerTicketPath) {
+  } else if (speakerTicketPath && !eventEnded) {
     observedAction = 'speaker-ticket';
     mobileAction = <Button asChild size="lg"><Link to={speakerTicketPath}>View speaker ticket</Link></Button>;
   } else if (canApply) {
@@ -479,12 +744,13 @@ function EventDetail({ eventId }: { eventId?: string }) {
       : <Button asChild size="lg"><Link to={loginPath(eventPath)}>{APPLY_TO_ATTEND}</Link></Button>;
   } else if (canPropose) {
     observedAction = 'speaker';
-    mobileAction = user
-      ? <Button asChild size="lg"><Link to={`/events/${event.id}/apply`}>{speakerParticipation ? 'Submit a new speaker proposal' : 'Submit a speaker proposal'}</Link></Button>
-      : <Button asChild size="lg"><Link to={loginPath(eventPath)}>Sign in to participate</Link></Button>;
+    mobileAction = (
+      <Button asChild size="lg">
+        <Link to={user ? applyPath : loginPath(applyPath)}>{speakerParticipation ? 'Submit a new speaker proposal' : 'Submit a speaker proposal'}</Link>
+      </Button>
+    );
   }
-  const isCompleted = event.status === 'completed';
-  const hasMobileBar = !isCompleted && Boolean(mobileAction || mobileStatus);
+  const hasMobileBar = (phase === 'upcoming' || phase === 'live') && !focusedView && Boolean(mobileAction || mobileStatus);
   const showMobileBar = !mobileAction || Boolean(inlineAction && offscreenAction === inlineAction);
   const reviewNotice = observedAction === 'attendee' ? APPLICATION_REVIEW_NOTICE : undefined;
 
@@ -495,216 +761,164 @@ function EventDetail({ eventId }: { eventId?: string }) {
     applicationFocusTimer.current = window.setTimeout(() => inlineAction?.focus(), 0);
   };
 
-  const aboutSection = (
-    <section aria-labelledby="event-description">
-      <h2 id="event-description" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">About this event</h2>
-      <SafeMarkdown content={event.description} />
-    </section>
-  );
+  // Once an event is over, an empty agenda or speaker list will never be "announced soon".
+  const hasAgendaContent = agendaItems.length > 0 || (program?.data.length ?? 0) > 0;
+  const showAgenda = hasAgendaContent || programPending || Boolean(programError) || announcesSoon;
+  const showSpeakers = speakers.length > 0 || programPending || announcesSoon;
+  const showLiveInteraction = liveAvailability.qa !== 'off' || liveAvailability.polls !== 'off' || liveAvailability.engagement;
 
-  const secondarySections = (
-    <>
-      {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
-      {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
-      {!feedbackOnly && !announcementsOnly ? (
-        <>
-          {isCompleted ? (
-            <AfterThisEventSection
-              event={event}
-              program={program}
-              programLoading={programLoading}
-              programError={programError}
-              onRetryProgram={() => void loadProgram()}
-              canAccessFeedback={canAccessFeedback}
-              nowMs={nowMs}
-              eventPath={eventPath}
-            />
-          ) : null}
-          {!isCompleted && event.selection_criteria_note ? <section aria-labelledby="selection-criteria"><h2 id="selection-criteria" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">How applications are reviewed</h2><SafeMarkdown content={event.selection_criteria_note} /></section> : null}
-          {!isCompleted ? aboutSection : null}
-          <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Agenda</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} agendaItems={agendaItems} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
-          {!isCompleted || programLoading || uniqueSpeakers.length > 0 ? (
-            <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Speakers</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">The speakers will be announced soon.</p>}</section>
-          ) : null}
-          {!isCompleted ? <EventSponsorsSection eventId={event.id} variant="full" /> : null}
-          <EventVolunteerSection
-            eventId={event.id}
-            eventStatus={event.status}
-            eventStartsAt={event.starts_at}
-            locationPathWithSearch={eventPath}
-            isAuthenticated={Boolean(user)}
-          />
-          {showKnowledgeHub ? (
-            <section aria-labelledby="event-knowledge-hub" data-slot="event-knowledge-hub">
-              <h2 id="event-knowledge-hub" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">
-                Event recap &amp; recordings
-              </h2>
-              <div className="ui-flex ui-flex-col ui-gap-4">
-                {safeEventRecordingHref ? (
-                  <div>
-                    <a
-                      href={safeEventRecordingHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 rounded-sm border border-solid border-border-hairline bg-surface-base px-4 py-2 text-sm font-medium text-text-strong no-underline hover:border-border-strong hover:underline"
-                    >
-                      <Video size={16} aria-hidden="true" />
-                      Watch event recording
-                      <ExternalLink size={14} aria-hidden="true" />
-                    </a>
-                  </div>
-                ) : null}
-                {event.recap_markdown?.trim() ? (
-                  <Card>
-                    <SafeMarkdown content={event.recap_markdown} />
-                  </Card>
-                ) : null}
-                {resourceTalks.length > 0 ? (
-                  <Card>
-                    <h3 className="ui-m-0 ui-mb-3 text-base font-semibold text-text-strong">
-                      Session materials
-                    </h3>
-                    <ul className="ui-m-0 list-none divide-y divide-border-hairline p-0">
-                      {resourceTalks.map(({ item, recordingHref, repoHref }) => (
-                        <li
-                          key={item.submission_id}
-                          className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 py-3 first:pt-0 last:pb-0"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-medium text-text-strong">{item.topic_title}</div>
-                            <div className="text-xs text-text-subtle">{item.speaker.name}</div>
-                          </div>
-                          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3">
-                            {recordingHref ? (
-                              <a
-                                href={recordingHref}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-sm font-medium text-text-strong underline underline-offset-4"
-                              >
-                                <Video size={14} aria-hidden="true" />
-                                Recording
-                                <ExternalLink size={12} aria-hidden="true" />
-                              </a>
-                            ) : null}
-                            {repoHref ? (
-                              <a
-                                href={repoHref}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-sm font-medium text-text-strong underline underline-offset-4"
-                              >
-                                <Code2 size={14} aria-hidden="true" />
-                                Repository
-                                <ExternalLink size={12} aria-hidden="true" />
-                              </a>
-                            ) : null}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </Card>
-                ) : null}
-              </div>
-            </section>
-          ) : null}
-          <EventLabPrerequisitesPreview eventId={event.id} />
-          <EventVenueMapSection eventId={event.id} />
-          {canAccessDirectory ? (
-            <section aria-labelledby="event-directory-callout">
-              <Card>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex flex-col gap-1">
-                    <h2
-                      id="event-directory-callout"
-                      className="ui-m-0 text-base font-semibold text-text-strong"
-                    >
-                      Attendee Networking Directory
-                    </h2>
-                    <p className="ui-m-0 text-sm text-text-muted">
-                      Connect with fellow confirmed participants and speakers who opted in for this event.
-                    </p>
-                  </div>
-                  <Button asChild variant="outline" size="md">
-                    <Link to={`/events/${encodeURIComponent(event.id)}/directory`}>
-                      Open networking directory
-                    </Link>
-                  </Button>
-                </div>
-              </Card>
-            </section>
-          ) : null}
-          <EventLiveInteractionSection
-            eventId={event.id}
-            eventStatus={event.status}
-            qaEnabled={event.qa_enabled ?? true}
-            qaRequireCheckIn={event.qa_require_check_in ?? false}
-            programItems={program?.data}
-            locationPathWithSearch={`${location.pathname}${location.search}`}
-          />
-        </>
-      ) : null}
-      {canAccessAnnouncements && !feedbackOnly ? (
-        <section aria-labelledby="event-announcements">
-          <div className="ui-mb-4 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-            <h2 id="event-announcements" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
-              Event announcements{announcements ? ` (${announcements.meta.total_items})` : ''}
-            </h2>
-            {announcementsOnly ? (
-              <Button asChild variant="outline" size="sm">
-                <Link to={`/events/${encodeURIComponent(event.id)}`}>Overview</Link>
-              </Button>
-            ) : null}
-          </div>
-          <EventAnnouncementsTab
-            items={announcements?.data ?? []}
-            meta={announcements?.meta ?? { page: announcementsPage, page_size: 20, total_items: 0, total_pages: 1 }}
-            loading={announcementsLoading}
-            error={announcementsError}
-            onPageChange={setAnnouncementsPage}
-            onRetry={() => setAnnouncementsReloadNonce((n) => n + 1)}
-          />
-        </section>
-      ) : null}
-      {canAccessFeedback && (!isCompleted || feedbackOnly) && (!feedbackOnly || program) && !announcementsOnly ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Event and session feedback</h2><div role="tablist" aria-label="Event feedback"><Button role="tab" aria-selected="true" variant="secondary">Event feedback</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
-    </>
-  );
+  const sectionHeading = 'ui-m-0 ui-mb-3 text-lg font-semibold tracking-heading text-text-strong';
+
+  const announcementsSection = canAccessAnnouncements && phase !== 'draft' && (announcementsOnly || (announcements?.meta.total_items ?? 0) > 0 || Boolean(announcementsError)) ? (
+    <section aria-labelledby="event-announcements" data-slot="event-announcements">
+      <div className="ui-mb-3 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+        <h2 id="event-announcements" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
+          Event announcements{announcements?.meta.total_items ? ` (${announcements.meta.total_items})` : ''}
+        </h2>
+        {announcementsOnly ? (
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/events/${encodeURIComponent(event.id)}`}>Overview</Link>
+          </Button>
+        ) : null}
+      </div>
+      <EventAnnouncementsTab
+        items={announcements?.data ?? []}
+        meta={announcements?.meta ?? { page: announcementsPage, page_size: 20, total_items: 0, total_pages: 1 }}
+        loading={announcementsLoading}
+        error={announcementsError}
+        onPageChange={setAnnouncementsPage}
+        onRetry={() => setAnnouncementsReloadNonce((n) => n + 1)}
+      />
+    </section>
+  ) : null;
+
+  const directorySection = canAccessDirectory ? (
+    <section aria-labelledby="event-directory-callout" className="ui-flex ui-flex-col ui-gap-3 sm:flex-row sm:items-center sm:justify-between" data-slot="event-directory">
+      <div className="ui-flex ui-flex-col ui-gap-1">
+        <h2 id="event-directory-callout" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">
+          Attendee networking directory
+        </h2>
+        <p className="ui-m-0 text-sm text-text-muted">
+          Connect with confirmed participants and speakers who opted in for this event.
+        </p>
+      </div>
+      <Button asChild variant="outline">
+        <Link to={`/events/${encodeURIComponent(event.id)}/directory`}>Open networking directory</Link>
+      </Button>
+    </section>
+  ) : null;
+
+  const liveSection = showLiveInteraction ? (
+    <EventLiveInteractionSection
+      eventId={event.id}
+      availability={liveAvailability}
+      qaRequireCheckIn={event.qa_require_check_in}
+      programItems={program?.data}
+      locationPathWithSearch={eventPath}
+    />
+  ) : null;
+
+  let phaseSections: ReactNode = null;
+  if (phase === 'upcoming' || phase === 'live') {
+    phaseSections = (
+      <>
+        {announcementsSection}
+        {liveSection}
+        <EventMaterialsSection event={event} program={program} eventPath={eventPath} />
+        <EventLabPrerequisitesPreview eventId={event.id} />
+        <EventVenueMapSection eventId={event.id} />
+        {directorySection}
+        <EventVolunteerSection
+          eventId={event.id}
+          eventStatus={event.status}
+          eventStartsAt={event.starts_at}
+          locationPathWithSearch={eventPath}
+          isAuthenticated={Boolean(user)}
+        />
+        <EventSponsorsSection eventId={event.id} variant="full" />
+      </>
+    );
+  } else if (phase === 'ended') {
+    phaseSections = (
+      <>
+        <AfterThisEventSection
+          event={event}
+          program={program}
+          programLoading={programLoading}
+          programError={programError}
+          onRetryProgram={() => void loadProgram()}
+          canAccessFeedback={canAccessFeedback}
+          nowMs={nowMs}
+          eventPath={eventPath}
+        />
+        {liveSection}
+        {announcementsSection}
+        {directorySection}
+        <EventSponsorsSection eventId={event.id} variant="recap" />
+      </>
+    );
+  } else if (phase === 'cancelled') {
+    phaseSections = announcementsSection;
+  }
+
+  const focusedContent = feedbackOnly ? (
+    <div className="ui-flex ui-flex-col ui-gap-4" data-slot="event-feedback-view">
+      <Link
+        to={`/events/${encodeURIComponent(event.id)}`}
+        className="ui-inline-flex min-h-control-lg w-fit ui-items-center ui-gap-2 text-sm font-medium text-text-muted no-underline hover:text-text-strong hover:underline"
+      >
+        <ArrowLeft className="size-ext-16" aria-hidden="true" />
+        Back to event
+      </Link>
+      {program ? <EventFeedbackPanel eventId={event.id} programItems={program.data} currentUserId={user?.id ?? null} /> : null}
+    </div>
+  ) : announcementsOnly ? announcementsSection : null;
 
   return (
     <div
       data-slot="event-detail-page"
-      className="mx-auto grid w-full max-w-(--layout-container-max) grid-cols-1 ui-gap-6 pt-7 lg:grid-cols-12"
+      data-phase={phase}
+      className="event-detail-layout mx-auto w-full max-w-(--layout-container-max) pt-7"
     >
-      <header className="min-w-0 ui-flex ui-flex-col ui-gap-4 lg:col-span-7">
-        {event.viewer?.can_manage && user?.role === 'admin' ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
-        <div className="wave5-parallax-wrapper rounded-md">
-          <div className="wave5-parallax-layer">
-            <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
-          </div>
+      <header className="event-detail-header ui-flex ui-flex-col ui-gap-4">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+          <Link
+            to="/events"
+            className="ui-inline-flex min-h-control-lg ui-items-center ui-gap-2 rounded-sm text-sm font-medium text-text-muted no-underline hover:text-text-strong hover:underline focus-visible:shadow-focus focus-visible:outline-hidden"
+          >
+            <ArrowLeft className="size-ext-16" aria-hidden="true" />
+            Back to all events
+          </Link>
+          {event.viewer?.can_manage && user?.role === 'admin' ? <Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button> : null}
         </div>
-        {event.status !== 'published' ? <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge></div> : null}
-        <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
-        {event.series || event.topic_tags?.length ? (
+        <div className="ui-flex ui-flex-col ui-gap-3">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
-            {event.series ? (
-              <Link
-                to={`/series/${encodeURIComponent(event.series.slug)}`}
-                className="no-underline"
-              >
-                <Badge tone="ink">Series: {event.series.title}</Badge>
-              </Link>
-            ) : null}
-            {(event.topic_tags ?? []).map((tag) => (
-              <Link
-                key={tag}
-                to={`/events?tag=${encodeURIComponent(tag)}`}
-                className="no-underline"
-              >
-                <Badge tone="outline">#{tag}</Badge>
-              </Link>
-            ))}
+            <Badge tone={statusDescriptor.tone} data-slot="event-status" data-status={statusDescriptor.kind}>
+              <StatusIcon className="size-ext-16 shrink-0" aria-hidden="true" />
+              {statusDescriptor.label}
+            </Badge>
           </div>
-        ) : null}
+          <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
+          {event.series || event.topic_tags?.length ? (
+            <ul className="ui-m-0 ui-flex ui-flex-wrap ui-items-center ui-gap-2 p-0 list-none" aria-label="Topics">
+              {event.series ? (
+                <li>
+                  <Link to={`/series/${encodeURIComponent(event.series.slug)}`} className="no-underline">
+                    <Badge tone="ink">Series: {event.series.title}</Badge>
+                  </Link>
+                </li>
+              ) : null}
+              {(event.topic_tags ?? []).map((tag) => (
+                <li key={tag}>
+                  <Link to={`/events?tag=${encodeURIComponent(tag)}`} className="no-underline">
+                    <Badge tone="outline">#{tag}</Badge>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+        {phase === 'cancelled' ? <Alert tone="destructive" title="Event canceled">{event.cancellation_reason || 'The organizers canceled this event.'}</Alert> : null}
         {confirmation && attendeeStatus ? (
           <section aria-labelledby="application-confirmation-title">
             <Card className="ui-flex ui-flex-col ui-gap-3">
@@ -744,30 +958,82 @@ function EventDetail({ eventId }: { eventId?: string }) {
             {loadError ? 'Could not refresh event details.' : loading ? 'Refreshing event details…' : 'Your application hasn’t appeared in the event details yet.'}
           </Alert>
         ) : null}
-        {isCompleted && !feedbackOnly && !announcementsOnly ? aboutSection : null}
       </header>
 
-      <div className={isCompleted ? 'min-w-0 lg:col-span-5 lg:col-start-8 lg:row-start-1' : 'min-w-0 lg:col-span-5 lg:col-start-8 lg:row-span-6 lg:row-start-1'}>
-        <EventParticipationSidebar
-          event={event} user={user} locationPathWithSearch={eventPath}
-          canExportIcs={canExportIcs} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
-          canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
-          attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg} checkedIn={attendeeCheckedIn}
-          isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
-          reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
-          canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
-          reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
-          observedAction={observedAction} onActionElement={setInlineAction}
-          onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
-          onCancelAttendee={() => setCancelConfirmOpen(true)}
-          onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
-          onReleaseSeat={() => setReleaseConfirmOpen(true)}
-        />
-      </div>
+      <EventParticipationSidebar
+        event={event} timeline={timeline} user={user} locationPathWithSearch={eventPath}
+        calendar={calendar} downloadingIcs={downloadingIcs} canCancel={canCancelAttendee}
+        canAttend={canAttend} canSpeak={canSpeak} actionBusy={actionBusy}
+        attendee={attendeeStatus} speaker={speakerParticipation} lastClosedReg={lastClosedReg} checkedIn={attendeeCheckedIn}
+        isRestricted={isRestricted} viewerRestriction={event.viewer?.restriction ?? null}
+        reconfirmStatus={attendeeParticipation?.reconfirmation_status ?? null}
+        canReconfirm={Boolean(attendeeParticipation?.can_reconfirm)}
+        reconfirmationDeadlineAt={attendeeParticipation?.reconfirmation_auto_release_deadline_at ?? null}
+        actionError={actionError} actionSuccess={actionSuccess}
+        observedAction={observedAction} onActionElement={setInlineAction}
+        onDownloadIcs={handleDownloadIcs} onOpenApplyModal={openApplyModal}
+        onCancelAttendee={() => setCancelConfirmOpen(true)}
+        onConfirmSeat={() => void handleReconfirmAttendee('confirm')}
+        onReleaseSeat={() => setReleaseConfirmOpen(true)}
+      />
 
-      <div className={isCompleted ? 'min-w-0 ui-flex ui-flex-col ui-gap-6 lg:col-span-12' : 'min-w-0 ui-flex ui-flex-col ui-gap-6 lg:col-span-7'}>
-        {event.status === 'cancelled' ? <Alert tone="destructive" title="Event canceled">{event.cancellation_reason || 'The organizers canceled this event.'}</Alert> : null}
-        {secondarySections}
+      {/* After the sidebar in the DOM: phones read the title, then registration (decision first),
+          then the description and the agenda; wide screens give the sidebar its own column. */}
+      {!focusedView ? (
+        <div className="event-detail-overview event-detail-stack">
+          {event.banner ? (
+            <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
+          ) : null}
+          <section aria-labelledby="event-description">
+            <h2 id="event-description" className={sectionHeading}>About this event</h2>
+            <SafeMarkdown content={event.description} />
+            {beforeStart && event.selection_criteria_note ? (
+              <div className="ui-mt-6">
+                <h3 id="selection-criteria" className="ui-m-0 ui-mb-2 text-base font-semibold text-text-strong">How applications are reviewed</h3>
+                <SafeMarkdown content={event.selection_criteria_note} />
+              </div>
+            ) : null}
+          </section>
+        </div>
+      ) : null}
+
+      <div className="event-detail-content event-detail-stack">
+        {focusedView ? focusedContent : (
+          <>
+            {showAgenda ? (
+              <section aria-labelledby="event-agenda">
+                <h2 id="event-agenda" className={sectionHeading}>Agenda</h2>
+                <ProgramTab
+                  eventId={event.id}
+                  eventStartsAt={event.starts_at}
+                  eventEndsAt={event.ends_at}
+                  program={program}
+                  agendaItems={agendaItems}
+                  loading={programLoading}
+                  error={programError}
+                  onRetry={() => void loadProgram()}
+                  onPageChange={setProgramPage}
+                  allowCalendarExport={beforeStart}
+                />
+              </section>
+            ) : null}
+            {showSpeakers ? (
+              <section aria-labelledby="event-speakers">
+                <h2 id="event-speakers" className={sectionHeading}>Speakers</h2>
+                {programPending ? (
+                  <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
+                ) : speakers.length > 0 ? (
+                  <ul className="ui-m-0 grid list-none ui-gap-6 p-0 sm:grid-cols-2">
+                    {speakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}
+                  </ul>
+                ) : (
+                  <p className="ui-m-0 text-text-muted">Speakers will be announced soon.</p>
+                )}
+              </section>
+            ) : null}
+            {phaseSections}
+          </>
+        )}
       </div>
 
       {hasMobileBar ? (
@@ -785,7 +1051,7 @@ function EventDetail({ eventId }: { eventId?: string }) {
         open={cancelConfirmOpen}
         eventTitle={event.title}
         mode={attendeeStatus === 'registered' ? 'registered' : 'pending'}
-        applicationWindowClosed={!registrationOpen}
+        applicationWindowClosed={timeline.registration !== 'open'}
         busy={actionBusy}
         onClose={() => setCancelConfirmOpen(false)}
         onConfirm={handleCancelRegistration}
