@@ -56,7 +56,7 @@ Sau khi API và UI D04 đã triển khai, mở [Compare events](https://dev-page
 | `checked_in` | 26 | 24 | 21 | 5 | 3 | 1 |
 | `registered` | 27 | 26 | 23 | 4 | 3 | 3 |
 
-Dùng [API mặc định](https://dev-page.awsfcaj.tech/api/v1/admin/analytics/event-overlap?event_a=44303400-0000-4000-a000-000000020001&event_b=44303400-0000-4000-a000-000000020002) để đối chiếu. Thử đổi `basis`, `segment` (`both`, `a_only`, `b_only`), `page` và `page_size`. Đảo A/B phải giữ nguyên Both và hoán đổi hai nhóm Only.
+Dùng [API mặc định](https://dev-page.awsfcaj.tech/api/v1/admin/attendee-overlap?event_a=44303400-0000-4000-a000-000000020001&event_b=44303400-0000-4000-a000-000000020002) để đối chiếu. Thử đổi `basis`, `segment` (`both`, `a_only`, `b_only`), `page` và `page_size`. Đảo A/B phải giữ nguyên Both và hoán đổi hai nhóm Only.
 
 - Hai user Nguyễn Minh An có link profile khác nhau. Một người hủy rồi đăng ký lại ở A, người kia RSVP pending nhưng đã check-in. Cả hai xuất hiện đúng một lần trong Both.
 - Lê Hà Linh đăng ký cả hai và chỉ check-in A. Trần Đăng Ký RSVP confirmed cả hai nhưng không check-in. Cả hai có mặt trong Both khi chọn Registered.

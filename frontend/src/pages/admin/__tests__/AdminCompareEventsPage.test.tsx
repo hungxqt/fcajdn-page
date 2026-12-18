@@ -34,7 +34,7 @@ function setup(compare: (params: URLSearchParams) => Response | Promise<Response
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = new URL(String(input), 'http://localhost');
     const params = url.searchParams;
-    if (url.pathname === '/api/v1/admin/analytics/event-overlap') {
+    if (url.pathname === '/api/v1/admin/attendee-overlap') {
       requests.push(params);
       return compare(params);
     }

@@ -32,7 +32,7 @@ pub struct AnalyticsOverviewQuery {
     pub series_id: Option<Uuid>,
 }
 
-/// `GET /api/v1/admin/analytics/event-overlap`.
+/// `GET /api/v1/admin/attendee-overlap`.
 #[debug_handler]
 async fn compare_events(
     State(ctx): State<AppContext>,
@@ -118,7 +118,7 @@ pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin")
         .add(
-            "/analytics/event-overlap",
+            "/attendee-overlap",
             get(compare_events).layer(axum::middleware::map_response(with_no_store)),
         )
         .add("/analytics/overview", get(overview))

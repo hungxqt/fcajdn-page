@@ -11,7 +11,7 @@ use crate::support::{
     registration_insert_sql, row, TestRequestSessionExt, TestSession, TEST_PASSWORD,
 };
 
-const PATH: &str = "/api/v1/admin/analytics/event-overlap";
+const PATH: &str = "/api/v1/admin/attendee-overlap";
 
 async fn get(server: &TestServer, session: &TestSession, params: &str, status: u16) -> Value {
     let resp = server

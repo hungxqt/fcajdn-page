@@ -12,7 +12,7 @@ import {
 } from './helpers';
 import { applyForEvent, createApplicant } from './registration-fixtures';
 
-const overlapPath = '/api/v1/admin/analytics/event-overlap';
+const overlapPath = '/api/v1/admin/attendee-overlap';
 
 async function register(
   request: APIRequestContext,
