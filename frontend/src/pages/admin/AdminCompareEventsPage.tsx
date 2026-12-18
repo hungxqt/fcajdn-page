@@ -85,7 +85,7 @@ export function AdminCompareEventsPage() {
   const b = events.b?.id;
   const load = useCallback(async (signal: AbortSignal) => {
     if (!a || !b || a === b) return;
-    const report = await apiFetch<EventOverlapResponse>('/api/v1/admin/analytics/event-overlap', {
+    const report = await apiFetch<EventOverlapResponse>('/api/v1/admin/attendee-overlap', {
       query: { event_a: a, event_b: b, basis, segment, page, page_size: 20 },
       signal,
     });
