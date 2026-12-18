@@ -67,6 +67,7 @@ test('global admins can compare check-ins and registrations across two events', 
   const shared = await createApplicant(request, 'shared', 'An Nguyễn');
   const onlyA = await createApplicant(request, 'first', 'Bình Trần');
   const onlyB = await createApplicant(request, 'second', 'Chi Lê');
+  const registeredOnlyAtB = await createApplicant(request, 'registered', 'Hà Phạm');
   const coOrg = await createApplicant(request, 'coorg', 'Dung Võ');
   const params = { event_a: eventA, event_b: eventB };
   for (const eventId of [eventA, eventB]) {
@@ -93,6 +94,7 @@ test('global admins can compare check-ins and registrations across two events', 
   const firstAtA = await register(request, admin, onlyA.session, eventA);
   await register(request, admin, onlyA.session, eventB); // Registered at B without a check-in.
   const secondAtB = await register(request, admin, onlyB.session, eventB);
+  await register(request, admin, registeredOnlyAtB.session, eventB);
   await sharedAtA();
   await firstAtA();
 
@@ -103,8 +105,24 @@ test('global admins can compare check-ins and registrations across two events', 
   await expect(page).toHaveURL(/\/admin\/analytics\/compare$/);
   const basis = page.getByRole('combobox', { name: 'Compare by' });
   await expect(basis).toHaveValue('checked_in');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(basis).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(/See who checked in at both events/)).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1280, height: 800 });
   await selectEvents(page, titleA, titleB);
-  await expect(page.getByText(/No attendee check-ins recorded/)).toBeVisible();
+  const upcomingMessage = page.getByText(/No check-ins yet\. This event starts on/);
+  const switchToRegistered = page.getByRole('button', { name: 'Switch to Registered' });
+  await expect(upcomingMessage).toBeVisible();
+  await expect(switchToRegistered).toBeVisible();
+  for (const width of [390, 768]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(async () => {
+      const message = await upcomingMessage.boundingBox();
+      const button = await switchToRegistered.boundingBox();
+      return message !== null && button !== null && button.y >= message.y + message.height;
+    }, { message: `Switch to Registered should sit below the warning text at ${width}px` }).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByText('No attendees in this group.')).toBeVisible();
   await expect(page.getByText(/Results may change/)).toHaveCount(2);
 
@@ -114,7 +132,7 @@ test('global admins can compare check-ins and registrations across two events', 
   const list = page.getByRole('list', { name: 'Attendees' });
   const profiles = list.getByRole('link');
   await expect(profiles).toHaveText([shared.name]);
-  await expect(page.getByText(/No attendee check-ins recorded/)).toHaveCount(0);
+  await expect(page.getByText(/No check-ins yet/)).toHaveCount(0);
   await expect(list.getByText('s***@example.test', { exact: true })).toBeVisible();
   await expect(list).not.toContainText(shared.email);
   const sharedProfile = list.getByRole('link', { name: shared.name });
@@ -146,12 +164,39 @@ test('global admins can compare check-ins and registrations across two events', 
     expect(result.status()).toBe(200);
     expect(result.headers()['cache-control']).toBe('no-store');
     expect(await result.json()).toMatchObject({
-      summary: { both: 2, a_only: 0, b_only: 1, a_total: 2, b_total: 3 },
+      summary: { both: 2, a_only: 0, b_only: 2, a_total: 2, b_total: 4 },
       meta: { page: index + 1, page_size: 1, total_items: 2, total_pages: 2 },
       data: [{ id: attendee.session.userId, name: attendee.name }],
     });
   }
-  await sharedProfile.click();
-  await expect(page).toHaveURL(`/admin/users/${shared.session.userId}`);
+  // Keep the real overlap API and reduce its page size to exercise the UI with two attendees.
+  await page.route('**' + overlapPath + '?*', (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('page_size', '1');
+    return route.continue({ url: url.toString() });
+  });
+  const historyLength = await page.evaluate(() => window.history.length);
+  const onlyATab = page.getByRole('tab', { name: 'Only A 2' });
+  await onlyATab.click();
+  await expect(profiles).toHaveText([onlyB.name]);
+  await page.getByRole('group', { name: 'Top pagination, page 1 of 2' })
+    .getByRole('button', { name: 'Next' }).click();
+  await expect(profiles).toHaveText([registeredOnlyAtB.name]);
+  const comparisonUrl = page.url();
+  expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
+  expect(Object.fromEntries(new URL(comparisonUrl).searchParams)).toEqual({
+    event_a: eventB, event_b: eventA, basis: 'registered', segment: 'a_only', page: '2',
+  });
+
+  await list.getByRole('link', { name: registeredOnlyAtB.name }).click();
+  await expect(page).toHaveURL('/admin/users/' + registeredOnlyAtB.session.userId);
   await expect(page.getByRole('region', { name: 'Registration history' })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(comparisonUrl);
+  await expect(basis).toHaveValue('registered');
+  await expect(onlyATab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('group', { name: 'Top pagination, page 2 of 2' })).toBeVisible();
+  await expect(profiles).toHaveText([registeredOnlyAtB.name]);
+  await expect(page.getByText(titleB, { exact: true })).toBeVisible();
+  await expect(page.getByText(titleA, { exact: true })).toBeVisible();
 });

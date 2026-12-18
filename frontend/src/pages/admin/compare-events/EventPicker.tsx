@@ -6,7 +6,7 @@ import { Modal } from '../../../components/ui/Modal';
 import { Pagination } from '../../../components/ui/Pagination';
 import { apiFetch } from '../../../lib/api';
 import { formatEventDateTime } from '../../../lib/format';
-import { hasMinSearchTermLength } from '../../../lib/search';
+import { foldVietnameseSearch, hasMinSearchTermLength } from '../../../lib/search';
 import type { AdminEventSummaryView, ListResponse } from '../../../types/api';
 import { useComparisonQuery } from './useComparisonQuery';
 
@@ -31,10 +31,11 @@ function EventOptions({ status, search, excludedId, onSelect }: Selection & {
     })
   ), [page, search, status]);
   const { data, error, refresh, loading } = useComparisonQuery(load, search && page === 1 ? 250 : 0);
+  const term = foldVietnameseSearch(search);
   const label = status === 'published' ? 'Published' : 'Completed';
 
   return (
-    <section aria-label={label} className="ui-flex-col min-w-0 ui-gap-2">
+    <section aria-label={label} className="ui-flex-col min-h-[calc(var(--spacing-ext-64)+var(--spacing-ext-32))] min-w-0 ui-gap-2">
       <h3 className="ui-m-0 ui-text-sm ui-font-semibold">{label}</h3>
       {loading && <span role="status">Loading events…</span>}
       {error && (
@@ -43,20 +44,26 @@ function EventOptions({ status, search, excludedId, onSelect }: Selection & {
         </Alert>
       )}
       {data?.data.length === 0 && <span className="text-text-muted">No {status} events found.</span>}
-      {data?.data.map((event) => (
-        <Button
-          key={event.id}
-          variant="outline"
-          className="h-auto! min-h-control-lg flex-col items-start rounded-md px-4 py-3 text-left"
-          disabled={event.id === excludedId}
-          onClick={() => onSelect(event)}
-        >
-          <span className="max-w-full wrap-anywhere">{event.title}</span>
-          <span className="max-w-full wrap-anywhere font-mono text-text-muted">
-            {formatEventDateTime(event.starts_at)}{event.id === excludedId && ' · Already selected'}
-          </span>
-        </Button>
-      ))}
+      {data?.data.map((event) => {
+        const venue = event.location?.venue_name;
+        const showVenue = term && venue && !foldVietnameseSearch(event.title).includes(term)
+          && foldVietnameseSearch(venue).includes(term);
+        return (
+          <Button
+            key={event.id}
+            variant="outline"
+            className="h-auto! min-h-control-lg flex-col items-start rounded-md px-4 py-3 text-left"
+            disabled={event.id === excludedId}
+            onClick={() => onSelect(event)}
+          >
+            <span className="max-w-full wrap-anywhere">{event.title}</span>
+            <span className="max-w-full wrap-anywhere font-mono text-text-muted">
+              {formatEventDateTime(event.starts_at)}{event.id === excludedId && ' · Already selected'}
+            </span>
+            {showVenue && <span className="max-w-full wrap-anywhere text-text-muted">{venue}</span>}
+          </Button>
+        );
+      })}
       {data && <Pagination buttonSize="lg" meta={data.meta} onPageChange={setPage} />}
     </section>
   );
