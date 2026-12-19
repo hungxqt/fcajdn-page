@@ -40,10 +40,12 @@ interface Point {
   y: number;
 }
 
-const EVIDENCE_DIR = path.resolve(process.env.THEME_EVIDENCE_DIR ?? '../.agents/tasks/ink-theme/evidence/ink-spread');
+/** Ink-spread frames and the contrast report. The default sits in the git-ignored test-results folder. */
+const EVIDENCE_DIR = path.resolve(process.env.THEME_EVIDENCE_DIR ?? path.join(import.meta.dirname, '../test-results/theme-ink/ink-spread'));
 /** CSP header, first-frame probe and QR decode log of the behaviour checks. */
-const REPORT_DIR = path.resolve(process.env.THEME_REPORT_DIR ?? '../.agents/tasks/ink-theme/evidence/e2e');
-const STORAGE_PUBLIC_ORIGIN = process.env.STORAGE_PUBLIC_ORIGIN ?? 'http://127.0.0.1:59331';
+const REPORT_DIR = path.resolve(process.env.THEME_REPORT_DIR ?? path.join(import.meta.dirname, '../test-results/theme-ink/e2e'));
+/** Must equal the backend's STORAGE_PUBLIC_ORIGIN; the default is the one in config/development.yaml. */
+const STORAGE_PUBLIC_ORIGIN = process.env.STORAGE_PUBLIC_ORIGIN ?? 'http://localhost:9000';
 /** The page background (`--bg-canvas`, surface.muted) in each theme. */
 const BODY_BG = { ink: 'rgb(27, 30, 33)', light: 'rgb(245, 245, 245)' } as const;
 /** surface.base in Light: the paper of the certificate sheet. */
