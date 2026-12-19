@@ -19,6 +19,31 @@ export interface UnsavedChangesGuardOptions {
   description?: string;
 }
 
+interface RegisteredGuard {
+  bypassRef: { current: boolean };
+}
+
+/** Guards of this tab whose form currently has unsaved changes (ADR-multi-account 3.9.3). */
+const activeGuards = new Set<RegisteredGuard>();
+
+/** True while any mounted form of this tab has unsaved changes that are not bypassed. */
+export function hasActiveUnsavedChanges(): boolean {
+  for (const guard of activeGuards) {
+    if (!guard.bypassRef.current) return true;
+  }
+  return false;
+}
+
+/**
+ * Lets the next navigation or reload through every guard of this tab, without the
+ * `beforeunload` prompt or the in-app blocker ("Reload as <B>" in the transition overlay).
+ */
+export function bypassAllUnsavedChanges(): void {
+  for (const guard of activeGuards) {
+    guard.bypassRef.current = true;
+  }
+}
+
 /**
  * Guards a form against accidental tab close (`beforeunload`) and in-app React Router navigation
  * (`useBlocker` when mounted inside a Data Router such as `createBrowserRouter` / `createMemoryRouter`).
@@ -40,6 +65,15 @@ export function useUnsavedChangesGuard(
     if (!when) {
       bypassRef.current = false;
     }
+  }, [when]);
+
+  useEffect(() => {
+    if (!when) return undefined;
+    const guard: RegisteredGuard = { bypassRef };
+    activeGuards.add(guard);
+    return () => {
+      activeGuards.delete(guard);
+    };
   }, [when]);
 
   const bypassNextNavigation = useCallback(() => {

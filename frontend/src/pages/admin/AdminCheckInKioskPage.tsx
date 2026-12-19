@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Card';
 import { LoadingState } from '@/components/ui/Feedback';
 import { LiveStatusBadge } from '@/components/ui/LiveStatusBadge';
+import { toast } from '@/components/ui/shadcn/toast';
 import { useAuth } from '@/context/AuthContext';
 import { useRealtime } from '@/context/RealtimeContext';
 import { useEventStream } from '@/hooks/useEventStream';
@@ -763,8 +764,13 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
             await clearEventOfflinePack(eventId);
             setKioskLockedEventId(null);
             setLockModalOpen(false);
-            await logout();
-            navigate('/login');
+            try {
+              const result = await logout();
+              // `superseded`: this browser holds another account; the transition overlay takes over.
+              if (result !== 'superseded') navigate('/login');
+            } catch (err) {
+              toast.error(getFriendlyErrorMessage(err));
+            }
           }}
         />
       ) : null}

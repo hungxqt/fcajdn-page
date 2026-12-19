@@ -3,40 +3,60 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
+import { AccountTransitionOverlay } from '../components/auth/AccountTransitionOverlay';
+import { hasActiveUnsavedChanges } from '../hooks/useUnsavedChangesGuard';
 import {
-  apiFetch,
-  ApiError,
-  setAdminMfaRequiredHandler,
-  setUnauthorizedHandler,
-  triggerOfflineCheckInClear,
-} from '../lib/api';
+  ANONYMOUS_ACCOUNT_CONTEXT,
+  applyBootstrapIdentity,
+  beginAccountIdentityLifecycle,
+  currentDocumentPath,
+  getCurrentAccountContext,
+  hardNavigate,
+  releaseAccountIdentityWaiters,
+} from '../lib/accountContext';
+import { apiFetch, ApiError, setAdminMfaRequiredHandler } from '../lib/api';
 import {
   clearAvatarCache,
   clearPendingAvatarAttempt,
   revokeUserPreviousAvatar,
   setAvatarAuthUser,
-  setAvatarUnauthorizedHandler,
 } from '../lib/avatarCache';
 import {
   advanceSessionCsrfEpoch,
   bootstrapAuth,
   clearCsrfToken,
   invalidateCsrfEpoch,
+  type BootstrapAuthResult,
 } from '../lib/csrf';
 import { getFriendlyErrorMessage } from '../lib/errors';
+import { eventStreamManager } from '../lib/eventStream';
 import { isAbortError } from '../lib/httpRetry';
+import { clearRegistrationDraftsForUser, pruneRegistrationDrafts } from '../lib/registrationDraft';
+import {
+  AccountContextBlockedError,
+  abortInFlightGets,
+  getPendingTransition,
+  requestTransition,
+  runSessionEndHandlers,
+  setTransitionHandler,
+  type AccountTransitionOutcome,
+  type AccountTransitionReason,
+  type SessionEndReason,
+} from '../lib/requestIdentity';
 import { purgeLegacyAuthStorage } from '../lib/storage';
-import { clearAllRegistrationDrafts } from '../lib/registrationDraft';
 import type {
   LoginFlowOutcome,
   LoginOutcomeResponse,
   LoginResponse,
   MessageResponse,
+  MultiAccountBootstrapView,
   UserView,
 } from '../types/api';
 
@@ -51,12 +71,56 @@ export type AuthPhase =
   | 'authenticated'
   | 'error';
 
+/**
+ * `signed_out`: the server confirmed the sign-out and local state was cleared.
+ * `superseded`: the browser holds another identity; the transition handler took over and local
+ * state was kept (ADR-multi-account 3.9.4).
+ */
+export type SignOutResult = 'signed_out' | 'superseded';
+
 const AUTH_CHANNEL_NAME = 'eventhub-auth';
 const LOGIN_OPERATION_TIMEOUT_MS = 30_000;
 
+/**
+ * Messages on `BroadcastChannel('eventhub-auth')`. The legacy `login` and `logout` are still posted
+ * for tabs running an older bundle. A receiver never clears anything because of a message: every
+ * valid message only starts the transition handler, whose bootstrap decides (ADR 3.9.4).
+ */
 type AuthBroadcastMessage =
   | { type: 'login'; userId: string }
-  | { type: 'logout' };
+  | { type: 'logout' }
+  | { type: 'account_switched'; userId: string }
+  | { type: 'signed_out'; userId: string }
+  | { type: 'accounts_changed' };
+
+const AUTH_BROADCAST_TYPES = new Set([
+  'login',
+  'logout',
+  'account_switched',
+  'signed_out',
+  'accounts_changed',
+]);
+
+function isAuthBroadcastMessage(data: unknown): data is AuthBroadcastMessage {
+  if (!data || typeof data !== 'object') return false;
+  const message = data as { type?: unknown; userId?: unknown };
+  if (typeof message.type !== 'string' || !AUTH_BROADCAST_TYPES.has(message.type)) return false;
+  return message.userId === undefined || typeof message.userId === 'string';
+}
+
+interface TransitionBlock {
+  userId: string;
+  name: string | null;
+  /** No unsaved changes: the tab reloads on its own and its content is unmounted. */
+  reloading: boolean;
+}
+
+interface SyncResult {
+  outcome: 'in_place' | 'reload' | 'failed' | 'superseded';
+  user: UserView | null;
+}
+
+const SUPERSEDED: SyncResult = { outcome: 'superseded', user: null };
 
 function createMemoryAttemptId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -87,6 +151,38 @@ function isAmbiguousTransportError(err: unknown): boolean {
   );
 }
 
+/** The server refused the sign-out for this tab's identity (or the tab is blocked). */
+function isIdentityRefusal(err: unknown): boolean {
+  if (err instanceof AccountContextBlockedError) return true;
+  if (!(err instanceof ApiError)) return false;
+  return (
+    err.status === 401 ||
+    (err.status === 409 && err.code === 'account_context_mismatch') ||
+    (err.status === 403 && err.code === 'csrf_invalid')
+  );
+}
+
+function signOutFailedError(cause: unknown): ApiError {
+  return new ApiError({
+    status: cause instanceof ApiError ? cause.status : 0,
+    code: 'sign_out_failed',
+    description: 'Sign-out failed, you are still signed in.',
+  });
+}
+
+/**
+ * Removes registration drafts of users no longer signed in on this browser (ADR 3.9.6). While
+ * other accounts may still be signed in here, nothing is removed: their ids come with the
+ * account list (phase 6).
+ */
+function pruneDraftsAfterBootstrap(boot: BootstrapAuthResult, activeUserId: string | null): void {
+  const block = boot.multi_account;
+  if (block?.out_of_sync) return;
+  const count = block?.account_count ?? 0;
+  if (count > 1 || (count === 1 && !activeUserId)) return;
+  pruneRegistrationDrafts(activeUserId ? [activeUserId] : []);
+}
+
 interface AuthContextValue {
   user: UserView | null;
   status: AuthStatus;
@@ -98,6 +194,10 @@ interface AuthContextValue {
   adminMfaEnrollmentRequired?: boolean;
   googleOAuthEnabled?: boolean;
   mfaPending?: boolean;
+  /** The bootstrap `multi_account` block; `null` before it arrives or from an older API. */
+  multiAccount?: MultiAccountBootstrapView | null;
+  /** Seconds until the current session expires, from the last bootstrap. */
+  sessionExpiresIn?: number | null;
   kioskLockedEventId: string | null;
   setKioskLockedEventId: (eventId: string | null) => void;
   isAdmin: boolean;
@@ -115,8 +215,10 @@ interface AuthContextValue {
     name: string;
     subscribe_event_announcements: boolean;
   }) => Promise<MessageResponse>;
-  logout: (options?: unknown) => Promise<void>;
-  logoutAll: () => Promise<void>;
+  /** Rejects with `sign_out_failed` when the server did not sign this tab out. */
+  logout: (options?: unknown) => Promise<SignOutResult>;
+  /** Sign out on every device; same rules as `logout`. */
+  logoutAll: () => Promise<SignOutResult>;
   refreshUser: (options?: { forceRefresh?: boolean }) => Promise<UserView | null>;
   setUserDirectly: (user: UserView | null) => void;
   clearSuspendedFlag: () => void;
@@ -136,12 +238,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
   const [mfaPendingFromBootstrap, setMfaPendingFromBootstrap] = useState(false);
   const [kioskLockedEventId, setKioskLockedEventId] = useState<string | null>(null);
+  const [multiAccount, setMultiAccount] = useState<MultiAccountBootstrapView | null>(null);
+  const [sessionExpiresIn, setSessionExpiresIn] = useState<number | null>(null);
+  const [transitionBlock, setTransitionBlock] = useState<TransitionBlock | null>(null);
 
   const userRef = useRef<UserView | null>(null);
   const sessionErrorRef = useRef<string | null>(null);
   const stateEpochRef = useRef(0);
   const activeMeAbortRef = useRef<AbortController | null>(null);
   const authChannelRef = useRef<BroadcastChannel | null>(null);
+  const latestSyncRef = useRef<Promise<SyncResult> | null>(null);
+  const transitionBlockRef = useRef<TransitionBlock | null>(null);
+
+  // A new page lifecycle: mutations wait for this provider's first bootstrap (ADR 3.9.1, 3.9.2).
+  useLayoutEffect(() => {
+    beginAccountIdentityLifecycle();
+  }, []);
 
   const postAuthBroadcast = useCallback((msg: AuthBroadcastMessage) => {
     const existing = authChannelRef.current;
@@ -164,8 +276,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const applyUserState = useCallback((nextUser: UserView | null) => {
-    // Registration drafts belong to one account: drop them when the session ends or changes owner.
-    if (userRef.current && userRef.current.id !== nextUser?.id) clearAllRegistrationDrafts();
+    // Registration drafts are no longer deleted here: they are keyed by user and pruned after
+    // each bootstrap (ADR-multi-account 3.9.6).
     const prevAvatarId = userRef.current?.avatar?.id;
     const nextAvatarId = nextUser?.avatar?.id;
     if (prevAvatarId && prevAvatarId !== nextAvatarId) {
@@ -197,205 +309,265 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     activeMeAbortRef.current = null;
   }, []);
 
+  /**
+   * The browser now holds another account than the one this page was built for: cover the page,
+   * stop its traffic and reload, unless a form has unsaved changes (ADR-multi-account 3.9.3).
+   */
+  const enterBlockedReload = useCallback((serverUser: UserView) => {
+    const keepContent = hasActiveUnsavedChanges();
+    const block: TransitionBlock = {
+      userId: serverUser.id,
+      name: serverUser.name ?? null,
+      reloading: !keepContent,
+    };
+    transitionBlockRef.current = block;
+    flushSync(() => {
+      setTransitionBlock(block);
+    });
+    eventStreamManager.suspend();
+    abortInFlightGets();
+    if (!keepContent) {
+      hardNavigate(currentDocumentPath());
+    }
+  }, []);
+
+  /** The browser is back on an identity this page may render: unblock in place. */
+  const leaveBlockedState = useCallback(() => {
+    if (!transitionBlockRef.current) return;
+    transitionBlockRef.current = null;
+    setTransitionBlock(null);
+    eventStreamManager.resume();
+  }, []);
+
+  /** Signed-out UI in place; session-end handlers start before the state is applied (D12). */
+  const applySignedOutState = useCallback(
+    (reason: SessionEndReason, options?: { clearCsrf?: boolean }) => {
+      const previousUserId = userRef.current?.id ?? null;
+      if (options?.clearCsrf) clearCsrfToken();
+      purgeLegacyAuthStorage();
+      clearAvatarCache();
+      clearPendingAvatarAttempt(previousUserId ?? undefined);
+      void runSessionEndHandlers({ reason, userId: previousUserId });
+      updateSessionError(null);
+      applyUserState(null);
+    },
+    [applyUserState, updateSessionError],
+  );
+
+  const adoptSignedInUser = useCallback(
+    (nextUser: UserView, csrfToken?: string | null): boolean => {
+      cancelPendingMeFetch();
+      clearAvatarCache();
+      if (csrfToken) {
+        advanceSessionCsrfEpoch(csrfToken);
+      }
+      if (applyBootstrapIdentity(nextUser.id) === 'reload') {
+        enterBlockedReload(nextUser);
+        return false;
+      }
+      leaveBlockedState();
+      applyUserState(nextUser);
+      return true;
+    },
+    [applyUserState, cancelPendingMeFetch, enterBlockedReload, leaveBlockedState],
+  );
+
   const setUserDirectly = useCallback(
     (nextUser: UserView | null) => {
       cancelPendingMeFetch();
       updateSessionError(null);
       if (!nextUser) {
         clearAvatarCache();
+        applyUserState(null);
+        return;
+      }
+      if (applyBootstrapIdentity(nextUser.id) === 'reload') {
+        enterBlockedReload(nextUser);
+        return;
       }
       applyUserState(nextUser);
     },
-    [applyUserState, cancelPendingMeFetch, updateSessionError],
+    [applyUserState, cancelPendingMeFetch, enterBlockedReload, updateSessionError],
   );
 
-  const clearLocalAuthState = useCallback(() => {
-    cancelPendingMeFetch();
-    clearCsrfToken();
-    purgeLegacyAuthStorage();
-    clearAvatarCache();
-    clearPendingAvatarAttempt();
-    triggerOfflineCheckInClear();
-    clearAllRegistrationDrafts();
-    updateSessionError(null);
-    applyUserState(null);
-  }, [applyUserState, cancelPendingMeFetch, updateSessionError]);
-
-  const logout = useCallback(
-    async (options?: unknown) => {
-      const localOnly =
-        typeof options === 'object' &&
-        options !== null &&
-        'localOnly' in options &&
-        (options as { localOnly?: unknown }).localOnly === true;
-      if (!localOnly) {
-        try {
-          await apiFetch<void>('/api/v1/auth/logout', {
-            method: 'POST',
-            skipAuthRedirect: true,
-          });
-        } catch {
-          // Best-effort revocation; local auth state and channel broadcast still clear cleanly.
-        }
+  const applyBootstrapResult = useCallback(
+    (boot: BootstrapAuthResult): SyncResult => {
+      if (typeof boot.google_oauth_enabled === 'boolean') {
+        setGoogleOAuthEnabled(boot.google_oauth_enabled);
       }
-      clearLocalAuthState();
-      postAuthBroadcast({ type: 'logout' });
+      setMultiAccount(boot.multi_account ?? null);
+      if (!boot.authenticated || !boot.user) {
+        applyBootstrapIdentity(ANONYMOUS_ACCOUNT_CONTEXT);
+        leaveBlockedState();
+        setSessionExpiresIn(null);
+        pruneDraftsAfterBootstrap(boot, null);
+        applySignedOutState('session_ended');
+        if (boot.mfa_pending) {
+          setMfaPendingFromBootstrap(true);
+          setAuthPhase('verifying_mfa');
+        } else {
+          setMfaPendingFromBootstrap(false);
+        }
+        return { outcome: 'in_place', user: null };
+      }
+      const me = boot.user;
+      if (applyBootstrapIdentity(me.id) === 'reload') {
+        enterBlockedReload(me);
+        return { outcome: 'reload', user: null };
+      }
+      leaveBlockedState();
+      setSessionExpiresIn(boot.session_expires_in ?? null);
+      if (me.status === 'suspended') {
+        pruneDraftsAfterBootstrap(boot, null);
+        applySignedOutState('suspended', { clearCsrf: true });
+        setDeactivatedReason(null);
+        setSuspendedReason('Your account is suspended.');
+        return { outcome: 'in_place', user: null };
+      }
+      if (me.status === 'deactivated') {
+        pruneDraftsAfterBootstrap(boot, null);
+        applySignedOutState('deactivated', { clearCsrf: true });
+        setSuspendedReason(null);
+        setDeactivatedReason('This account is deactivated.');
+        return { outcome: 'in_place', user: null };
+      }
+      pruneDraftsAfterBootstrap(boot, me.id);
+      updateSessionError(null);
+      applyUserState(me);
+      setKioskLockedEventId(boot.kiosk_locked_event_id ?? null);
+      setSuspendedReason(null);
+      setDeactivatedReason(null);
+      return { outcome: 'in_place', user: me };
     },
-    [clearLocalAuthState, postAuthBroadcast],
+    [applySignedOutState, applyUserState, enterBlockedReload, leaveBlockedState, updateSessionError],
   );
 
-  const refreshUser = useCallback(
-    async (options?: { forceRefresh?: boolean }): Promise<UserView | null> => {
+  const applyBootstrapError = useCallback(
+    (err: unknown): SyncResult => {
+      // A failed first bootstrap releases waiting requests into the session-error state.
+      releaseAccountIdentityWaiters();
+      if (err instanceof ApiError && err.code === 'account_suspended') {
+        applySignedOutState('suspended', { clearCsrf: true });
+        setDeactivatedReason(null);
+        setSuspendedReason('Your account is suspended.');
+        return { outcome: 'failed', user: null };
+      }
+      if (err instanceof ApiError && err.code === 'account_deactivated') {
+        applySignedOutState('deactivated', { clearCsrf: true });
+        setSuspendedReason(null);
+        setDeactivatedReason('This account is deactivated.');
+        return { outcome: 'failed', user: null };
+      }
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        applySignedOutState('session_ended', { clearCsrf: true });
+        return { outcome: 'failed', user: null };
+      }
+
+      // Transient network or 5xx error: preserve any existing authenticated user and avoid
+      // concluding the session expired on a temporary outage.
+      if (userRef.current) {
+        setStatus('authenticated');
+        setAuthPhase('authenticated');
+        return { outcome: 'failed', user: userRef.current };
+      }
+      const message =
+        err instanceof ApiError
+          ? getFriendlyErrorMessage(err)
+          : 'Could not reach the server to check your session.';
+      updateSessionError(message);
+      setAuthPhase('error');
+      setStatus('unauthenticated');
+      return { outcome: 'failed', user: null };
+    },
+    [applySignedOutState, updateSessionError],
+  );
+
+  /** One bootstrap, applied through the identity table; a newer run supersedes it. */
+  const runBootstrapSync = useCallback(
+    (options?: { forceRefresh?: boolean }): Promise<SyncResult> => {
       activeMeAbortRef.current?.abort();
       const controller = new AbortController();
       activeMeAbortRef.current = controller;
       const requestEpoch = ++stateEpochRef.current;
 
-      try {
-        const boot = await bootstrapAuth({
-          forceRefresh: options?.forceRefresh,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
-          return null;
-        }
-        if (typeof boot.google_oauth_enabled === 'boolean') {
-          setGoogleOAuthEnabled(boot.google_oauth_enabled);
-        }
-        if (!boot.authenticated || !boot.user) {
-          purgeLegacyAuthStorage();
-          clearAvatarCache();
-          clearPendingAvatarAttempt();
-          triggerOfflineCheckInClear();
-          updateSessionError(null);
-          applyUserState(null);
-          if (boot.mfa_pending) {
-            setMfaPendingFromBootstrap(true);
-            setAuthPhase('verifying_mfa');
-          } else {
-            setMfaPendingFromBootstrap(false);
+      const flight = (async (): Promise<SyncResult> => {
+        try {
+          const boot = await bootstrapAuth({
+            forceRefresh: options?.forceRefresh,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
+            return SUPERSEDED;
           }
-          return null;
+          return applyBootstrapResult(boot);
+        } catch (err) {
+          if (
+            isAbortError(err) ||
+            controller.signal.aborted ||
+            stateEpochRef.current !== requestEpoch
+          ) {
+            return SUPERSEDED;
+          }
+          return applyBootstrapError(err);
+        } finally {
+          if (activeMeAbortRef.current === controller) {
+            activeMeAbortRef.current = null;
+          }
         }
-        const me = boot.user;
-        if (me.status === 'suspended') {
-          clearCsrfToken();
-          purgeLegacyAuthStorage();
-          clearAvatarCache();
-          clearPendingAvatarAttempt();
-          triggerOfflineCheckInClear();
-          updateSessionError(null);
-          applyUserState(null);
-          setDeactivatedReason(null);
-          setSuspendedReason('Your account is suspended.');
-          return null;
-        }
-        if (me.status === 'deactivated') {
-          clearCsrfToken();
-          purgeLegacyAuthStorage();
-          clearAvatarCache();
-          clearPendingAvatarAttempt();
-          triggerOfflineCheckInClear();
-          updateSessionError(null);
-          applyUserState(null);
-          setSuspendedReason(null);
-          setDeactivatedReason('This account is deactivated.');
-          return null;
-        }
-        updateSessionError(null);
-        applyUserState(me);
-        setKioskLockedEventId(boot.kiosk_locked_event_id ?? null);
-        setSuspendedReason(null);
-        setDeactivatedReason(null);
-        return me;
-      } catch (err) {
-        if (
-          isAbortError(err) ||
-          controller.signal.aborted ||
-          stateEpochRef.current !== requestEpoch
-        ) {
-          return null;
-        }
-        if (err instanceof ApiError && err.code === 'account_suspended') {
-          clearCsrfToken();
-          purgeLegacyAuthStorage();
-          clearAvatarCache();
-          clearPendingAvatarAttempt();
-          triggerOfflineCheckInClear();
-          updateSessionError(null);
-          applyUserState(null);
-          setDeactivatedReason(null);
-          setSuspendedReason('Your account is suspended.');
-          return null;
-        }
-        if (err instanceof ApiError && err.code === 'account_deactivated') {
-          clearCsrfToken();
-          purgeLegacyAuthStorage();
-          clearAvatarCache();
-          clearPendingAvatarAttempt();
-          triggerOfflineCheckInClear();
-          updateSessionError(null);
-          applyUserState(null);
-          setSuspendedReason(null);
-          setDeactivatedReason('This account is deactivated.');
-          return null;
-        }
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          clearCsrfToken();
-          purgeLegacyAuthStorage();
-          clearAvatarCache();
-          triggerOfflineCheckInClear();
-          updateSessionError(null);
-          applyUserState(null);
-          return null;
-        }
-
-        // Transient network or 5xx error: preserve any existing authenticated user and avoid
-        // concluding the session expired on a temporary outage.
-        if (userRef.current) {
-          setStatus('authenticated');
-          setAuthPhase('authenticated');
-          return userRef.current;
-        }
-        const message =
-          err instanceof ApiError
-            ? getFriendlyErrorMessage(err)
-            : 'Could not reach the server to check your session.';
-        updateSessionError(message);
-        setAuthPhase('error');
-        setStatus('unauthenticated');
-        return null;
-      } finally {
-        if (activeMeAbortRef.current === controller) {
-          activeMeAbortRef.current = null;
-        }
-      }
+      })();
+      latestSyncRef.current = flight;
+      return flight;
     },
-    [applyUserState, updateSessionError],
+    [applyBootstrapError, applyBootstrapResult],
+  );
+
+  const refreshUser = useCallback(
+    async (options?: { forceRefresh?: boolean }): Promise<UserView | null> => {
+      const result = await runBootstrapSync(options);
+      return result.outcome === 'superseded' ? null : result.user;
+    },
+    [runBootstrapSync],
+  );
+
+  /**
+   * Single-flight transition handler (ADR-multi-account 3.9.3): a forced bootstrap applied with
+   * the identity table, so the page follows the server in place or blocks and reloads. A focus
+   * or visibility refresh keeps the cached CSRF token, as the plain revalidation did before.
+   */
+  const handleAccountTransition = useCallback(
+    async (reason: AccountTransitionReason): Promise<AccountTransitionOutcome> => {
+      const revalidateOnly = reason === 'focus';
+      if (!revalidateOnly) invalidateCsrfEpoch();
+      let flight = runBootstrapSync({ forceRefresh: !revalidateOnly });
+      for (let hop = 0; hop < 4; hop += 1) {
+        const result = await flight;
+        if (result.outcome !== 'superseded') {
+          return result.outcome === 'failed' ? 'failed' : result.outcome;
+        }
+        const latest = latestSyncRef.current;
+        if (!latest || latest === flight) return 'failed';
+        flight = latest;
+      }
+      return 'failed';
+    },
+    [runBootstrapSync],
   );
 
   useEffect(() => {
-    const handleUnauthorized = () => {
-      cancelPendingMeFetch();
-      clearCsrfToken();
-      purgeLegacyAuthStorage();
-      clearAvatarCache();
-      triggerOfflineCheckInClear();
-      updateSessionError(null);
-      applyUserState(null);
-      postAuthBroadcast({ type: 'logout' });
+    setTransitionHandler((reason) => handleAccountTransition(reason));
+    return () => {
+      setTransitionHandler(null);
     };
-    setUnauthorizedHandler(handleUnauthorized);
-    setAvatarUnauthorizedHandler(handleUnauthorized);
+  }, [handleAccountTransition]);
+
+  useEffect(() => {
     setAdminMfaRequiredHandler(() => {
       setAdminMfaEnrollmentRequired(true);
     });
     return () => {
-      setUnauthorizedHandler(null);
-      setAvatarUnauthorizedHandler(null);
       setAdminMfaRequiredHandler(null);
     };
-  }, [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError]);
+  }, []);
 
   useEffect(() => {
     purgeLegacyAuthStorage();
@@ -414,40 +586,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshUser]);
 
   useEffect(() => {
-    const handleFocusOrOnline = () => {
-      if (userRef.current || sessionErrorRef.current) {
-        void refreshUser();
+    const refreshOnReturn = () => {
+      if (userRef.current || sessionErrorRef.current || transitionBlockRef.current) {
+        void requestTransition('focus');
       }
     };
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && (userRef.current || sessionErrorRef.current)) {
-        void refreshUser();
+      if (document.visibilityState === 'visible') {
+        refreshOnReturn();
       }
     };
-    window.addEventListener('focus', handleFocusOrOnline);
-    window.addEventListener('online', handleFocusOrOnline);
+    window.addEventListener('focus', refreshOnReturn);
+    window.addEventListener('online', refreshOnReturn);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.removeEventListener('focus', handleFocusOrOnline);
-      window.removeEventListener('online', handleFocusOrOnline);
+      window.removeEventListener('focus', refreshOnReturn);
+      window.removeEventListener('online', refreshOnReturn);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [refreshUser]);
+  }, []);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const channel = new BroadcastChannel(AUTH_CHANNEL_NAME);
     authChannelRef.current = channel;
-    const onMessage = (event: MessageEvent<AuthBroadcastMessage>) => {
-      const msg = event.data;
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'logout') {
-        clearLocalAuthState();
-      } else if (msg.type === 'login') {
-        invalidateCsrfEpoch();
-        clearAvatarCache();
-        void refreshUser({ forceRefresh: true });
-      }
+    const onMessage = (event: MessageEvent<unknown>) => {
+      // Nothing is cleared because of a message; the server's answer decides (ADR 3.9.4).
+      if (!isAuthBroadcastMessage(event.data)) return;
+      void requestTransition('broadcast');
     };
     channel.addEventListener('message', onMessage);
     return () => {
@@ -457,7 +623,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       channel.removeEventListener('message', onMessage);
       channel.close();
     };
-  }, [clearLocalAuthState, refreshUser]);
+  }, []);
 
   const reconcileAttemptSession = useCallback(
     async (attemptId: string, originalErr: unknown): Promise<UserView> => {
@@ -476,10 +642,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           },
         });
         if (boot.authenticated && boot.user && boot.attempt_matched === true) {
-          cancelPendingMeFetch();
-          clearAvatarCache();
-          advanceSessionCsrfEpoch(boot.csrf_token);
-          applyUserState(boot.user);
+          setMultiAccount(boot.multi_account ?? null);
+          adoptSignedInUser(boot.user, boot.csrf_token);
           postAuthBroadcast({ type: 'login', userId: boot.user.id });
           return boot.user;
         }
@@ -529,7 +693,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [applyUserState, cancelPendingMeFetch, postAuthBroadcast],
+    [adoptSignedInUser, postAuthBroadcast],
   );
 
   const login = useCallback(
@@ -555,12 +719,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             expiresIn: data.expires_in,
           };
         }
-        cancelPendingMeFetch();
-        clearAvatarCache();
-        if (data.csrf_token) {
-          advanceSessionCsrfEpoch(data.csrf_token);
-        }
-        applyUserState(data.user);
+        adoptSignedInUser(data.user, data.csrf_token);
         postAuthBroadcast({ type: 'login', userId: data.user.id });
         return { status: 'authenticated', user: data.user };
       } catch (err) {
@@ -572,13 +731,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [
-      applyUserState,
-      cancelPendingMeFetch,
-      postAuthBroadcast,
-      reconcileAttemptSession,
-      updateSessionError,
-    ],
+    [adoptSignedInUser, postAuthBroadcast, reconcileAttemptSession, updateSessionError],
   );
 
   const completeMfaLogin = useCallback(
@@ -606,12 +759,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           timeoutMs: LOGIN_OPERATION_TIMEOUT_MS,
           skipAuthRedirect: true,
         });
-        cancelPendingMeFetch();
-        clearAvatarCache();
-        if (data.csrf_token) {
-          advanceSessionCsrfEpoch(data.csrf_token);
-        }
-        applyUserState(data.user);
+        adoptSignedInUser(data.user, data.csrf_token);
         postAuthBroadcast({ type: 'login', userId: data.user.id });
         return data.user;
       } catch (err) {
@@ -622,7 +770,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [applyUserState, cancelPendingMeFetch, postAuthBroadcast, reconcileAttemptSession],
+    [adoptSignedInUser, postAuthBroadcast, reconcileAttemptSession],
   );
 
   const completePasskeyLogin = useCallback(
@@ -630,16 +778,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSuspendedReason(null);
       setDeactivatedReason(null);
       updateSessionError(null);
-      cancelPendingMeFetch();
-      clearAvatarCache();
-      if (data.csrf_token) {
-        advanceSessionCsrfEpoch(data.csrf_token);
-      }
-      applyUserState(data.user);
+      adoptSignedInUser(data.user, data.csrf_token);
       postAuthBroadcast({ type: 'login', userId: data.user.id });
       return data.user;
     },
-    [applyUserState, cancelPendingMeFetch, postAuthBroadcast, updateSessionError],
+    [adoptSignedInUser, postAuthBroadcast, updateSessionError],
   );
 
   const reconcilePasskeyLogin = useCallback(
@@ -673,14 +816,80 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const logoutAll = useCallback(async () => {
-    try {
-      await apiFetch<void>('/api/v1/auth/logout-all', { method: 'POST', skipAuthRedirect: true });
-    } finally {
-      clearLocalAuthState();
+  /** The server confirmed that this tab's identity is signed out: clear, then tell other tabs. */
+  const finishConfirmedSignOut = useCallback(
+    (userId: string | null) => {
+      cancelPendingMeFetch();
+      clearCsrfToken();
+      purgeLegacyAuthStorage();
+      clearAvatarCache();
+      clearPendingAvatarAttempt(userId ?? undefined);
+      void runSessionEndHandlers({ reason: 'signed_out', userId });
+      if (userId) clearRegistrationDraftsForUser(userId);
+      applyBootstrapIdentity(ANONYMOUS_ACCOUNT_CONTEXT);
+      leaveBlockedState();
+      setSessionExpiresIn(null);
+      updateSessionError(null);
+      applyUserState(null);
+      if (userId) postAuthBroadcast({ type: 'signed_out', userId });
       postAuthBroadcast({ type: 'logout' });
-    }
-  }, [clearLocalAuthState, postAuthBroadcast]);
+    },
+    [applyUserState, cancelPendingMeFetch, leaveBlockedState, postAuthBroadcast, updateSessionError],
+  );
+
+  /**
+   * Posts a sign-out and clears local state only once the server confirmed it: a 2xx, or a
+   * refusal whose forced bootstrap shows this tab's identity signed out. When the browser holds
+   * another identity the transition handler takes over and nothing is cleared or broadcast.
+   */
+  const signOutVia = useCallback(
+    async (path: string): Promise<SignOutResult> => {
+      const userId = userRef.current?.id ?? null;
+      try {
+        await apiFetch<void>(path, {
+          method: 'POST',
+          skipAuthRedirect: true,
+          retryOnTransient: false,
+        });
+      } catch (err) {
+        if (!isIdentityRefusal(err)) {
+          throw signOutFailedError(err);
+        }
+        const outcome = await (getPendingTransition() ?? requestTransition('sign_out_refused'));
+        const current = getCurrentAccountContext();
+        if (outcome === 'in_place' && current === ANONYMOUS_ACCOUNT_CONTEXT) {
+          finishConfirmedSignOut(userId);
+          return 'signed_out';
+        }
+        if (outcome === 'reload' || (outcome === 'in_place' && current !== null && current !== userId)) {
+          return 'superseded';
+        }
+        throw signOutFailedError(err);
+      }
+      finishConfirmedSignOut(userId);
+      return 'signed_out';
+    },
+    [finishConfirmedSignOut],
+  );
+
+  const logout = useCallback(
+    async (options?: unknown): Promise<SignOutResult> => {
+      const localOnly =
+        typeof options === 'object' &&
+        options !== null &&
+        'localOnly' in options &&
+        (options as { localOnly?: unknown }).localOnly === true;
+      if (localOnly) {
+        // The caller's own server call already ended the session (account deactivation).
+        finishConfirmedSignOut(userRef.current?.id ?? null);
+        return 'signed_out';
+      }
+      return signOutVia('/api/v1/auth/logout');
+    },
+    [finishConfirmedSignOut, signOutVia],
+  );
+
+  const logoutAll = useCallback(() => signOutVia('/api/v1/auth/logout-all'), [signOutVia]);
 
   const clearSuspendedFlag = useCallback(() => {
     setSuspendedReason(null);
@@ -702,6 +911,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       adminMfaEnrollmentRequired,
       googleOAuthEnabled,
       mfaPending: mfaPendingFromBootstrap || authPhase === 'verifying_mfa',
+      multiAccount,
+      sessionExpiresIn,
       kioskLockedEventId,
       setKioskLockedEventId,
       isAdmin: user?.role === 'admin',
@@ -727,6 +938,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       adminMfaEnrollmentRequired,
       googleOAuthEnabled,
       mfaPendingFromBootstrap,
+      multiAccount,
+      sessionExpiresIn,
       kioskLockedEventId,
       login,
       completeMfaLogin,
@@ -742,7 +955,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {/* A tab about to reload as another account keeps none of the previous account's page. */}
+      {transitionBlock?.reloading ? null : children}
+      {transitionBlock ? (
+        <AccountTransitionOverlay
+          accountName={transitionBlock.name}
+          reloading={transitionBlock.reloading}
+        />
+      ) : null}
+    </AuthContext.Provider>
+  );
 }
 
 // eslint-disable-next-line react-refresh/only-export-components

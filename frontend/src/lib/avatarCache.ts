@@ -1,17 +1,19 @@
 import type { AvatarView } from '../types/api';
+import {
+  confirmPreBootstrapResponse,
+  isAccountContextMismatch,
+  reportAccountContextMismatch,
+  requestTransition,
+  trackRequest,
+  withReadAccountContext,
+} from './requestIdentity';
 
 const MAX_CONCURRENT_AVATAR_FETCHES = 4;
 const MAX_CACHE_ENTRIES = 200;
+/** Legacy single key; the current key adds the user pid (ADR-multi-account 3.9.6). */
 const AVATAR_UPLOAD_ATTEMPT_KEY = 'eventhub_avatar_upload_attempt';
 const UUID_V4_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-type UnauthorizedCallback = () => void;
-let onUnauthorizedCallback: UnauthorizedCallback | null = null;
-
-export function setAvatarUnauthorizedHandler(cb: UnauthorizedCallback | null): void {
-  onUnauthorizedCallback = cb;
-}
 
 interface CacheEntry {
   blobUrl: string;
@@ -140,6 +142,43 @@ function pumpQueue(): void {
   }
 }
 
+async function sendAvatarRequest(url: string, signal: AbortSignal): Promise<Response> {
+  let echoRetried = false;
+  for (;;) {
+    const identity = withReadAccountContext({});
+    const tracked = trackRequest('GET', signal);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'GET',
+        credentials: 'include',
+        headers: identity.headers,
+        signal: tracked.signal,
+      });
+    } finally {
+      tracked.release();
+    }
+    if (
+      identity.preBootstrap &&
+      !echoRetried &&
+      (await confirmPreBootstrapResponse(res, identity)) === 'retry'
+    ) {
+      echoRetried = true;
+      continue;
+    }
+    return res;
+  }
+}
+
+async function readErrorCode(res: Response): Promise<{ error?: string } | null> {
+  try {
+    const parsed = JSON.parse(await res.text()) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as { error?: string }) : null;
+  } catch {
+    return null;
+  }
+}
+
 async function executeAvatarFetch(item: QueueItem): Promise<void> {
   const { cacheKey, avatarId, url, sessionKey, userKey, entry, resolve } = item;
   try {
@@ -148,11 +187,8 @@ async function executeAvatarFetch(item: QueueItem): Promise<void> {
       return;
     }
 
-    const res = await fetch(url, {
-      method: 'GET',
-      credentials: 'include',
-      signal: entry.controller.signal,
-    });
+    // Carries the tab's identity like every other API call site (ADR-multi-account 3.9.2).
+    const res = await sendAvatarRequest(url, entry.controller.signal);
 
     if (entry.cancelled || activeSessionKey !== sessionKey) {
       resolve(null);
@@ -161,8 +197,18 @@ async function executeAvatarFetch(item: QueueItem): Promise<void> {
 
     if (res.status === 401) {
       failedKeys.add(cacheKey);
-      clearAvatarCache();
-      onUnauthorizedCallback?.();
+      // The transition handler's bootstrap decides what the tab shows next.
+      void requestTransition('unauthorized');
+      resolve(null);
+      return;
+    }
+
+    if (res.status === 409) {
+      const body = await readErrorCode(res);
+      if (isAccountContextMismatch(res.status, body?.error)) {
+        reportAccountContextMismatch(res.status, body);
+      }
+      failedKeys.add(cacheKey);
       resolve(null);
       return;
     }
@@ -396,11 +442,33 @@ interface StoredAttemptRecord {
   userId?: string;
 }
 
+function attemptKeyFor(userId: string): string {
+  return `${AVATAR_UPLOAD_ATTEMPT_KEY}:${encodeURIComponent(userId)}`;
+}
+
+function parseAttemptRecord(raw: string | null): StoredAttemptRecord | null {
+  if (!raw) return null;
+  if (UUID_V4_PATTERN.test(raw)) return { attemptId: raw };
+  try {
+    const parsed = JSON.parse(raw) as Partial<StoredAttemptRecord> | null;
+    if (!parsed || typeof parsed.attemptId !== 'string' || !UUID_V4_PATTERN.test(parsed.attemptId)) {
+      return null;
+    }
+    return typeof parsed.userId === 'string'
+      ? { attemptId: parsed.attemptId, userId: parsed.userId }
+      : { attemptId: parsed.attemptId };
+  } catch {
+    return null;
+  }
+}
+
+/** Remembers an avatar upload attempt for its user only, so another account never adopts it. */
 export function savePendingAvatarAttempt(attemptId: string, userId?: string): void {
   if (!UUID_V4_PATTERN.test(attemptId)) return;
   try {
     const payload: StoredAttemptRecord = userId ? { attemptId, userId } : { attemptId };
-    window.sessionStorage.setItem(AVATAR_UPLOAD_ATTEMPT_KEY, JSON.stringify(payload));
+    const key = userId ? attemptKeyFor(userId) : AVATAR_UPLOAD_ATTEMPT_KEY;
+    window.sessionStorage.setItem(key, JSON.stringify(payload));
   } catch {
     // Ignore storage unavailability in restricted browsing contexts.
   }
@@ -408,28 +476,48 @@ export function savePendingAvatarAttempt(attemptId: string, userId?: string): vo
 
 export function loadPendingAvatarAttempt(userId?: string): string | null {
   try {
-    const raw = window.sessionStorage.getItem(AVATAR_UPLOAD_ATTEMPT_KEY);
-    if (!raw) return null;
-    if (UUID_V4_PATTERN.test(raw)) {
-      return raw;
+    if (userId) {
+      const own = parseAttemptRecord(window.sessionStorage.getItem(attemptKeyFor(userId)));
+      if (own && (!own.userId || own.userId === userId)) return own.attemptId;
     }
-    const parsed = JSON.parse(raw) as Partial<StoredAttemptRecord> | null;
-    if (!parsed || typeof parsed.attemptId !== 'string' || !UUID_V4_PATTERN.test(parsed.attemptId)) {
-      clearPendingAvatarAttempt();
+    // An attempt saved by the previous bundle under the single legacy key.
+    const rawLegacy = window.sessionStorage.getItem(AVATAR_UPLOAD_ATTEMPT_KEY);
+    const legacy = parseAttemptRecord(rawLegacy);
+    if (!legacy) {
+      if (rawLegacy) window.sessionStorage.removeItem(AVATAR_UPLOAD_ATTEMPT_KEY);
       return null;
     }
-    if (userId && parsed.userId && parsed.userId !== userId) {
+    if (userId && legacy.userId && legacy.userId !== userId) {
       return null;
     }
-    return parsed.attemptId;
+    return legacy.attemptId;
   } catch {
     return null;
   }
 }
 
-export function clearPendingAvatarAttempt(): void {
+/**
+ * Forgets the pending attempt of `userId` (and a legacy entry of that user). Without a user it
+ * forgets every pending attempt in this tab.
+ */
+export function clearPendingAvatarAttempt(userId?: string): void {
   try {
-    window.sessionStorage.removeItem(AVATAR_UPLOAD_ATTEMPT_KEY);
+    if (userId) {
+      window.sessionStorage.removeItem(attemptKeyFor(userId));
+      const legacy = parseAttemptRecord(window.sessionStorage.getItem(AVATAR_UPLOAD_ATTEMPT_KEY));
+      if (!legacy || !legacy.userId || legacy.userId === userId) {
+        window.sessionStorage.removeItem(AVATAR_UPLOAD_ATTEMPT_KEY);
+      }
+      return;
+    }
+    const keys: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i += 1) {
+      const key = window.sessionStorage.key(i);
+      if (key === AVATAR_UPLOAD_ATTEMPT_KEY || key?.startsWith(`${AVATAR_UPLOAD_ATTEMPT_KEY}:`)) {
+        keys.push(key);
+      }
+    }
+    for (const key of keys) window.sessionStorage.removeItem(key);
   } catch {
     // Ignore storage unavailability.
   }

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from '../AuthContext';
 import { RequireAdmin, RequireAuth } from '../../components/layout/Guards';
 import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../../lib/csrf';
+import { getPendingTransition } from '../../lib/requestIdentity';
 import type { UserView } from '../../types/api';
 
 function makeUser(overrides: Partial<UserView> = {}): UserView {
@@ -465,7 +466,7 @@ describe('AuthProvider, bootstrap, recovery & multi-tab BroadcastChannel sync', 
     expect(screen.getByTestId('auth-user')).toHaveTextContent('member@example.com:user');
   });
 
-  it('broadcasts login and logout across tabs via BroadcastChannel without passing secrets or touching Web Storage', async () => {
+  it('broadcasts login and logout only after the server confirmed them; received messages only trigger a bootstrap (ADR-multi-account 3.9.4)', async () => {
     const observerMessages: unknown[] = [];
     const peerChannel = new BroadcastChannel('eventhub-auth');
     peerChannel.addEventListener('message', (evt: MessageEvent) => {
@@ -524,12 +525,30 @@ describe('AuthProvider, bootstrap, recovery & multi-tab BroadcastChannel sync', 
     expect(sessionStorage.length).toBe(0);
     expect(localStorage.length).toBe(0);
 
-    // Another tab logs out -> peerChannel broadcasts logout -> this tab clears state immediately
+    // Superseded behavior (PLAN.md D11): a message alone clears nothing. While the server still
+    // holds the session, a `logout` message only makes this tab check, and it stays signed in.
+    const bootstrapCount = () => requests.filter((r) => r.url === '/api/v1/auth/bootstrap').length;
+    const before = bootstrapCount();
     act(() => {
       peerChannel.postMessage({ type: 'logout' });
     });
-    expect(screen.getByTestId('auth-status')).toHaveTextContent('unauthenticated');
-    expect(getCachedCsrfToken()).toBeNull();
+    await waitFor(() => {
+      expect(bootstrapCount()).toBe(before + 1);
+    });
+    await waitFor(() => expect(getPendingTransition()).toBeNull());
+    expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
+    expect(getCachedCsrfToken()).toBe('a.boot-session');
+
+    // Another tab signed out on the server -> its message makes this tab check -> signed out.
+    authed = false;
+    act(() => {
+      peerChannel.postMessage({ type: 'logout' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('auth-status')).toHaveTextContent('unauthenticated');
+    });
+    await waitFor(() => expect(getPendingTransition()).toBeNull());
+    expect(getCachedCsrfToken()).toBe('p.pre-token');
 
     // Another tab logs in -> peerChannel broadcasts login -> this tab refreshes via /bootstrap
     authed = true;
@@ -540,9 +559,10 @@ describe('AuthProvider, bootstrap, recovery & multi-tab BroadcastChannel sync', 
     await waitFor(() => {
       expect(screen.getByTestId('auth-status')).toHaveTextContent('authenticated');
     });
+    await waitFor(() => expect(getPendingTransition()).toBeNull());
     expect(getCachedCsrfToken()).toBe('a.boot-session');
 
-    // Local logoutAll revokes via backend and broadcasts logout
+    // Local logoutAll revokes via backend, then clears and broadcasts
     fireEvent.click(screen.getByRole('button', { name: 'DoLogoutAll' }));
     await waitFor(() => {
       expect(screen.getByTestId('auth-status')).toHaveTextContent('unauthenticated');
@@ -550,7 +570,10 @@ describe('AuthProvider, bootstrap, recovery & multi-tab BroadcastChannel sync', 
     expect(requests.some((r) => r.url === '/api/v1/auth/logout-all' && r.method === 'POST')).toBe(
       true,
     );
-    expect(observerMessages.at(-1)).toEqual({ type: 'logout' });
+    expect(observerMessages.slice(-2)).toEqual([
+      { type: 'signed_out', userId: 'user-77' },
+      { type: 'logout' },
+    ]);
     expect(getCachedCsrfToken()).toBeNull();
     peerChannel.close();
   });

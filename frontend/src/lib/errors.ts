@@ -18,6 +18,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   forbidden: 'You do not have permission to do this.',
   csrf_invalid: 'Your security token expired or did not match. Refresh the page and try again.',
   csrf_origin_rejected: 'This request origin is not permitted.',
+  account_context_mismatch:
+    'This browser is now signed in to a different account than this tab shows. Reload the page to continue.',
+  invalid_account_context: 'This page sent an invalid account identity. Reload the page and try again.',
+  sign_out_failed: 'Sign-out failed, you are still signed in. Try again.',
   invalid_role: 'Select a valid role.',
   last_admin_protected: 'The last active admin cannot be demoted.',
   cannot_review_own_submission: 'You cannot review your own proposal.',

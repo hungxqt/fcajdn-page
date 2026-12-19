@@ -1,4 +1,4 @@
-import type { UserView } from '../types/api';
+import type { MultiAccountBootstrapView, UserView } from '../types/api';
 import { ApiError } from './apiError';
 import {
   DEFAULT_SAFE_RETRY_CONFIG,
@@ -17,6 +17,10 @@ export interface BootstrapAuthResult {
   google_oauth_enabled?: boolean;
   mfa_pending?: boolean;
   kiosk_locked_event_id?: string | null;
+  /** Multi-account state of this browser; absent from an older API (means disabled). */
+  multi_account?: MultiAccountBootstrapView;
+  /** Seconds until the session's `expires_at` (authenticated answers only). */
+  session_expires_in?: number;
   fromLegacyFallback?: boolean;
 }
 
@@ -290,6 +294,24 @@ async function legacyBootstrapFallback(
   };
 }
 
+function parseMultiAccount(raw: unknown): MultiAccountBootstrapView | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const block = raw as Record<string, unknown>;
+  if (typeof block.enabled !== 'boolean') return undefined;
+  const parsed: MultiAccountBootstrapView = { enabled: block.enabled };
+  if (
+    typeof block.account_count === 'number' &&
+    Number.isInteger(block.account_count) &&
+    block.account_count >= 0
+  ) {
+    parsed.account_count = block.account_count;
+  }
+  if (typeof block.out_of_sync === 'boolean') {
+    parsed.out_of_sync = block.out_of_sync;
+  }
+  return parsed;
+}
+
 async function fetchBootstrapInternal(
   requestEpoch: number,
   options?: {
@@ -337,6 +359,15 @@ async function fetchBootstrapInternal(
 
     setCsrfToken(data.csrf_token, requestEpoch);
 
+    const multiAccount = parseMultiAccount(data.multi_account);
+    const sessionExpiresIn =
+      data.authenticated &&
+      typeof data.session_expires_in === 'number' &&
+      Number.isFinite(data.session_expires_in) &&
+      data.session_expires_in >= 0
+        ? data.session_expires_in
+        : undefined;
+
     return {
       authenticated: data.authenticated,
       user: data.authenticated ? (data.user ?? null) : null,
@@ -350,6 +381,8 @@ async function fetchBootstrapInternal(
         typeof data.kiosk_locked_event_id === 'string' && data.kiosk_locked_event_id.length > 0
           ? data.kiosk_locked_event_id
           : null,
+      ...(multiAccount ? { multi_account: multiAccount } : {}),
+      ...(sessionExpiresIn !== undefined ? { session_expires_in: sessionExpiresIn } : {}),
     };
   } catch (err) {
     if (err instanceof TransportFailureError) {
@@ -363,6 +396,9 @@ async function fetchBootstrapInternal(
  * Single-flight authentication bootstrap (`GET /api/v1/auth/bootstrap`).
  * Deduplicates concurrent initialization calls, survives React StrictMode unmount without cancelling
  * shared work needed by other callers, and prevents stale responses from clobbering newer epochs.
+ *
+ * Identity discovery: this request, `/api/v1/auth/csrf` and the legacy fallback (`/api/v1/me`)
+ * send no `X-Account-Context` and never wait for the tab's identity (ADR-multi-account 3.9.2).
  */
 export async function bootstrapAuth(options?: {
   forceRefresh?: boolean;

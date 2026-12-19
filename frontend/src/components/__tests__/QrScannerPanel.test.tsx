@@ -433,6 +433,8 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
           { status: 200 },
         );
       }
+      // Sign-out clears local state only after the server confirmed it (ADR-multi-account 3.9.4).
+      if (url === '/api/v1/auth/logout') return new Response(null, { status: 204 });
       return new Response('{}', { status: 404 });
     });
 

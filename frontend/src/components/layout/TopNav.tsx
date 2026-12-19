@@ -2,9 +2,11 @@ import { ACCOUNT_PATHS, isAccountPath } from '@/lib/redirect';
 import { Award, LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { getFriendlyErrorMessage } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import { authReturnPathFor, withNextParam } from '@/lib/redirect';
 import { Button, buttonVariants } from '@/components/ui/Button';
+import { toast } from '@/components/ui/shadcn/toast';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import {
   DropdownMenu,
@@ -54,9 +56,15 @@ export function TopNav() {
   const registerTo = withNextParam('/register', guestReturnPath);
 
   const handleLogout = () => {
-    void logout().finally(() => {
-      navigate('/events');
-    });
+    logout().then(
+      (result) => {
+        // `superseded`: this browser holds another account; the transition overlay takes over.
+        if (result !== 'superseded') navigate('/events');
+      },
+      (err: unknown) => {
+        toast.error(getFriendlyErrorMessage(err));
+      },
+    );
   };
 
   const mainLinks = [

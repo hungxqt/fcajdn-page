@@ -178,7 +178,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         if (!mountedRef.current) return 'pending_reconcile';
 
         if (statusRes !== 'not_found' && statusRes.status === 'active') {
-          clearPendingAvatarAttempt();
+          clearPendingAvatarAttempt(user?.id);
           setUnresolvedAttemptId(null);
           applyStatusSnapshot(statusRes, latestMe);
           await refreshUser();
@@ -195,7 +195,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         }
 
         if (statusRes !== 'not_found' && statusRes.status === 'retired') {
-          clearPendingAvatarAttempt();
+          clearPendingAvatarAttempt(user?.id);
           setUnresolvedAttemptId(null);
           applyStatusSnapshot(statusRes, latestMe);
           setPhase('idle');
@@ -217,7 +217,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         try {
           const abandonRes = await abandonAvatarUpload(attemptId, versionToMatch);
           if (!mountedRef.current) return 'pending_reconcile';
-          clearPendingAvatarAttempt();
+          clearPendingAvatarAttempt(user?.id);
           setUnresolvedAttemptId(null);
           applyStatusSnapshot(abandonRes, latestMe);
           setPhase('idle');
@@ -232,7 +232,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           if (!mountedRef.current) return 'pending_reconcile';
           if (abandonErr instanceof ApiError) {
             if (abandonErr.code === 'avatar_already_committed') {
-              clearPendingAvatarAttempt();
+              clearPendingAvatarAttempt(user?.id);
               setUnresolvedAttemptId(null);
               await refreshUser();
               if (!mountedRef.current) return 'committed';
@@ -381,7 +381,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         try {
           const abandonRes = await abandonAvatarUpload(attemptId, avatarVersion);
           if (!mountedRef.current) return;
-          clearPendingAvatarAttempt();
+          clearPendingAvatarAttempt(user?.id);
           setUnresolvedAttemptId(null);
           applyStatusSnapshot(abandonRes);
           setPhase('idle');
@@ -390,7 +390,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           if (!mountedRef.current) return;
           if (abandonErr instanceof ApiError) {
             if (abandonErr.code === 'avatar_already_committed') {
-              clearPendingAvatarAttempt();
+              clearPendingAvatarAttempt(user?.id);
               setUnresolvedAttemptId(null);
               await refreshUser();
               if (!mountedRef.current) return;
@@ -415,7 +415,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
     inFlightAttemptRef.current = null;
 
     if (outcome.kind === 'success') {
-      clearPendingAvatarAttempt();
+      clearPendingAvatarAttempt(user?.id);
       setUnresolvedAttemptId(null);
       setUserDirectly(outcome.user);
       resetLocalSelection();
@@ -426,7 +426,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
     }
 
     if (outcome.kind === 'validation_rejected') {
-      clearPendingAvatarAttempt();
+      clearPendingAvatarAttempt(user?.id);
       setUnresolvedAttemptId(null);
       setPhase('idle');
       setProgress(0);
@@ -435,7 +435,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
     }
 
     if (outcome.kind === 'unauthorized' || outcome.kind === 'forbidden') {
-      clearPendingAvatarAttempt();
+      clearPendingAvatarAttempt(user?.id);
       setUnresolvedAttemptId(null);
       setPhase('idle');
       setProgress(0);
@@ -444,7 +444,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
     }
 
     if (outcome.kind === 'rate_limited') {
-      clearPendingAvatarAttempt();
+      clearPendingAvatarAttempt(user?.id);
       setUnresolvedAttemptId(null);
       setPhase('idle');
       setProgress(0);
@@ -456,7 +456,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
     }
 
     if (outcome.kind === 'version_conflict') {
-      clearPendingAvatarAttempt();
+      clearPendingAvatarAttempt(user?.id);
       setUnresolvedAttemptId(null);
       await refreshUser();
       if (!mountedRef.current) return;
@@ -473,7 +473,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         await reconcileAttempt(attemptId);
         return;
       }
-      clearPendingAvatarAttempt();
+      clearPendingAvatarAttempt(user?.id);
       setUnresolvedAttemptId(null);
       setPhase('idle');
       setProgress(0);
@@ -483,7 +483,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
     }
 
     if (outcome.kind === 'retired_failure') {
-      clearPendingAvatarAttempt();
+      clearPendingAvatarAttempt(user?.id);
       setUnresolvedAttemptId(null);
       const is503Retired = outcome.error.status === 503;
       if (is503Retired && autoRetriedCount === 0 && !userAbortedRef.current) {

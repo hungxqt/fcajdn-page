@@ -1,5 +1,5 @@
 import { ApiError } from './apiError';
-import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
+import { isSafeSameOriginApiUrl } from './avatarCache';
 import {
   advanceSessionCsrfEpoch,
   clearCsrfToken,
@@ -17,7 +17,20 @@ import {
   parseRetryAfterSeconds as parseHttpRetryAfterSeconds,
   sleepWithAbort,
 } from './httpRetry';
-import { purgeLegacyAuthStorage } from './storage';
+import {
+  AccountContextBlockedError,
+  confirmPreBootstrapResponse,
+  isAccountContextMismatch,
+  isCredentialErrorCode,
+  mayRetryAfterCsrfInvalid,
+  reportAccountContextMismatch,
+  requestTransition,
+  shouldResendGetAfterMismatch,
+  trackRequest,
+  withAccountContext,
+  withReadAccountContext,
+  type AccountContextRequest,
+} from './requestIdentity';
 
 export { ApiError } from './apiError';
 import type {
@@ -159,39 +172,20 @@ import type {
   UpdateLabChecklistTemplateRequest,
 } from '../types/api';
 
-type UnauthorizedHandler = () => void;
-let unauthorizedHandler: UnauthorizedHandler | null = null;
 type AdminMfaRequiredHandler = () => void;
 let adminMfaRequiredHandler: AdminMfaRequiredHandler | null = null;
-type OfflineCheckInClearHandler = () => Promise<void> | void;
-let offlineCheckInClearHandler: OfflineCheckInClearHandler | null = null;
-
-export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
-  unauthorizedHandler = handler;
-}
 
 export function setAdminMfaRequiredHandler(handler: AdminMfaRequiredHandler | null): void {
   adminMfaRequiredHandler = handler;
 }
 
-export function setOfflineCheckInClearHandler(handler: OfflineCheckInClearHandler | null): void {
-  offlineCheckInClearHandler = handler;
-}
-
-export function triggerOfflineCheckInClear(): void {
-  try {
-    void offlineCheckInClearHandler?.();
-  } catch {
-    // Best-effort local encrypted cache wipe.
-  }
-}
-
+/**
+ * A request found the session ended. Only the CSRF cache is dropped here; the transition
+ * handler's bootstrap decides what happened and what the tab shows (ADR-multi-account 3.9.2).
+ */
 export function notifyUnauthorized(): void {
   clearCsrfToken();
-  purgeLegacyAuthStorage();
-  clearAvatarCache();
-  triggerOfflineCheckInClear();
-  unauthorizedHandler?.();
+  void requestTransition('unauthorized');
 }
 
 const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -209,6 +203,11 @@ export interface ApiRequestOptions {
   maxAttempts?: number;
   /** Optional per-attempt timeout in milliseconds. */
   timeoutMs?: number;
+  /**
+   * Sent from the account transition overlay while this tab is blocked: the request speaks for
+   * the browser's current identity instead of failing with `AccountContextBlockedError`.
+   */
+  accountOverlay?: boolean;
 }
 
 function isNonRetryableMutation(method: string, path: string): boolean {
@@ -268,6 +267,13 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   }
   if (
     method === 'POST' &&
+    (/^\/api\/v1\/auth\/accounts\/(switch|remove|logout-all|regroup)$/.test(cleanPath) ||
+      cleanPath === '/api/v1/me/offline-check-ins/discards')
+  ) {
+    return true;
+  }
+  if (
+    method === 'POST' &&
     (cleanPath === '/api/v1/auth/login' ||
       cleanPath === '/api/v1/auth/login/mfa' ||
       cleanPath === '/api/v1/auth/passkeys/login/finish' ||
@@ -293,6 +299,7 @@ const SESSION_PROMOTING_PATHS = new Set([
   '/api/v1/auth/login/mfa',
   '/api/v1/auth/passkeys/login/finish',
   '/api/v1/auth/renew',
+  '/api/v1/auth/accounts/switch',
   '/api/v1/me/password',
   '/api/v1/me/password/set',
   '/api/v1/me/oauth/google',
@@ -330,6 +337,59 @@ function extractBodyRetryAfterSeconds(body: ErrorDetailBody | null): number | nu
   return null;
 }
 
+/**
+ * GET for this tab's identity (ADR-multi-account 3.9.2): adds `X-Account-Context`, registers the
+ * request so a transition can abort it, sends it again once when a pre-bootstrap answer belongs
+ * to another identity, and once after a 409 `signed_in`/`signed_out` the page followed in place.
+ */
+export async function fetchWithAccountContext(
+  url: string,
+  init: Omit<RequestInit, 'headers' | 'method' | 'signal'> & { headers: Record<string, string> },
+  signal?: AbortSignal,
+): Promise<Response> {
+  let echoRetried = false;
+  let mismatchRetried = false;
+  for (;;) {
+    const identity = withReadAccountContext(init.headers);
+    const tracked = trackRequest('GET', signal);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        ...init,
+        method: 'GET',
+        headers: identity.headers,
+        signal: tracked.signal,
+      });
+    } catch (err) {
+      if (tracked.abortedForTransition && !signal?.aborted) {
+        throw new AccountContextBlockedError();
+      }
+      throw err;
+    } finally {
+      tracked.release();
+    }
+    if (
+      identity.preBootstrap &&
+      !echoRetried &&
+      (await confirmPreBootstrapResponse(res, identity)) === 'retry'
+    ) {
+      echoRetried = true;
+      continue;
+    }
+    if (res.status === 409 && !mismatchRetried) {
+      const body = parseRawErrorBody(await res.clone().text());
+      if (isAccountContextMismatch(res.status, body?.error)) {
+        reportAccountContextMismatch(res.status, body);
+        if (await shouldResendGetAfterMismatch(body, identity.sentContext)) {
+          mismatchRetried = true;
+          continue;
+        }
+      }
+    }
+    return res;
+  }
+}
+
 export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
   const cleanPath = path.replace(/\/+$/, '');
@@ -341,6 +401,8 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   const deadlineAt = canRetry ? Date.now() + DEFAULT_SAFE_RETRY_CONFIG.overallDeadlineMs : null;
   const { initialBackoffMs, backoffMultiplier, jitterMaxMs } = DEFAULT_SAFE_RETRY_CONFIG;
   let csrfRetried = false;
+  let echoRetried = false;
+  let mismatchRetried = false;
 
   let attempt = 1;
   while (attempt <= maxAttempts) {
@@ -356,19 +418,28 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       });
     }
 
-    const requestEpoch = getCsrfEpoch();
-    const headers: Record<string, string> = {
+    const baseHeaders: Record<string, string> = {
       Accept: 'application/json',
       ...options.headers,
     };
 
-    if (canRetry && attempt >= 2 && !headers['X-Auth-Attempt']) {
-      headers['X-Auth-Attempt'] = String(attempt);
+    if (canRetry && attempt >= 2 && !baseHeaders['X-Auth-Attempt']) {
+      baseHeaders['X-Auth-Attempt'] = String(attempt);
     }
 
+    // Mutations wait for the first bootstrap; GETs never wait (ADR-multi-account 3.9.2).
+    const pendingIdentity = withAccountContext(baseHeaders, {
+      method,
+      overlay: options.accountOverlay,
+    });
+    const identity: AccountContextRequest =
+      pendingIdentity instanceof Promise ? await pendingIdentity : pendingIdentity;
+    const headers = identity.headers;
+    const requestEpoch = getCsrfEpoch();
+
     if (needsCsrf && !headers['X-CSRF-Token']) {
-      const cached = csrfRetried ? null : getCachedCsrfToken();
-      headers['X-CSRF-Token'] = cached ?? (await ensureCsrfToken(csrfRetried, { signal: options.signal }));
+      headers['X-CSRF-Token'] =
+        getCachedCsrfToken() ?? (await ensureCsrfToken(false, { signal: options.signal }));
     }
 
     let bodyStr: string | undefined;
@@ -396,6 +467,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
             attemptController.abort();
           }, effectiveTimeoutMs)
         : null;
+    const tracked = trackRequest(method, attemptController.signal);
 
     let result: { res: Response; text: string } | { retryDelayMs: number };
     try {
@@ -405,7 +477,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         headers,
         body: bodyStr,
         cache: 'no-store',
-        signal: attemptController.signal,
+        signal: tracked.signal,
       });
 
       let retryDelayMs = null;
@@ -437,6 +509,10 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
           ? err
           : new DOMException('Aborted', 'AbortError');
       }
+      if (tracked.abortedForTransition) {
+        // Aborted because this tab left the identity the request was sent for.
+        throw new AccountContextBlockedError();
+      }
 
       const delayMs = canRetry && attempt < maxAttempts
         ? computeBackoffDelayMs(attempt, initialBackoffMs, backoffMultiplier, jitterMaxMs)
@@ -457,6 +533,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         });
       }
     } finally {
+      tracked.release();
       if (timeoutId !== null) window.clearTimeout(timeoutId);
       options.signal?.removeEventListener('abort', onCallerAbort);
     }
@@ -468,6 +545,14 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     }
 
     const { res, text } = result;
+    if (identity.preBootstrap && !echoRetried) {
+      // Sent before the first bootstrap: discard an answer given for another identity.
+      if ((await confirmPreBootstrapResponse(res, identity)) === 'retry') {
+        echoRetried = true;
+        continue;
+      }
+    }
+
     if (res.ok) {
       if (!text) {
         return undefined as T;
@@ -496,11 +581,13 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     const description = body?.description || `Request failed (${res.status})`;
     const retryAfterSec = headerRetryAfterSec ?? extractBodyRetryAfterSeconds(body);
 
-    // Bounded single CSRF recovery retry (never loops indefinitely).
+    // Bounded single CSRF recovery retry, and only for the identity the request was sent for:
+    // a mutation is never re-sent after the browser changed account (MA-T3-09).
     if (res.status === 403 && code === 'csrf_invalid' && needsCsrf && !csrfRetried) {
       csrfRetried = true;
-      clearCsrfToken();
-      continue;
+      if (await mayRetryAfterCsrfInvalid(identity.sentContext)) {
+        continue;
+      }
     }
 
     const isPreAuthLoginAttempt =
@@ -508,25 +595,24 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       cleanPath === '/api/v1/auth/login/mfa' ||
       cleanPath === '/api/v1/auth/passkeys/login/finish';
 
-    const isCredentialChallengeError =
-      code === 'invalid_credentials' ||
-      code === 'invalid_mfa_code' ||
-      code === 'step_up_invalid' ||
-      code === 'webauthn_challenge_invalid' ||
-      code === 'invalid_webauthn_response' ||
-      code === 'oauth_token_invalid' ||
-      code === 'oauth_state_invalid';
-
-    if (
+    if (isAccountContextMismatch(res.status, code)) {
+      reportAccountContextMismatch(res.status, body);
+      if (
+        !needsCsrf &&
+        !mismatchRetried &&
+        (await shouldResendGetAfterMismatch(body, identity.sentContext))
+      ) {
+        mismatchRetried = true;
+        continue;
+      }
+    } else if (
       res.status === 401 &&
       !options.skipAuthRedirect &&
       !isPreAuthLoginAttempt &&
-      !isCredentialChallengeError
+      !isCredentialErrorCode(code)
     ) {
       clearCsrfToken();
-      purgeLegacyAuthStorage();
-      clearAvatarCache();
-      unauthorizedHandler?.();
+      reportAccountContextMismatch(res.status, body);
     }
     if (res.status === 403 && code === 'admin_mfa_enrollment_required') {
       adminMfaRequiredHandler?.();
@@ -615,44 +701,83 @@ export async function uploadAvatarFile(options: UploadAvatarOptions): Promise<Av
     };
   }
 
-  const outcome = await uploadAvatarOnce(options, path, false);
-  if (outcome.kind === 'forbidden' && outcome.error.code === 'csrf_invalid') {
-    return uploadAvatarOnce(options, path, true);
+  const first = await uploadAvatarOnce(options, path);
+  if (first.outcome.kind === 'forbidden' && first.outcome.error.code === 'csrf_invalid') {
+    // Re-send only for the identity the upload was made for (MA-T3-09).
+    if (await mayRetryAfterCsrfInvalid(first.sentContext)) {
+      return (await uploadAvatarOnce(options, path)).outcome;
+    }
   }
-  return outcome;
+  return first.outcome;
 }
 
 async function uploadAvatarOnce(
   options: UploadAvatarOptions,
   path: string,
-  refreshCsrf: boolean,
-): Promise<AvatarUploadOutcome> {
+): Promise<{ outcome: AvatarUploadOutcome; sentContext: string | null }> {
   if (options.signal?.aborted) {
-    return { kind: 'aborted' };
+    return { outcome: { kind: 'aborted' }, sentContext: null };
   }
+
+  let identity: AccountContextRequest;
+  try {
+    identity = await withAccountContext({}, { method: 'PUT' });
+  } catch (err) {
+    return {
+      outcome: {
+        kind: 'unauthorized',
+        error: new ApiError({
+          status: 409,
+          code: 'account_context_mismatch',
+          description: err instanceof Error ? err.message : 'This tab changed account.',
+        }),
+      },
+      sentContext: null,
+    };
+  }
+  const sentContext = identity.sentContext;
 
   let csrfToken: string;
   try {
-    csrfToken = await ensureCsrfToken(refreshCsrf, { signal: options.signal });
+    csrfToken = getCachedCsrfToken() ?? (await ensureCsrfToken(false, { signal: options.signal }));
   } catch (err) {
-    if (options.signal?.aborted) return { kind: 'aborted' };
+    if (options.signal?.aborted) return { outcome: { kind: 'aborted' }, sentContext };
     return {
-      kind: 'uncertain',
-      error: new ApiError({
-        status: 0,
-        code: 'network_error',
-        description:
-          err instanceof Error
-            ? err.message
-            : 'Could not initialize security token before upload.',
-      }),
+      outcome: {
+        kind: 'uncertain',
+        error: new ApiError({
+          status: 0,
+          code: 'network_error',
+          description:
+            err instanceof Error
+              ? err.message
+              : 'Could not initialize security token before upload.',
+        }),
+      },
+      sentContext,
     };
   }
 
   if (options.signal?.aborted) {
-    return { kind: 'aborted' };
+    return { outcome: { kind: 'aborted' }, sentContext };
   }
 
+  const tracked = trackRequest('PUT', options.signal);
+  let outcome: AvatarUploadOutcome;
+  try {
+    outcome = await sendAvatarXhr(options, path, identity.headers, csrfToken);
+  } finally {
+    tracked.release();
+  }
+  return { outcome, sentContext };
+}
+
+function sendAvatarXhr(
+  options: UploadAvatarOptions,
+  path: string,
+  identityHeaders: Record<string, string>,
+  csrfToken: string,
+): Promise<AvatarUploadOutcome> {
   return new Promise<AvatarUploadOutcome>((resolve) => {
     const xhr = new XMLHttpRequest();
     xhr.withCredentials = true;
@@ -677,6 +802,9 @@ async function uploadAvatarOnce(
 
     xhr.open('PUT', path, true);
     xhr.setRequestHeader('Accept', 'application/json');
+    for (const [name, value] of Object.entries(identityHeaders)) {
+      xhr.setRequestHeader(name, value);
+    }
     xhr.setRequestHeader('X-CSRF-Token', csrfToken);
     xhr.setRequestHeader('If-Match', `"avatar-${options.avatarVersion}"`);
     xhr.setRequestHeader('Upload-Attempt-ID', options.attemptId);
@@ -762,10 +890,17 @@ async function uploadAvatarOnce(
       });
 
       if (xhr.status === 401) {
-        clearCsrfToken();
-        purgeLegacyAuthStorage();
-        clearAvatarCache();
-        unauthorizedHandler?.();
+        if (!isCredentialErrorCode(code)) {
+          clearCsrfToken();
+          reportAccountContextMismatch(xhr.status, body);
+        }
+        finish({ kind: 'unauthorized', error: apiError });
+        return;
+      }
+
+      if (isAccountContextMismatch(xhr.status, code)) {
+        // Refused before the handler: nothing was uploaded. Never re-sent for another identity.
+        reportAccountContextMismatch(xhr.status, body);
         finish({ kind: 'unauthorized', error: apiError });
         return;
       }
@@ -941,11 +1076,20 @@ export async function uploadMultipartFormData<T>(
     });
   }
 
+  let sentContext: string | null = null;
   try {
-    return await uploadMultipartOnce<T>(options, false);
+    return await uploadMultipartOnce<T>(options, (context) => {
+      sentContext = context;
+    });
   } catch (err) {
-    if (err instanceof ApiError && err.status === 403 && err.code === 'csrf_invalid') {
-      return uploadMultipartOnce<T>(options, true);
+    if (
+      err instanceof ApiError &&
+      err.status === 403 &&
+      err.code === 'csrf_invalid' &&
+      (await mayRetryAfterCsrfInvalid(sentContext))
+    ) {
+      // Same identity: send the same upload once more with the fresh token (MA-T3-09).
+      return uploadMultipartOnce<T>(options);
     }
     throw err;
   }
@@ -953,15 +1097,21 @@ export async function uploadMultipartFormData<T>(
 
 async function uploadMultipartOnce<T>(
   options: UploadMultipartOptions,
-  refreshCsrf: boolean,
+  onSent?: (sentContext: string | null) => void,
 ): Promise<T> {
   options.signal?.throwIfAborted();
+  const identity = await withAccountContext(
+    { Accept: 'application/json', ...options.headers },
+    { method: options.method ?? 'POST' },
+  );
+  onSent?.(identity.sentContext);
   const headers: Record<string, string> = {
-    Accept: 'application/json',
-    ...options.headers,
-    'X-CSRF-Token': await ensureCsrfToken(refreshCsrf, { signal: options.signal }),
+    ...identity.headers,
+    'X-CSRF-Token':
+      getCachedCsrfToken() ?? (await ensureCsrfToken(false, { signal: options.signal })),
   };
 
+  const tracked = trackRequest(options.method ?? 'POST', options.signal);
   let res: Response;
   try {
     res = await fetch(options.path, {
@@ -969,7 +1119,7 @@ async function uploadMultipartOnce<T>(
       credentials: 'include',
       headers,
       body: options.formData,
-      signal: options.signal,
+      signal: tracked.signal,
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -982,6 +1132,8 @@ async function uploadMultipartOnce<T>(
         options.networkErrorDescription ??
         'Could not connect to the server while uploading the file. Try again.',
     });
+  } finally {
+    tracked.release();
   }
 
   if (res.ok) {
@@ -997,11 +1149,11 @@ async function uploadMultipartOnce<T>(
       : body?.error || (res.status === 412 ? 'precondition_failed' : `http_${res.status}`);
   const description = body?.description || `Request failed (${res.status})`;
 
-  if (res.status === 401) {
+  if (isAccountContextMismatch(res.status, code)) {
+    reportAccountContextMismatch(res.status, body);
+  } else if (res.status === 401 && !isCredentialErrorCode(code)) {
     clearCsrfToken();
-    purgeLegacyAuthStorage();
-    clearAvatarCache();
-    unauthorizedHandler?.();
+    reportAccountContextMismatch(res.status, body);
   }
 
   throw new ApiError({
@@ -1060,18 +1212,10 @@ export async function fetchDraftBannerBlobUrl(
   const headers: Record<string, string> = {
     Accept: 'image/webp,image/*,*/*;q=0.8',
   };
-  const res = await fetch(bannerUrl, {
-    method: 'GET',
-    credentials: 'include',
-    headers,
-    signal,
-  });
+  const res = await fetchWithAccountContext(bannerUrl, { credentials: 'include', headers }, signal);
   if (!res.ok) {
     if (res.status === 401) {
-      clearCsrfToken();
-      purgeLegacyAuthStorage();
-      clearAvatarCache();
-      unauthorizedHandler?.();
+      notifyUnauthorized();
     }
     return null;
   }
@@ -1208,14 +1352,12 @@ export async function downloadApiFile(
 
   let res: Response;
   try {
-    res = await fetch(url, {
-      method: 'GET',
-      credentials: 'include',
-      headers,
-      signal: options.signal,
-    });
+    res = await fetchWithAccountContext(url, { credentials: 'include', headers }, options.signal);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    if (err instanceof AccountContextBlockedError) {
       throw err;
     }
     throw new ApiError({
@@ -1232,11 +1374,8 @@ export async function downloadApiFile(
     const code = body?.error || `http_${res.status}`;
     const description = body?.description || `File download failed (${res.status})`;
 
-    if (res.status === 401) {
-      clearCsrfToken();
-      purgeLegacyAuthStorage();
-      clearAvatarCache();
-      unauthorizedHandler?.();
+    if (res.status === 401 && !isCredentialErrorCode(code)) {
+      notifyUnauthorized();
     }
 
     throw new ApiError({
@@ -2953,15 +3092,13 @@ export async function conditionalApiFetch<T>(
 
   let res: Response;
   try {
-    res = await fetch(url, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-      headers,
-      signal: options.signal,
-    });
+    res = await fetchWithAccountContext(
+      url,
+      { credentials: 'include', cache: 'no-store', headers },
+      options.signal,
+    );
   } catch (err) {
-    if (options.signal?.aborted || isAbortError(err)) {
+    if (options.signal?.aborted || isAbortError(err) || err instanceof AccountContextBlockedError) {
       throw err;
     }
     throw new ApiError({

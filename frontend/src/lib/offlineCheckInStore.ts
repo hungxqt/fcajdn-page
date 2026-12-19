@@ -1,4 +1,4 @@
-import { setOfflineCheckInClearHandler } from './api';
+import { registerSessionEndHandler } from './requestIdentity';
 import { formatTicketId, isValidTicketQrPayload, normalizeTicketIdInput } from './tickets';
 import type {
   CheckInCredential,
@@ -630,4 +630,5 @@ export async function clearOfflineCheckInState(): Promise<void> {
   }
 }
 
-setOfflineCheckInClearHandler(clearOfflineCheckInState);
+// D12 (PLAN.md): until the v2 store replaces it, a session end still wipes this v1 cache.
+registerSessionEndHandler(() => clearOfflineCheckInState());

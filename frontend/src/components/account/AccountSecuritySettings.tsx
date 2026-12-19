@@ -32,6 +32,7 @@ export function AccountSecuritySettings() {
 
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [logoutAllError, setLogoutAllError] = useState<string | null>(null);
   const { formRef, focusFirstError } = useProfileErrorFocus();
   const { dialog: passwordDraftDialog, bypassNextNavigation } = useUnsavedChangesGuard(
     Boolean(currentPassword || newPassword || confirmPassword),
@@ -75,9 +76,16 @@ export function AccountSecuritySettings() {
 
   const handleLogoutAll = async () => {
     setLoggingOutAll(true);
+    setLogoutAllError(null);
     bypassNextNavigation();
-    await logoutAll();
-    navigate('/login');
+    try {
+      const result = await logoutAll();
+      // `superseded`: this browser holds another account; the transition overlay takes over.
+      if (result !== 'superseded') navigate('/login');
+    } catch (err) {
+      setLogoutAllError(getFriendlyErrorMessage(err));
+      setLoggingOutAll(false);
+    }
   };
 
   const changePassword = (
@@ -177,6 +185,11 @@ export function AccountSecuritySettings() {
         <p className="text-muted ui-m-0">
           All current sign-in tokens will be invalidated immediately, and you will need to sign in again.
         </p>
+        {logoutAllError ? (
+          <Alert tone="destructive" className="mt-4">
+            {logoutAllError}
+          </Alert>
+        ) : null}
       </Modal>
     </section>
   );
