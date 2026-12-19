@@ -62,6 +62,7 @@ pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
 
 pub mod admin_analytics;
+mod admin_event_overlap;
 pub mod analytics_and_engagement;
 pub mod announcements;
 pub mod attribution;
@@ -88,6 +89,7 @@ pub mod sessions_and_passkeys;
 pub mod speaker_feedback_digest;
 pub mod speakers;
 pub mod sponsors;
+pub mod theme_init;
 pub mod topic_bank;
 pub mod unified_reject_revoke;
 pub mod user_notifications;

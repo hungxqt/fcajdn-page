@@ -116,6 +116,7 @@ impl Hooks for App {
             .add_route(controllers::accounts::routes())
             .add_route(controllers::metrics::routes())
             .add_route(controllers::seo::routes())
+            .add_route(controllers::theme_init::routes())
             .add_route(controllers::announcements::admin_routes())
             .add_route(controllers::announcements::event_routes())
             .add_route(controllers::speakers::routes())
@@ -251,6 +252,7 @@ impl Hooks for App {
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
         tasks.register(tasks::seed_d01_d02::SeedD01D02);
+        tasks.register(tasks::seed_d04::SeedD04);
         tasks.register(tasks::outbox_sweep::OutboxSweep);
         tasks.register(tasks::auth_email_sweep::AuthEmailSweep);
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);

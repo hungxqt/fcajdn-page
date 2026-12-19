@@ -112,7 +112,7 @@
 }
 
 .analytics-bar-new {
-  fill: #0f766e;
+  fill: var(--color-chart-series-2);
 }
 
 .analytics-bar-returning {
@@ -149,7 +149,7 @@
 }
 
 .analytics-legend-swatch--new {
-  background-color: #0f766e;
+  background-color: var(--color-chart-series-2);
 }
 
 .analytics-legend-swatch--returning {

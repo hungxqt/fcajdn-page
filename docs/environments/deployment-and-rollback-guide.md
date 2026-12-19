@@ -46,6 +46,20 @@ Thực hiện độc lập hoàn toàn giữa Dev và Production qua GitHub Acti
 5. Sau khi restore DB khớp với schema của commit cũ, chạy lại workflow **Deploy** / **Deploy Dev** với `ref=<commit_sha_cũ>` và `force=true`.
 6. Kiểm tra lại `.deploy-state/<env>.json` đã cập nhật `commit_sha`, `image_digest`, `smoke_passed: true`.
 
+### 2.3. Tắt giao diện Ink (kill switch, không cần rollback image)
+
+Dùng khi giao diện Ink gặp lỗi hiển thị trên Production. Không có migration và không đụng dữ liệu người dùng.
+
+1. Trên VM Production, thêm `INK_THEME_ENABLED=false` vào `deploy/.env.prod` (Compose truyền biến vào `api` qua `x-app-env`, mặc định `true`). `deploy/docker-compose.dev.yml` không truyền biến này, nên Dev luôn bật Ink.
+2. Khởi động lại riêng `api` (worker và scheduler không đọc cờ này):
+   ```bash
+   cd /opt/fcajdn-page
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --no-deps api
+   ```
+3. Kiểm tra: `curl -s https://dn.awsfcaj.tech/theme-init.js | grep "@server-flag"` phải in `var inkTheme = 'disabled';`.
+4. Mỗi trình duyệt chuyển về Light ở lần tải trang đầy đủ kế tiếp (tab đang mở giữ giao diện cũ cho tới khi reload). Mọi nút chọn theme bị ẩn; lựa chọn `fcaj:theme` trong `localStorage` được giữ nguyên.
+5. Bật lại: xóa dòng (hoặc đặt `INK_THEME_ENABLED=true`), lặp lại bước 2 và 3 (kỳ vọng `'enabled'`). Người dùng đã chọn Ink sẽ thấy lại Ink.
+
 ---
 
 ## 3. Quản lý Self-Hosted Runners (`ci`, `dev` & `production`)

@@ -583,6 +583,26 @@ fn export_bindings() {
         &cfg,
         &mut expected_files,
     );
+    export_type::<event_platform::views::admin_analytics::EventOverlapEvent>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapEvents>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapSummary>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapUser>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::views::admin_analytics::EventOverlapResponse>(
+        &cfg,
+        &mut expected_files,
+    );
     export_type::<event_platform::views::admin_analytics::AnalyticsKpiSummaryView>(
         &cfg,
         &mut expected_files,

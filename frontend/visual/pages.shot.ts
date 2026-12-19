@@ -115,6 +115,8 @@ for (const role of ['guest', 'user', 'admin'] as Role[]) {
 
         await page.clock.setFixedTime(FIXED_TIME);
         await signIn(page, role, state);
+        // Light projects pin Light (not System), Ink projects store Ink, before the init script reads it.
+        await page.addInitScript((theme) => window.localStorage.setItem('fcaj:theme', theme), info.project.name.endsWith('-ink') ? 'ink' : 'light');
         await page.goto(target as string);
         await page.addStyleTag({ content: FREEZE_CSS });
         await settle(page);

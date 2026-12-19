@@ -37,6 +37,7 @@ import {
   type ShareCardPayload,
   type ShareCardVisibilityOptions,
 } from '../../lib/shareCards';
+import { QR } from '../../lib/theme/palette.generated';
 
 export interface ShareCardDialogProps {
   open: boolean;
@@ -299,8 +300,8 @@ function ShareCardDialogBody({ payload }: { payload: ShareCardPayload }) {
           <QRCodeSVG
             value={qrTargetUrl}
             size={256}
-            bgColor="#ffffff"
-            fgColor="#0a0a0a"
+            bgColor={QR.background}
+            fgColor={QR.foreground}
             level="M"
             includeMargin={false}
           />

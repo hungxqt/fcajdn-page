@@ -1,0 +1,97 @@
+/*
+ * Ink-spread theme switch (plan D9, src/lib/theme/themeTransition.ts).
+ * Only a user's theme choice starts it: document.startViewTransition() swaps data-theme, and
+ * the new page snapshot is revealed through a soft, uneven ink blot growing from the click
+ * point. The blot is a CSS-gradient mask (no image or data: fetch): one core plus six edge
+ * lobes. Web Animations drive the registered properties below on ::view-transition-new(root),
+ * so no inline style is written and the CSP stays unchanged.
+ */
+@property --ink-r {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ink-s {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ink-x {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ink-y {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Clicks reach the live page during the spread. */
+:root[data-theme-transition='ink-spread']::view-transition {
+  pointer-events: none;
+}
+
+/* No cross-fade: the old page stays put and the new page is revealed through the mask. */
+:root[data-theme-transition='ink-spread']::view-transition-old(root),
+:root[data-theme-transition='ink-spread']::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/*
+ * Layer 1 is the core: solid to 0.9 of --ink-r (INK_CORE_RATIO), then a two-step feather.
+ * Layers 2-7 are lobes at about 20, 75, 132, 178, 238 and 300 degrees, offset 0.55-0.66 of
+ * --ink-s with feathered radii of 0.30-0.48 of it. --ink-s eases apart from --ink-r, so the
+ * blot starts round and its edge turns uneven as it spreads. Only the mask's alpha matters.
+ */
+:root[data-theme-transition='ink-spread']::view-transition-new(root) {
+  mask-image:
+    radial-gradient(
+      circle at var(--ink-x) var(--ink-y),
+      black calc(var(--ink-r) * 0.9),
+      rgb(0 0 0 / 0.5) calc(var(--ink-r) * 0.95),
+      transparent var(--ink-r)
+    ),
+    radial-gradient(
+      circle at calc(var(--ink-x) + var(--ink-s) * 0.5826) calc(var(--ink-y) + var(--ink-s) * 0.2121),
+      black calc(var(--ink-s) * 0.32),
+      transparent calc(var(--ink-s) * 0.46)
+    ),
+    radial-gradient(
+      circle at calc(var(--ink-x) + var(--ink-s) * 0.1424) calc(var(--ink-y) + var(--ink-s) * 0.5313),
+      black calc(var(--ink-s) * 0.3),
+      transparent calc(var(--ink-s) * 0.44)
+    ),
+    radial-gradient(
+      circle at calc(var(--ink-x) - var(--ink-s) * 0.4416) calc(var(--ink-y) + var(--ink-s) * 0.4905),
+      black calc(var(--ink-s) * 0.34),
+      transparent calc(var(--ink-s) * 0.48)
+    ),
+    radial-gradient(
+      circle at calc(var(--ink-x) - var(--ink-s) * 0.5996) calc(var(--ink-y) + var(--ink-s) * 0.0209),
+      black calc(var(--ink-s) * 0.32),
+      transparent calc(var(--ink-s) * 0.46)
+    ),
+    radial-gradient(
+      circle at calc(var(--ink-x) - var(--ink-s) * 0.3391) calc(var(--ink-y) - var(--ink-s) * 0.5428),
+      black calc(var(--ink-s) * 0.33),
+      transparent calc(var(--ink-s) * 0.47)
+    ),
+    radial-gradient(
+      circle at calc(var(--ink-x) + var(--ink-s) * 0.285) calc(var(--ink-y) - var(--ink-s) * 0.4936),
+      black calc(var(--ink-s) * 0.31),
+      transparent calc(var(--ink-s) * 0.45)
+    );
+  mask-repeat: no-repeat;
+}
+
+/* While the theme swaps, color transitions would run per element and stagger the change. */
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
+}

@@ -15,6 +15,7 @@ import {
   wrapTicketTitle,
 } from '../../lib/ticketImage';
 import { mapsSearchUrl, ticketVenue } from '../../lib/ticketVenue';
+import { PAPER, QR } from '../../lib/theme/palette.generated';
 import type { LocationView, TicketView } from '../../types/api';
 import { QRCodePanel } from './QRCodePanel';
 
@@ -94,10 +95,10 @@ export function ActiveTicketHero({
       canvas.width = layout.width;
       canvas.height = layout.height;
 
-      const rootStyles = getComputedStyle(document.documentElement);
-      context.fillStyle = rootStyles.getPropertyValue('--color-surface-base').trim();
+      // The downloaded image is a paper document: Light colors whatever theme is on screen.
+      context.fillStyle = PAPER.surfaceBase;
       context.fillRect(0, 0, canvas.width, canvas.height);
-      context.fillStyle = rootStyles.getPropertyValue('--color-action-primary').trim();
+      context.fillStyle = PAPER.actionPrimary;
       // Resizing the canvas resets the context state, so the title font is set again.
       context.font = '600 34px Geist, sans-serif';
       titleLines.forEach((line, index) => context.fillText(line, TICKET_IMAGE_PADDING_X, layout.titleBaselines[index]));
@@ -295,20 +296,20 @@ export function ActiveTicketHero({
           <DialogContent
             size="full"
             aria-describedby={undefined}
-            className="h-dvh w-full max-h-none content-center justify-items-center rounded-none border-0 bg-white text-black sm:p-ext-16"
+            className="theme-paper h-dvh w-full max-h-none content-center justify-items-center rounded-none border-0 bg-surface-base text-text-strong sm:p-ext-16"
           >
-            <DialogTitle className="text-center text-black">{ticket.participant.name}</DialogTitle>
+            <DialogTitle className="text-center text-text-strong">{ticket.participant.name}</DialogTitle>
             <QRCodeSVG
               value={ticket.qr_payload}
               level="M"
               marginSize={4}
-              bgColor="#ffffff"
-              fgColor="#000000"
+              bgColor={QR.background}
+              fgColor={QR.foreground}
               role="img"
               aria-label={`Enlarged ticket QR code ${ticket.ticket_id}`}
               className="block aspect-square h-auto w-full max-w-[min(92vw,72dvh)]"
             />
-            <code className="text-center font-mono text-lg font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-black">{ticketCode}</code>
+            <code className="text-center font-mono text-lg font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-text-strong">{ticketCode}</code>
           </DialogContent>
         </Dialog>
       ) : null}

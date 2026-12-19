@@ -12,7 +12,7 @@ const FACEBOOK_GROUP_URL = 'https://www.facebook.com/groups/1829595901579920';
 export function FaqSection({ items }: { items: FaqItem[] }) {
   if (items.length === 0) return null;
   return (
-    <section id="faq" aria-labelledby="faq-title" className="home-dark-band home-faq" data-slot="faq">
+    <section id="faq" aria-labelledby="faq-title" className="theme-stage home-dark-band home-faq" data-slot="faq">
       <div className="home-dark-band-inner grid grid-cols-1 ui-gap-6 lg:grid-cols-12">
         <div className="ui-flex ui-flex-col ui-gap-3 lg:col-span-5">
           <p className="ui-m-0 font-mono text-xs font-medium uppercase tracking-heading text-text-inverse">FAQ</p>

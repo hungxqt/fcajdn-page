@@ -1,6 +1,15 @@
 # Visual harness
 
-Playwright screenshots of every renderable route at 375, 768 and 1440 px for three roles (guest, `dev.user`, `dev.admin`), plus a pixel diff. Local use only.
+Playwright screenshots of every renderable route at 375, 768 and 1440 px for three roles (guest, `dev.user`, `dev.admin`), in both themes, plus a pixel diff. Local use only.
+
+## Projects
+
+| Project | Viewport | Theme |
+|---|---|---|
+| `w375`, `w768`, `w1440` | 375x812, 768x1024, 1440x900 | Light: `pages.shot.ts` stores `fcaj:theme=light` before the page loads, so the OS scheme does not matter |
+| `w375-ink`, `w768-ink`, `w1440-ink` | same | Ink: `fcaj:theme=ink` is stored and the browser reports a dark OS (`colorScheme: 'dark'`) |
+
+`npm run visual` runs all six. Pick some with `--project`, for example `npm run visual -- --project=w375 --project=w768 --project=w1440` for a Light-only run against an older build that has no Ink theme. Compare Light against Light and Ink against Ink: `visual:diff` takes one project folder on each side.
 
 ## Environment variables
 
@@ -9,7 +18,7 @@ Playwright screenshots of every renderable route at 375, 768 and 1440 px for thr
 | `VISUAL_PASSWORD` | yes | none | Password of the local `dev.user@example.com` and `dev.admin@example.com` accounts. Setup stops with an error when it is missing. |
 | `BASE_URL` | no | `http://localhost:5173` | App under test. |
 | `API_URL` | no | `http://localhost:5150` | Backend used for login and for finding record ids. Must be a loopback host (`localhost`, `127.0.0.1`, `::1`); anything else is refused. |
-| `VISUAL_OUT` | no | `visual/out` | Folder for screenshots (`<VISUAL_OUT>/<w375\|w768\|w1440>/<role>__<route>.png`). |
+| `VISUAL_OUT` | no | `visual/out` | Folder for screenshots (`<VISUAL_OUT>/<project>/<role>__<route>.png`). |
 | `DIFF_THRESHOLD` | no | `0.1` | pixelmatch colour threshold for `visual:diff`. |
 
 ## Run
@@ -23,7 +32,33 @@ npm run visual
 npm run visual:diff -- C:\path\to\baseline C:\path\to\new   # exit 1 if any shot differs
 ```
 
-The data must match the baseline: seeded events, dev.user pending registration on the in-person event, an approved registration with a ticket, and a speaker submission. Routes needing an emailed token are not shot (see `SKIPPED` in `routes.ts`).
+## Serving the app
+
+`pages.shot.ts` freezes animations with `page.addStyleTag`, which the backend's CSP blocks, so shoot a Vite dev server rather than the backend-served build. Vite proxies `/api`, `/theme-init.js` and the other backend paths to `VITE_DEV_PROXY_TARGET` (default `http://localhost:5150`). To use a backend on another port:
+
+```powershell
+cd frontend
+$env:VITE_DEV_PROXY_TARGET = 'http://localhost:5161'
+npx vite --port 5183 --strictPort
+# in another shell
+$env:BASE_URL = 'http://localhost:5183'; $env:API_URL = 'http://localhost:5161'
+npm run visual
+```
+
+The backend must allow the Vite origin in `CORS_ALLOW_ORIGINS` (for example `http://localhost:5183`).
+
+## Seed data
+
+Every shot needs the same data on both sides of a diff. Before the first run, the database needs:
+
+- `dev.user@example.com` (verified) and `dev.admin@example.com` (verified, then promoted with `cargo run -- task create_admin email:dev.admin@example.com`), both with `VISUAL_PASSWORD`;
+- published in-person, online and hybrid events and one draft event;
+- a pending registration for `dev.user` on the in-person event, and an approved registration with a ticket on the online event;
+- a speaker submission by `dev.user`;
+- a series with a slug, and a topic in the topic bank;
+- for the presenter routes, an open poll and a lucky-draw prize on the online event.
+
+`global-setup.ts` finds these ids through the API. A route whose id is missing is reported as skipped (`no seed record for <path>`), so check the skip count after a run. Routes needing an emailed token, an issued certificate or a kiosk session are not shot (see `SKIPPED` in `routes.ts`).
 
 ## Stability
 

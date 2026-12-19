@@ -183,6 +183,11 @@ export type { EventAttributionOverviewView } from './EventAttributionOverviewVie
 export type { EventBannerView } from './EventBannerView';
 export type { EventLabChecklistItemView } from './EventLabChecklistItemView';
 export type { EventLabChecklistView } from './EventLabChecklistView';
+export type { EventOverlapEvent } from './EventOverlapEvent';
+export type { EventOverlapEvents } from './EventOverlapEvents';
+export type { EventOverlapResponse } from './EventOverlapResponse';
+export type { EventOverlapSummary } from './EventOverlapSummary';
+export type { EventOverlapUser } from './EventOverlapUser';
 export type { EventPhotoAlbumSummaryView } from './EventPhotoAlbumSummaryView';
 export type { EventPhotoGalleryView } from './EventPhotoGalleryView';
 export type { EventPhotoItemView } from './EventPhotoItemView';

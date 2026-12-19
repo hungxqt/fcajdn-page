@@ -219,6 +219,8 @@ settings:
     default_title: "FCAJ Da Nang"
     default_description: "Events, registration, and tickets for AWS First Cloud AI Journey Da Nang."
     sitemap_max_events: 1000
+  theme:
+    ink_theme_enabled: <% if get_env(name="INK_THEME_ENABLED", default="true") == "true" %>true<% else %>false<% endif %>
   announcements:
     enabled: true
     max_per_event_24h: 3

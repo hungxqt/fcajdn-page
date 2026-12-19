@@ -4397,6 +4397,7 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | **API-116** | **POST** | `/api/v1/admin/events/{event_id}/registrations/batch-review` | **v1.12 (Wave 3 F20):** Duyệt / từ chối hàng loạt `1..=50` đơn `pending` nguyên tử | `RequireAdmin` | **200** | — |
 | **API-117** | **POST** | `/api/v1/notification-preferences/unsubscribe-one-click` | **v1.12 (Wave 3 F22):** Hủy đăng ký 1 chạm RFC 8058 (`List-Unsubscribe=One-Click`) | Token-signed | **200** | — |
 | — | **GET** | `/robots.txt`, `/sitemap.xml`, `/events/{event_id}` | **v1.12 (Wave 3 F17):** Endpoints SEO công khai & shell OpenGraph/JSON-LD | Public | **200** | — |
+| — | **GET** | `/theme-init.js` | Script khởi tạo giao diện Light / Ink trước lần vẽ đầu, mang cờ `settings.theme.ink_theme_enabled` (8.11.7) | Public | **200** | — |
 | **API-213** | **GET** | `/api/v1/admin/events/{event_id}/finalize-preview` | Xem trước chốt kết quả: `pending_count`, `unnotified_rejected_count`, `already_finalized` (`Cache-Control: no-store`) | `RequireAdmin` + `can_manage_events` | **200** | — |
 | **API-214** | **POST** | `/api/v1/admin/events/{event_id}/finalize` | Chốt kết quả (body `{reject_all_pending}`): đóng ngay cả cửa nhận đơn Attendee và Speaker, gửi một email từ chối cho mỗi hàng `rejected` chưa báo, audit `event.finalized`; lặp lại được; chỉ khi event `published` | `RequireAdmin` + `can_manage_events` | **200** | — |
 | **API-215** | **GET** | `/api/v1/admin/events/{event_id}/people-lookup?q=` | Tra cứu người dùng để thêm thủ công | `RequireAdmin` + `can_manage_events` | **200** | — |
@@ -5427,6 +5428,21 @@ Mục này ghi hợp đồng hiện thực của chế độ Lịch trên `/even
 | Tải trọn khoảng, chốt 5.000 mục / 50 trang & lỗi | `fetchCalendarEvents` (`frontend/src/lib/eventCalendarApi.ts`) tải tuần tự `GET /api/v1/events` với `status`, `date_mode=overlap`, `from`, `to`, `location_type` tùy chọn, `q` tùy chọn (`>= 2` ký tự), `sort=starts_at`, `page_size=100` (`CALENDAR_PAGE_SIZE = 100`) từ `page=1` đến `meta.total_pages`. Đổi tháng/bộ lọc hoặc unmount hủy `AbortController` và tăng `requestGenerationRef` để bỏ qua phản hồi lỗi thời. Nếu trang 1 có `meta.total_items > 5000` (`MAX_CALENDAR_EVENTS = 5000`) hoặc `meta.total_pages > 50` (`MAX_CALENDAR_PAGES = 50`), dừng ngay không gọi tiếp và hiện lỗi `Có quá nhiều sự kiện trong khoảng này. Hãy thêm bộ lọc.` (không cắt xén âm thầm). Bất kỳ lỗi trang nào (kể cả trang 2) ẩn bề mặt lịch và hiện `Alert` kèm `Thử lại` (không hiện lịch dở dang hay trạng thái rỗng giả). Khoảng tải xong có 0 kết quả hiện `Không có sự kiện trong khoảng ngày này` kèm `Đặt lại bộ lọc` và `Xem tháng sau` |
 | Giới hạn nhất quán của offset pagination | Các trang `page=1..N` gọi tuần tự qua `fetch_page` (offset pagination), **không** tạo snapshot DB giữa các trang. `fetchCalendarEvents` kiểm tra nhất quán và từ chối bằng `Danh sách sự kiện đã thay đổi. Vui lòng tải lại.` nếu `meta.total_items`, `meta.total_pages`, `meta.page_size` đổi giữa các trang, có `id` trùng lặp, hoặc tổng số bản ghi thu được khác `total_items` (trừ quy ước rỗng `total_items = 0` với `total_pages` 0 hoặc 1). Tuy nhiên các sửa đổi đồng thời giữ nguyên tổng số dòng (vừa thêm 1 và xóa 1 bản ghi giữa hai trang) vẫn có thể làm dịch/trùng tập sự kiện giữa các trang mà không đổi `meta`; ở bản phát hành đầu người dùng khắc phục bằng nút `Thử lại` / tải lại |
 | Tải lười FullCalendar v7 & kích thước chunk | `EventsDiscoveryPage.tsx` tải lười `EventsCalendar` qua `React.lazy` + `<Suspense fallback={<LoadingState label="Đang tải chế độ xem lịch..." />}>`, nên truy cập `/events` ở chế độ mặc định `Thẻ` không tải JS/CSS của FullCalendar. Kết quả build production (`npm.cmd --prefix frontend run build`, 2.201 module): `dist/assets/EventsCalendar-DFaIiUZf.js` **`231.93 kB`** (`67.52 kB` gzip) và `dist/assets/EventsCalendar-BQ65_8m1.css` **`26.83 kB`** (`5.40 kB` gzip); kiểm chứng Chromium xác nhận hai chunk chỉ được tải khi chuyển sang tab `Lịch` |
+
+
+#### 8.11.7. Hợp đồng giao diện Light / Ink (theme)
+
+SPA có hai giao diện, Light và Ink, cùng chế độ `System` (theo `prefers-color-scheme` của hệ điều hành, cập nhật trực tiếp). Đặc tả hiển thị nằm ở `docs/UI_DESIGN/DESIGN.md`, mục "Themes: Light and Ink".
+
+| Chủ đề | Hợp đồng |
+|---|---|
+| Script khởi tạo | `GET /theme-init.js` (`src/controllers/theme_init.rs`, đăng ký cạnh `controllers::seo::routes()` để thắng SPA fallback) trả `frontend/src/theme/theme-init.js` (nhúng bằng `include_str!`) với đúng một dòng cờ `var inkTheme = 'enabled'; // @server-flag` được viết lại thành `'disabled'` khi `settings.theme.ink_theme_enabled = false`. Header: `Content-Type: text/javascript; charset=utf-8`, `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`. `index.html` nạp nó bằng `<script src="/theme-init.js"></script>` (classic, không inline) trong `<head>`, trước SEO slot và module Vite. Vite dev/preview proxy đường dẫn này tới backend. Nginx production đặt nó trong zone `static` (`location = /theme-init.js`), nên mỗi lần tải trang đầy đủ không tốn thêm lượt của ngân sách `api` theo IP |
+| Thuộc tính trên `<html>` | Script đặt `data-theme="light\|ink"`, `data-ink-theme="enabled\|disabled"`, `<meta name="color-scheme">` (`light`/`dark`) và `<meta name="theme-color">` (`#ffffff`/`#111315`) trước lần vẽ đầu tiên, nên không có nháy sai giao diện. Cờ tắt luôn cho `light`. Script không bao giờ ném lỗi; nếu không tải được, `data-ink-theme` vắng mặt và SPA coi Ink là tắt cho lượt tải đó |
+| Lưu lựa chọn | `localStorage['fcaj:theme']` = `system\|light\|ink` (mặc định `system`, giá trị lạ hoặc lỗi storage quay về `system`). Không có API, không lưu backend, không gửi lên server; không chứa dữ liệu cá nhân. Đồng bộ giữa các tab qua sự kiện `storage`; khôi phục bfcache qua `pageshow`. Khi cờ tắt, giá trị đã lưu được giữ nguyên |
+| Trạng thái phía SPA | `src/lib/theme/themeStore.ts` (module store, đọc qua `useSyncExternalStore` trong `useTheme()`); không cần provider. SPA chỉ đọc `data-ink-theme`, không gọi API để biết cờ. Listener `matchMedia`, `storage` và `pageshow` chỉ gắn khi có thành phần đăng ký (trang trình chiếu và kiosk không có); khi gắn lại, store đọc lại lựa chọn đã lưu và hệ điều hành rồi áp tức thì, không hiệu ứng, thay đổi đã bỏ lỡ |
+| Hiệu ứng chuyển | Chỉ thao tác của người dùng mới chạy `document.startViewTransition()` với hiệu ứng ink spread 560 ms từ điểm bấm (`src/lib/theme/themeTransition.ts`, `src/styles/theme-transition.css`). Đổi tức thì khi thiếu View Transition API hoặc `CSSPropertyRule`, khi `prefers-reduced-motion: reduce`, khi trang ẩn, hoặc khi giao diện thực không đổi. Không chạy khi tải trang, reload, đổi theo hệ điều hành, đồng bộ tab khác |
+| Đầu ra độc lập theme | QR, ảnh vé tải xuống, SVG QR phản hồi tải xuống, share card, badge, chứng chỉ (trên màn hình và khi in) dùng bảng màu Light cố định (`PAPER`, `QR` trong `palette.generated.ts`, lớp `.theme-paper`); in luôn dùng Light |
+| Vị trí điều khiển | Nút chuyển nhanh `Ink theme` ở header từ 1024px; nhóm radio `Theme` trong menu tài khoản (từ 768px, đã đăng nhập); bộ chọn trong sheet "Site menu" (dưới 768px, mọi vai trò); tab `Appearance` tại `/me/profile/appearance`. Tất cả bị ẩn khi cờ tắt. Nút chuyển nhanh đảo giao diện đang hiển thị: nếu giao diện đích trùng với thiết lập của hệ điều hành, nút lưu `system` (bỏ ghi đè) thay vì ghim giá trị đó; giao diện đích khác hệ điều hành được lưu rõ là `light` hoặc `ink`. Menu tài khoản và tab `Appearance` vẫn cho chọn rõ `Light` và `Ink` |
 
 
 ### 8.12. Admin: duyệt đơn đăng ký tham dự (curated registration, API-50..API-53, API-213..API-217)
@@ -8696,6 +8712,13 @@ Policy can_verify_account riêng với attendee approval; tx reauthorization/tv 
 
 > **Retired.** This section described the waiting-list / speaker-fallback / extra-slot / priority-FIFO / two-ledger capacity model (design v1.7 and v1.10). The curated-registration release removed that model: code in PR #38 (`e757237`), schema in Phase 2 migration `m20261122_141653_curated_registration_phase2_contract`. The current behavior is specified in sections 6.22 to 6.27 and in "Curated registration: final reference" at the end of this file; the superseded text is available in git history before `e757237`.
 
+### 11.25. CSP và giao diện Ink
+
+- Chính sách CSP không đổi (`script-src 'self'; style-src 'self'; ...`). `GET /theme-init.js` là script cùng origin nạp bằng thẻ `<script src>`, không phải inline script, nên thỏa `script-src 'self'` mà không cần nonce hay hash.
+- Hiệu ứng ink spread dùng mask CSS gradient (không tải ảnh, không `data:`), `@property` khai báo trong stylesheet và Web Animations API (không chịu `style-src`); không ghi thuộc tính `style` hay thẻ `<style>`.
+- Script không đọc hay ghi dữ liệu người dùng: chỉ đọc `localStorage['fcaj:theme']` và `matchMedia`, chỉ ghi thuộc tính trên `<html>` và hai thẻ `meta`. Response chỉ chứa giá trị cờ cấu hình, giống nhau với mọi người dùng.
+- Kiểm chứng: `frontend/e2e/theme-ink.spec.ts` so CSP thực tế với `config/production.yaml` theo từng directive và yêu cầu 0 vi phạm CSP qua các lần chuyển theme.
+
 ## 12. Error Handling & Reliability
 
 ### 12.1. Nguyên tắc
@@ -9312,6 +9335,16 @@ Vì `DefaultBodyLimit` là extension, layer gắn ở route chạy **bên trong*
 
 **Kiểm chứng (V67, TC-AV-13):** request thô qua nginx và trực tiếp tới app: tệp đúng 2.097.152 byte đạt; tổng 2.162.689 byte → `413`; chunked không `Content-Length` vượt giới hạn; client chậm; `DELETE`/`POST` trên cùng path và `PUT /api/v1/me/avatar/` vẫn giới hạn 1 MB; các JSON route vẫn từ chối body > 1.000.000 byte. Revision này không sửa `config/*.yaml`, `deploy/nginx/*` hay mã backend.
 
+### 13.7. Khối `settings.theme` (giao diện Ink)
+
+| Khóa | Mặc định | Biến môi trường | Ý nghĩa |
+|---|---|---|---|
+| `settings.theme.ink_theme_enabled` | `true` (mọi môi trường) | `INK_THEME_ENABLED` (`"true"` bật, giá trị khác tắt) | Bật giao diện Ink và mọi điều khiển chọn theme. `false` buộc Light và ẩn điều khiển; lựa chọn `fcaj:theme` của người dùng được giữ |
+
+- Khai báo trong `config/development.yaml`, `config/production.yaml`, `config/test.yaml` và `config/test_queue.yaml`; struct `ThemeSettings` (`src/settings/theme.rs`) có `#[serde(default)]`, nên thiếu khối vẫn là `true`.
+- `deploy/docker-compose.prod.yml` (`x-app-env`) truyền `INK_THEME_ENABLED: ${INK_THEME_ENABLED:-true}` vào `api`; `deploy/.env.prod.example` có dòng mẫu. Chỉ `api` đọc giá trị (qua `GET /theme-init.js`); cần khởi động lại `api` sau khi đổi.
+- Không có migration, không có bảng hay cột mới, không có DTO API mới.
+
 ## 14. Deployment Architecture
 
 **Hiện trạng v1.2.** Phase 6 WS-A đã dựng trên `main` một mô hình triển khai cho máy ảo trung lập về nền tảng (Q8 đã quyết): `Dockerfile` một image, `deploy/docker-compose.prod.yml` với các service `postgres` (image riêng có TLS và vai trò `app_owner`, `app_runtime`, `app_queue`), `migrate`, `db-grants` (`harden.sql`), `doctor`, `api`, `worker`, `proxy` (nginx) và `mailpit` chỉ cho profile cục bộ; `deploy/release.sh`, `smoke.sh`, `backup.sh`, `restore.sh`. Image chưa chứa SPA (chưa có mã frontend), chưa có object storage, CORS của API còn bật cho `FRONTEND_ORIGIN`. Bản v1.2 của mục này còn mô tả frontend trên CDN hoặc Next.js ở nền tảng riêng với hai domain `app.example.com`/`api.example.com`; mô tả đó **đã bỏ**. **Đích v1.3** như dưới đây. **Chuyển đổi.** Storage và CSP ở M4; SPA, `static` middleware và gỡ CORS của API ở release đầu tiên đưa SPA vào image; các sản phẩm Phase 6 được đánh giá lại ở P6-R (16.3.10, 16.5).
@@ -9537,6 +9570,12 @@ Quy trình vận hành chi tiết nằm tại [`docs/runbooks/ticket-check-in.md
 - **Phase 1** `m20261120_123145_curated_registration_phase1`: xóa dữ liệu miền event; từ chối chạy nếu sẽ xóa dòng mà thiếu `EVENT_DATA_WIPE_CONFIRM=yes`. **Phase 2** `m20261122_141653_curated_registration_phase2_contract`: gỡ bảng/cột/index của mô hình waiting-list cũ; từ chối chạy khi còn dòng legacy. Cả hai chỉ tiến (forward-only); rollback là khôi phục từ backup đã xác minh, không chạy `db down`.
 - Xóa cứng event (`DELETE /api/v1/admin/events/{id}`) dùng hàm SECURITY DEFINER `public.f_hard_delete_event(bigint)` (migration `m20261120_000001_enable_full_event_removal`, được định nghĩa lại không còn bảng đã gỡ ở Phase 2); object banner được retire và xóa bởi task `event_banner_cleanup`.
 - Worker phải chạy scheduler có `enqueue_finalize_reminders` và `event_banner_cleanup` (14.4). Các email type cũ (`waitlist_joined`, `waitlist_promoted`, `speaker_fallback_unavailable`, `extra_slot_allocated`, `admin_stalled_pending_alert`) không còn được tạo; CHECK allowlist ở DB giữ chuỗi cũ để dòng cũ vẫn hợp lệ.
+
+### 14.16. Triển khai & rollback giao diện Ink
+
+- **Rollout:** giao diện Ink bật mặc định (`INK_THEME_ENABLED` không đặt). Không có migration nên deploy và rollback image theo 14.6 / `docs/environments/deployment-and-rollback-guide.md` mục 2.1 như bình thường. Người dùng mới ở chế độ `System`; giao diện Light không đổi ngoài nút chuyển nhanh ở header (từ 1024px) và tab `Appearance` mới (đã đối chiếu bằng visual harness so với commit gốc).
+- **Kill switch (không cần rollback image):** đặt `INK_THEME_ENABLED=false` trong `deploy/.env.prod` rồi khởi động lại `api`. Kiểm tra `GET /theme-init.js` chứa `'disabled'`. Mỗi trình duyệt chuyển về Light ở lần tải trang đầy đủ kế tiếp (tab đang mở giữ giao diện cũ cho tới khi reload); mọi điều khiển theme bị ẩn; lựa chọn đã lưu được giữ và quay lại khi bật lại cờ. Các bước chi tiết: `deployment-and-rollback-guide.md` mục 2.3.
+- **Rollback image về trước khi có Ink:** an toàn; khóa `fcaj:theme` còn lại trong `localStorage` bị bỏ qua.
 
 ## 15. Testing Strategy
 

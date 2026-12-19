@@ -11,7 +11,16 @@ import type { ViewerView } from "./ViewerView";
  * Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`): `EventView` (with the real
  * `registered_count`) plus the room limit and pending-queue counts.
  */
-export type AdminEventView = { venue_capacity_limit: number, stale_pending_count: number, pending_application_count: number, finalized_at: string | null, rsvp_reconfirmation_enabled: boolean, rsvp_reconfirmation_lead_hours: number, rsvp_reconfirmation_auto_release_enabled: boolean, rsvp_reconfirmation_deadline_hours: number | null, rsvp_reconfirmation_sent_at: string | null, id: string, title: string, description: string, selection_criteria_note: string | null, status: 'draft' | 'published' | 'cancelled' | 'completed', starts_at: string, ends_at: string, timezone: string, location: LocationView, capacity: number, registered_count: number | null, seats_remaining: number | null, registration_opens_at: string | null, registration_closes_at: string | null, registration_window: RegistrationWindowView, speaker_application_window: SpeakerApplicationWindowView, speaker_materials_closes_at: string | null, max_speakers: number | null, approved_speaker_count: number, banner_version: string, banner: EventBannerView | null, published_at: string | null, cancelled_at: string | null, cancellation_reason: string | null, has_recap: boolean, has_recording: boolean, recap_markdown: string | null, recording_url: string | null, series: EventSeriesSummaryView | null, topic_tags: Array<string>, qa_enabled: boolean, qa_require_check_in: boolean, networking_directory_enabled: boolean, 
+export type AdminEventView = { venue_capacity_limit: number, stale_pending_count: number, pending_application_count: number, finalized_at: string | null, rsvp_reconfirmation_enabled: boolean, rsvp_reconfirmation_lead_hours: number, rsvp_reconfirmation_auto_release_enabled: boolean, rsvp_reconfirmation_deadline_hours: number | null, rsvp_reconfirmation_sent_at: string | null, id: string, title: string, description: string, selection_criteria_note: string | null, status: 'draft' | 'published' | 'cancelled' | 'completed', starts_at: string, ends_at: string, timezone: string, location: LocationView, capacity: number, 
+/**
+ * Confirmed attendees. Admins only (`INV-10`); `null` for everyone else.
+ */
+registered_count: number | null, 
+/**
+ * Capacity minus confirmed attendees, never below 0. Admins always; everyone else while a
+ * published event has not reached its registration deadline or start, `null` afterwards.
+ */
+seats_remaining: number | null, registration_opens_at: string | null, registration_closes_at: string | null, registration_window: RegistrationWindowView, speaker_application_window: SpeakerApplicationWindowView, speaker_materials_closes_at: string | null, max_speakers: number | null, approved_speaker_count: number, banner_version: string, banner: EventBannerView | null, published_at: string | null, cancelled_at: string | null, cancellation_reason: string | null, has_recap: boolean, has_recording: boolean, recap_markdown: string | null, recording_url: string | null, series: EventSeriesSummaryView | null, topic_tags: Array<string>, qa_enabled: boolean, qa_require_check_in: boolean, networking_directory_enabled: boolean, 
 /**
  * Live reactions and presence during the live window (organizer switch).
  */

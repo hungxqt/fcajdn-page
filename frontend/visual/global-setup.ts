@@ -55,6 +55,12 @@ export interface VisualState {
     /** dev.user's speaker submission (user and admin detail pages). */
     submission: string | null;
     user: string | null;
+    /** Slug of a series (the series detail route accepts the slug). */
+    series: string | null;
+    topic: string | null;
+    /** dev.user, shown on the public speaker and member pages. */
+    speaker: string | null;
+    member: string | null;
   };
 }
 
@@ -177,6 +183,9 @@ export default async function globalSetup() {
   const myRegs = await api<{ data: Row[] }>('/api/v1/me/registrations?page_size=100', { headers: userAuth });
   const mySubs = await api<{ data: Row[] }>('/api/v1/me/speaker-submissions?page_size=100', { headers: userAuth });
   const users = await api<{ data: Row[] }>('/api/v1/admin/users', { headers: auth });
+  const series = await api<{ data: Array<Row & { slug?: string }> }>('/api/v1/admin/series', { headers: auth });
+  const topics = await api<{ data: Row[] }>('/api/v1/topic-bank', { headers: userAuth });
+  const devUser = users.data.find((u) => u.email === ACCOUNTS.user)?.id ?? null;
 
   const state: VisualState = {
     sessions,
@@ -188,7 +197,11 @@ export default async function globalSetup() {
       registration: myRegs.data.find((r) => r.status === 'pending')?.id ?? null,
       ticketParticipation: myRegs.data.find((r) => r.status === 'registered')?.id ?? null,
       submission: mySubs.data[0]?.id ?? null,
-      user: users.data.find((u) => u.email === ACCOUNTS.user)?.id ?? null,
+      user: devUser,
+      series: series.data.find((s) => s.slug)?.slug ?? null,
+      topic: topics.data[0]?.id ?? null,
+      speaker: devUser,
+      member: devUser,
     },
   };
   fs.mkdirSync(cacheDir, { recursive: true });

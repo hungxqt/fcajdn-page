@@ -25,6 +25,9 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/shadcn/sheet';
+import { ThemeMenuRadioGroup } from '@/components/theme/ThemeMenuRadioGroup';
+import { ThemeQuickToggle } from '@/components/theme/ThemeQuickToggle';
+import { ThemeSelector } from '@/components/theme/ThemeSelector';
 import { BrandLogo } from './BrandLogo';
 import { NotificationBell } from './NotificationBell';
 
@@ -104,6 +107,7 @@ export function TopNav() {
         <div className="hidden h-full shrink-0 ui-items-center ui-gap-2 md:flex">
           {user ? (
             <>
+              <ThemeQuickToggle />
               <NotificationBell />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -160,6 +164,7 @@ export function TopNav() {
                       </Link>
                     </DropdownMenuItem>
                   ) : null}
+                  <ThemeMenuRadioGroup />
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={handleLogout}>
                     <LogOut aria-hidden="true" className="size-ext-16" />
@@ -170,6 +175,7 @@ export function TopNav() {
             </>
           ) : (
             <>
+              <ThemeQuickToggle />
               <Link
                 to={signInTo}
                 data-slot="topnav-link"
@@ -277,6 +283,7 @@ export function TopNav() {
                         </Link>
                       </SheetClose>
                     ) : null}
+                    <ThemeSelector label="Theme" fullWidth className="mt-4" />
                     <SheetClose asChild>
                       <Button variant="secondary" className="mt-4 w-full" onClick={handleLogout}>
                         <LogOut aria-hidden="true" className="size-5" />
@@ -286,6 +293,7 @@ export function TopNav() {
                   </>
                 ) : (
                   <div className="mt-4 flex flex-col gap-2 border-0 border-t border-solid border-border-hairline pt-4">
+                    <ThemeSelector label="Theme" fullWidth />
                     <SheetClose asChild>
                       <Link to={signInTo} data-slot="button" className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')}>
                         Sign in

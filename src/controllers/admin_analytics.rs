@@ -15,8 +15,12 @@ use crate::{
     extractors::{current_user::RequireAdmin, valid_json::ValidQuery},
     services::{
         admin_analytics,
-        analytics::{AdminAnalyticsQueryOptions, ReportingGranularity},
+        analytics::{
+            event_overlap::{self, EventOverlapQuery},
+            AdminAnalyticsQueryOptions, ReportingGranularity,
+        },
     },
+    views::tickets::with_no_store,
 };
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -26,6 +30,16 @@ pub struct AnalyticsOverviewQuery {
     #[validate(length(max = 16))]
     pub granularity: Option<String>,
     pub series_id: Option<Uuid>,
+}
+
+/// `GET /api/v1/admin/attendee-overlap`.
+#[debug_handler]
+async fn compare_events(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    ValidQuery(query): ValidQuery<EventOverlapQuery>,
+) -> Result<Response> {
+    format::json(event_overlap::compare(&ctx.db, &admin.actor, query).await?)
 }
 
 /// `GET /api/v1/admin/analytics/overview`.
@@ -103,6 +117,10 @@ async fn live_event(
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin")
+        .add(
+            "/attendee-overlap",
+            get(compare_events).layer(axum::middleware::map_response(with_no_store)),
+        )
         .add("/analytics/overview", get(overview))
         .add("/analytics/overview.csv", get(overview_csv))
         .add("/events/{event_id}/live-analytics", get(live_event))

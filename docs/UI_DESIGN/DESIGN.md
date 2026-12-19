@@ -178,6 +178,62 @@ Contrast rules (WCAG 2.2 AA, measured):
 - `status.error-ring` on white is 3.81:1: allowed for borders and icons (3:1), forbidden for text. Use `status.error-text`.
 - `text.inverse` on `action.primary` is above 17:1.
 
+## Themes: Light and Ink
+
+Two themes share every component, token name and layout. Light is the palette above. Ink is a dark theme with its own surfaces, not an inversion: an ink-colored canvas, light text, a three-step surface hierarchy and subtle borders. The brand stays monochrome in both.
+
+**Modes.** `System` (default) follows `prefers-color-scheme` live; `Light`; `Ink`. The choice is saved in this browser only (`localStorage` key `fcaj:theme`, values `system|light|ink`) and synced to other tabs. It is never sent to the server. The platform switch `settings.theme.ink_theme_enabled` (env `INK_THEME_ENABLED`, default on) turns Ink and every theme control off; the page then renders Light and the stored choice is kept.
+
+**How it is applied.** `GET /theme-init.js`, a same-origin classic script in `<head>`, sets `<html data-theme="light|ink">`, `data-ink-theme="enabled|disabled"`, `<meta name="color-scheme">` and `<meta name="theme-color">` (`#ffffff` / `#111315`) before the first paint, so there is no flash of the wrong theme. Each theme sets `color-scheme`, so scrollbars, form controls and date pickers match. Ink overrides the Layer 1 variables on `:root[data-theme='ink']`; every Tailwind utility reads them, so components never branch on the theme. `light-dark()` is not used: the build target (Chrome 107, Safari 16, Firefox 104) predates it.
+
+**Ink tokens** (values in `tokens.json` under `$extensions["fcaj.theme"].ink`; contrast measured on the Ink surfaces):
+
+| Token | Ink | Contrast |
+|---|---|---|
+| `surface.base` (cards, inputs, popovers) | `#111315` | |
+| `surface.muted` (page canvas) | `#1B1E21` | |
+| `surface.hover` | `#25292E` | |
+| `surface.inverse` | `#E8EAED` | tooltips, selected tabs, small emphasis |
+| `text.strong` | `#F1F3F5` | 16.7:1 on base |
+| `text.default` | `#E8EAED` | 15.5:1 on base, 13.9:1 on muted |
+| `text.muted` | `#A0A6AD` | 7.6:1 on base, 6.8:1 on muted, 6.0:1 on hover |
+| `text.subtle`, `status.text-past` | `#8B9198` | 5.85:1 on base, 5.26:1 on muted (unlike Light, allowed on muted) |
+| `text.inverse` | `#111315` | 15.5:1 on `action.primary` |
+| `border.hairline` / `border.default` | `#262A2F` / `#30363D` | 1.29:1 / 1.52:1, as subtle as Light |
+| `border.focus`, `action.primary-hover` | `#FFFFFF` | |
+| `action.primary` | `#E8EAED` | the primary pill is light with dark text |
+| `action.secondary` / `-hover` | `#1B1E21` / `#25292E` | |
+| `status.error-ring` / `-text` / `-surface` / `-border` | `#FF6467` / `#FF8F8F` / `#2A1416` / `#5A2428` | ring 6.45:1, text 7.9:1 on its surface |
+| `status.success`, `warning`, `info`, `done`, `format-*` (text / surface / border) | see `tokens.json` | every text at least 8.5:1 on its surface |
+| `chart.series-2` | `#2DD4BF` | 10.0:1 |
+| `glass.bg` / `bg-strong` / `fallback` | `rgba(17,19,21,.80)` / `rgba(27,30,33,.92)` / `rgba(17,19,21,.96)` | |
+| `glass.border` / `glass.scrim` | `rgba(255,255,255,.08)` / `rgba(0,0,0,.60)` | |
+| `shadow.ring` / `ring-error` | `inset 0 0 0 1px #30363D` / `#FF6467` | |
+| `shadow.focus` | `0 0 0 2px #111315, 0 0 0 4px #FFFFFF` | the canvas gap keeps the ring visible around light pills |
+| `shadow.card` | `0 0 0 1px #262A2F, 0 1px 2px rgba(0,0,0,.5)` | |
+| `shadow.overlay` | `0 0 0 1px rgba(255,255,255,.06), 0 16px 40px rgba(0,0,0,.6)` | |
+
+Theme-independent (no Ink value): `glass.dark-*` (they sit over photos and video), `shadow.focus-inverse`, `paper.qr-foreground` `#000000` and `paper.qr-background` `#ffffff`. Every new color token needs an Ink value or a reason to be theme-independent. Placeholders without their own color use `text.subtle` in Ink.
+
+**Paper and stage scopes.** Two classes pin the Light palette inside a subtree whatever the theme; the scope root sets its own background and text color.
+- `.theme-paper`: documents and scannable codes. QR frames (ticket, enlarged ticket QR, TOTP setup, certificate, event feedback QR card), the certificate sheet, badge previews and the email-preview demo QR. QR codes always draw `#000000` on `#ffffff` with a white quiet zone. Downloaded ticket images, share-card PNGs, the feedback QR SVG and badge exports read `PAPER` and `QR` from `palette.generated.ts`, never the screen colors.
+- `.theme-stage`: surfaces that are dark by design and stay identical in both themes. The presenter and kiosk frame, the lucky-draw, live-poll and feedback-QR presenters, the check-in camera viewport, the featured-meeting media column, the hero video, the dark home bands (What we do, FAQ) and `CfpBand`, which gains a 1px `glass.dark-border` edge in Ink.
+
+**Print.** Print always uses Light: a generated `@media print` block resets the Ink variables, and the logo is not inverted in print.
+
+**Theme switch: ink spread.** A user's choice (quick toggle, menu, selector) starts `document.startViewTransition()`. The new theme is revealed through a soft, uneven ink blot that grows from the click point (the control's center for keyboard activation) across the whole viewport, in both directions.
+- Mask: CSS radial gradients on `::view-transition-new(root)`, one core (solid to 0.9 of the radius, 50% at 0.95, transparent at 1.0) plus six feathered lobes. The radius grows with `cubic-bezier(0.2, 0.1, 0.8, 0.8)`; the lobes with `cubic-bezier(0.25, 0.08, 0.75, 0.88)`, so the edge starts round and turns uneven. Registered `@property` lengths are animated with Web Animations; no inline style is written and the CSP is unchanged.
+- Duration 560ms. End radius: distance to the farthest corner / 0.9 + 24px. No cross-fade, no layout change, and `::view-transition` has `pointer-events: none`, so the page stays clickable. CSS color transitions are off for two frames during the swap.
+- A new choice during a spread skips the running one; the last choice wins.
+- Instant swap, no animation: no View Transition API or `@property` support, `prefers-reduced-motion: reduce`, a hidden page, or no change in the resolved theme. Never animated: first load, reload, back/forward restore, OS change in System mode, sync from another tab.
+
+**Where the controls are.**
+- Quick toggle: a 44px icon pill `Ink theme` (`aria-pressed`), first item of the header's right cluster, from 1024px up for every role. Below 1024px it is not rendered: the 768px guest header has 8px of free space and the 320px guest and staff headers have none. It flips the rendered theme. A flip to the OS's own scheme returns to `System` instead of pinning that scheme; a flip away from it is stored as `Light` or `Ink`. Whether the target matches the OS is checked only at the click: a stored choice that the OS later matches stays stored.
+- Account menu (signed in, 768px and up): `Theme` radio group `System` / `Light` / `Ink`.
+- Site menu sheet (below 768px, every role): the segmented selector `System` / `Light` / `Ink`.
+- Account settings: tab `Appearance` at `/me/profile/appearance`.
+- Guests between 768px and 1023px have no control and follow System. With the switch off, every control and the Appearance tab are hidden.
+
 ## Typography
 
 Family: Geist (self-host or load from the bundled font; fallback `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`). Base: 16px / 400 / line-height 28px.
@@ -227,6 +283,8 @@ Rules (must):
 ### Logo
 
 File: `frontend/public/brand/fcaj-danang-logo.svg` (AWS + First Cloud AI Journey Đà Nẵng, aspect about 4:1, black on transparent). Use `fill: currentColor`, never recolor to a brand hue. Header: height 32px desktop, height 28px mobile, clear space of 8px. Use the full lockup at every width; no compact mark exists.
+
+In Ink the logo is inverted with a CSS filter on `[data-slot='brand-logo'] img` (white on the ink canvas; no second asset and no layout change), except in print. `public/favicon.svg` switches its fill to white under `prefers-color-scheme: dark` so the tab icon stays visible on dark browser chrome.
 
 ## Elevation & Depth
 
@@ -334,7 +392,7 @@ Status is never conveyed by color alone: every state has text and an icon. Pill,
 ## Implementation Stack
 
 - React 19, Vite, TypeScript, React Router. Styling with **Tailwind CSS (v4) + shadcn/ui on Radix UI**, icons `lucide-react`, tables `@tanstack/react-table`.
-- Tokens are the single source: `tokens.json` compiles to a Tailwind `@theme` block (`ui tokens compile docs/UI_DESIGN/tokens.json --target tailwind`). Components use token-backed utilities, never arbitrary values like `p-[13px]` or `text-[#333]`.
+- Tokens are the single source. Colors and shadows (both themes) are generated from `tokens.json` by `npm run tokens` (in `frontend/`) into `src/styles/themes.generated.css`, `src/lib/theme/palette.generated.ts` and the generated regions of `src/styles/tailwind.css` (`@theme`) and `src/theme/theme-init.js`; the outputs are committed. `npm run tokens:check` fails when they are stale and runs as a test in `npm test`. Layout, spacing and type tokens are hand-maintained in `tokens.css` and `tailwind.css`. Components use token-backed utilities, never arbitrary values like `p-[13px]` or `text-[#333]`.
 - shadcn components live in `frontend/src/components/ui/` and are edited to match this file (pill buttons, 6px cards, `shadow.focus` ring). One component per purpose; compose, do not fork.
 - Legacy CSS (`global.css`, custom `.flex`/`.gap-3` utilities) is removed screen by screen. New code must not add to it.
 - Fonts: `@fontsource/geist` (400/500/600) and Geist Mono for numerals and codes.
@@ -355,7 +413,7 @@ Testable pass/fail checks for every screen:
 - [ ] All seven states exist for each new interactive component.
 - [ ] Contrast pairs verified (`ui ds a11y`).
 - [ ] Empty, loading, error and long-content states built.
-- [ ] Checked at 375 / 768 / 1440px.
+- [ ] Checked at 375 / 768 / 1440px in Light and Ink.
 - [ ] `ui gate` passes on a rendered page.
 
 ## Authoring Workflow (for AI agents)
@@ -368,5 +426,6 @@ Testable pass/fail checks for every screen:
 
 ## Change log
 
+- **2026-12-18:** Added the Ink theme (section "Themes: Light and Ink"): System / Light / Ink modes, Ink token values, paper and stage scopes, Light-only print, the ink-spread switch, selector placement, the Ink logo rule, and the `npm run tokens` generator that replaces `ui tokens compile`.
 - **2026-11-21:** Synced the binding screen resolutions: `UpcomingTicketBanner` uses 72h; the header is 52px desktop and 48px mobile; the full logo remains at 28px on mobile because no compact mark exists; `EventSubNav` omits Feedback because there is no route.
 

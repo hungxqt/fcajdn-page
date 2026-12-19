@@ -31,7 +31,7 @@ export function BadgeSheetRenderer({
   return (
     <div
       className={
-        portalMode ? 'badge-print-portal badge-print-sheet-root' : 'badge-print-sheet-root'
+        portalMode ? 'theme-paper badge-print-portal badge-print-sheet-root' : 'theme-paper badge-print-sheet-root'
       }
       data-badge-layout={layout}
       data-testid={portalMode ? 'badge-print-portal' : 'badge-sheet-renderer'}

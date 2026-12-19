@@ -119,6 +119,11 @@ export function PrivacyPolicyPage() {
               7-day maximum age, containing zero personal identifiers) solely so referral attribution survives sign-in
               redirects until you register for the event. No third-party tracking pixels or external analytics tags are used.
             </p>
+            <p className="m-0 text-text-muted">
+              Your theme choice (System, Light or Ink) is kept in this browser&apos;s{' '}
+              <code className="font-mono">localStorage</code> under <code className="font-mono">fcaj:theme</code>. It holds
+              no personal data and is never sent to our servers.
+            </p>
           </section>
 
           <section className="flex flex-col gap-2">

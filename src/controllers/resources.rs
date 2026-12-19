@@ -224,7 +224,7 @@ async fn download_slide(
     }
 }
 
-/// `POST /api/v1/resources/{source_kind}/{target_pid}/track`
+/// `POST /api/v1/resources/{source_kind}/{target_pid}/open`
 #[debug_handler]
 async fn track_access(
     State(ctx): State<AppContext>,
@@ -467,7 +467,7 @@ pub fn public_routes() -> Routes {
         .add("", get(list_public))
         .add("/facets", get(get_facets))
         .add("/slides/{submission_id}/download", get(download_slide))
-        .add("/{source_kind}/{target_pid}/track", post(track_access))
+        .add("/{source_kind}/{target_pid}/open", post(track_access))
         .add("/reports", post(create_report))
 }
 

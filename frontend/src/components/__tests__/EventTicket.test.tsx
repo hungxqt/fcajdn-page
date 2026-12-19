@@ -195,16 +195,12 @@ async function decodeRenderedQrSvgWithQrScanner(svg: SVGElement): Promise<string
 
 describe('Participant Ticket UI (Task 4)', () => {
   beforeEach(() => {
-    document.documentElement.style.setProperty('--color-surface-base', '#ffffff');
-    document.documentElement.style.setProperty('--color-surface-inverse', '#000000');
     clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
   });
 
   afterEach(() => {
-    document.documentElement.style.removeProperty('--color-surface-base');
-    document.documentElement.style.removeProperty('--color-surface-inverse');
     vi.restoreAllMocks();
     clearCsrfToken();
     localStorage.clear();
@@ -245,6 +241,31 @@ describe('Participant Ticket UI (Task 4)', () => {
     );
     expect(screen.getByText('Trần Diễn Giả')).toBeInTheDocument();
     expect(screen.getByText(/Checked in at/i)).toBeInTheDocument();
+  });
+
+  it('keeps the ticket QR black on white and decodable while the Ink theme is active', async () => {
+    const root = document.documentElement;
+    root.dataset.theme = 'ink';
+    // jsdom loads no theme CSS, so pin the Ink values a theme-following QR would pick up.
+    root.style.setProperty('--color-surface-base', '#111315');
+    root.style.setProperty('--color-surface-inverse', '#E8EAED');
+    try {
+      render(
+        <MemoryRouter>
+          <EventTicket ticket={sampleTicket()} />
+        </MemoryRouter>,
+      );
+
+      const qrImg = screen.getByRole('img', { name: 'Ticket QR code 00129C10BD63E08452AC' });
+      expect(qrImg.closest('.theme-paper')).not.toBeNull();
+      // The decoder asserts the #FFFFFF background and #000000 modules before decoding.
+      const decoded = await decodeRenderedQrSvgWithQrScanner(qrImg as unknown as SVGElement);
+      expect(decoded).toBe('EH1:00129C10BD63E08452AC');
+    } finally {
+      delete root.dataset.theme;
+      root.style.removeProperty('--color-surface-base');
+      root.style.removeProperty('--color-surface-inverse');
+    }
   });
 
   it('hides QR for ineligible tickets while preserving grouped ticket ID and attendance history', () => {

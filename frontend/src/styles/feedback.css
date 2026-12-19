@@ -187,3 +187,13 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.event-feedback-anchor {
+  scroll-margin-block-start: calc(var(--layout-header-height-mobile) + var(--spacing-4));
+}
+
+@media (min-width: 768px) {
+  .event-feedback-anchor {
+    scroll-margin-block-start: calc(var(--layout-header-height) + var(--spacing-4));
+  }
+}

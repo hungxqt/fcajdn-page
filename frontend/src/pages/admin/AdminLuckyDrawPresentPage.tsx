@@ -324,7 +324,7 @@ export function AdminLuckyDrawPresentPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-surface-inverse p-6 text-text-inverse">
+      <div className="theme-stage flex min-h-screen items-center justify-center bg-surface-inverse p-6 text-text-inverse">
         <LoadingState label="Preparing presentation stage..." />
       </div>
     );
@@ -332,7 +332,7 @@ export function AdminLuckyDrawPresentPage() {
 
   if (loadError || !overview) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-surface-inverse p-6 text-text-inverse">
+      <div className="theme-stage flex min-h-screen flex-col items-center justify-center gap-4 bg-surface-inverse p-6 text-text-inverse">
         <Alert tone="destructive">{loadError || 'Unable to load presentation stage.'}</Alert>
         <Button asChild variant="outline">
           <Link to={exitHref}>Exit presentation</Link>
@@ -353,16 +353,16 @@ export function AdminLuckyDrawPresentPage() {
     !redrawing;
 
   return (
-    <div className="flex min-h-screen w-full flex-col bg-surface-inverse text-text-inverse">
+    <div className="theme-stage flex min-h-screen w-full flex-col bg-surface-inverse text-text-inverse">
       {/* Screen-reader live winner announcement */}
       <div className="sr-only" role="status" aria-live="assertive" aria-atomic="true">
         {liveAnnouncement}
       </div>
 
       {/* Top projector bar */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-white/20 px-4 py-4 sm:px-8">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-solid border-text-inverse/20 px-4 py-4 sm:px-8">
         <div className="min-w-0">
-          <div className="text-xs font-medium uppercase tracking-widest text-white/70">
+          <div className="text-xs font-medium uppercase tracking-widest text-text-inverse/70">
             Lucky Draw Presentation Stage
           </div>
           <h1 className="m-0 mt-1 truncate text-lg font-semibold text-text-inverse sm:text-xl">
@@ -373,10 +373,10 @@ export function AdminLuckyDrawPresentPage() {
         <div className="flex flex-wrap items-center gap-2">
           {selectedPrize ? (
             <>
-              <Badge className="border-white/30 bg-white/10 text-text-inverse">
+              <Badge className="border-text-inverse/30 bg-text-inverse/10 text-text-inverse">
                 Remaining: {selectedPrize.remaining_slots} of {selectedPrize.quantity}
               </Badge>
-              <Badge className="border-white/30 bg-white/10 text-text-inverse">
+              <Badge className="border-text-inverse/30 bg-text-inverse/10 text-text-inverse">
                 Eligible checked-in pool: {selectedPrize.eligible_count}
               </Badge>
             </>
@@ -451,19 +451,19 @@ export function AdminLuckyDrawPresentPage() {
         ) : null}
 
         {!selectedPrize ? (
-          <div className="w-full max-w-2xl rounded-xl border border-solid border-white/25 bg-white/5 p-8 text-center">
+          <div className="w-full max-w-2xl rounded-xl border border-solid border-text-inverse/25 bg-text-inverse/5 p-8 text-center">
             <p className="m-0 text-xl font-semibold text-text-inverse">
               No prize categories configured yet
             </p>
-            <p className="mt-2 mb-0 text-sm text-white/75">
+            <p className="mt-2 mb-0 text-sm text-text-inverse/75">
               Add a prize category in the Lucky Draw tab first, then return here to run the live
               projector reveal.
             </p>
           </div>
         ) : drawing || redrawing ? (
-          <div className="lucky-draw-rolling w-full max-w-3xl rounded-2xl border border-solid border-white/40 bg-white/10 px-6 py-12 text-center">
+          <div className="lucky-draw-rolling w-full max-w-3xl rounded-2xl border border-solid border-text-inverse/40 bg-text-inverse/10 px-6 py-12 text-center">
             <Sparkles className="mx-auto mb-4 size-10 text-text-inverse" aria-hidden="true" />
-            <div className="text-xs font-medium uppercase tracking-widest text-white/75">
+            <div className="text-xs font-medium uppercase tracking-widest text-text-inverse/75">
               {selectedPrize.title}
             </div>
             <div className="mt-4 text-3xl font-bold tracking-tight text-text-inverse sm:text-5xl">
@@ -473,7 +473,7 @@ export function AdminLuckyDrawPresentPage() {
         ) : activeStageWinner ? (
           <article
             key={`${activeStageWinner.winner_pid}:${revealEpoch}`}
-            className="lucky-draw-reveal w-full max-w-3xl rounded-2xl border border-solid border-white/35 bg-surface-base p-6 text-center text-text-default shadow-card sm:p-12"
+            className="lucky-draw-reveal w-full max-w-3xl rounded-2xl border border-solid border-text-inverse/35 bg-surface-base p-6 text-center text-text-default shadow-card sm:p-12"
           >
             <div className="inline-flex flex-wrap items-center justify-center gap-2">
               <Badge tone="ink">{activeStageWinner.prize_title}</Badge>
@@ -517,15 +517,15 @@ export function AdminLuckyDrawPresentPage() {
             ) : null}
           </article>
         ) : (
-          <div className="w-full max-w-3xl rounded-2xl border border-solid border-white/25 bg-white/5 px-6 py-12 text-center sm:p-12">
-            <div className="text-xs font-medium uppercase tracking-widest text-white/75">
+          <div className="w-full max-w-3xl rounded-2xl border border-solid border-text-inverse/25 bg-text-inverse/5 px-6 py-12 text-center sm:p-12">
+            <div className="text-xs font-medium uppercase tracking-widest text-text-inverse/75">
               Ready for draw
             </div>
             <div className="mt-3 text-3xl font-bold tracking-tight text-text-inverse sm:text-5xl">
               {selectedPrize.title}
             </div>
-            <p className="mt-4 mb-0 text-base text-white/80">
-              Press <kbd className="rounded border border-white/40 px-2 py-0.5 font-mono text-sm">Space</kbd>{' '}
+            <p className="mt-4 mb-0 text-base text-text-inverse/80">
+              Press <kbd className="rounded border border-text-inverse/40 px-2 py-0.5 font-mono text-sm">Space</kbd>{' '}
               or click <strong>Draw Winner</strong> to select from {selectedPrize.eligible_count}{' '}
               eligible checked-in attendees.
             </p>
@@ -534,11 +534,11 @@ export function AdminLuckyDrawPresentPage() {
       </div>
 
       {/* Bottom stage control bar + recent winners strip */}
-      <footer className="border-t border-solid border-white/20 bg-black/50 px-4 py-4 sm:px-8">
+      <footer className="border-t border-solid border-text-inverse/20 bg-surface-inverse/50 px-4 py-4 sm:px-8">
         <div className="mx-auto flex max-w-6xl flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              <label htmlFor={prizeSelectId} className="text-sm font-medium text-white/90">
+              <label htmlFor={prizeSelectId} className="text-sm font-medium text-text-inverse/90">
                 Prize
               </label>
               <NativeSelect
@@ -556,7 +556,7 @@ export function AdminLuckyDrawPresentPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              <span className="text-xs text-white/70">
+              <span className="text-xs text-text-inverse/70">
                 Shortcuts: Space draw · R absent & redraw · F fullscreen
               </span>
               <Button
@@ -585,12 +585,12 @@ export function AdminLuckyDrawPresentPage() {
               {prizeWinners.slice(0, 6).map((w) => (
                 <li
                   key={w.winner_pid}
-                  className="inline-flex items-center gap-2 rounded-lg border border-solid border-white/25 bg-white/10 px-3 py-1.5 text-xs text-text-inverse"
+                  className="inline-flex items-center gap-2 rounded-lg border border-solid border-text-inverse/25 bg-text-inverse/10 px-3 py-1.5 text-xs text-text-inverse"
                 >
-                  <span className="font-mono text-white/75">#{w.round_number}</span>
+                  <span className="font-mono text-text-inverse/75">#{w.round_number}</span>
                   <span className="font-semibold">{w.display_name}</span>
-                  <span className="font-mono text-white/75">…{w.ticket_suffix}</span>
-                  <span className="rounded bg-white/15 px-1.5 py-0.5 text-[11px]">
+                  <span className="font-mono text-text-inverse/75">…{w.ticket_suffix}</span>
+                  <span className="rounded bg-text-inverse/15 px-1.5 py-0.5 text-[11px]">
                     {winnerStatusLabel(w.status)}
                   </span>
                 </li>

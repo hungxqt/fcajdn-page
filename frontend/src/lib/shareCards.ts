@@ -1,5 +1,6 @@
 import { displayDayInVietnamTime, formatDateRange } from './format';
 import { wrapTicketTitle } from './ticketImage';
+import { PAPER, QR } from './theme/palette.generated';
 
 export type ShareCardType =
   | 'attendance_certificate'
@@ -717,27 +718,22 @@ export function computeShareCardLayout(
   };
 }
 
+/**
+ * Share cards are exported documents, so they always use the Light (paper) palette, whatever
+ * theme the page is showing. No DOM read: the colors come from the generated token palette.
+ */
 function readThemeTokens(type: ShareCardType): ShareCardThemeTokens {
-  const styles =
-    typeof window !== 'undefined' && typeof document !== 'undefined'
-      ? getComputedStyle(document.documentElement)
-      : null;
-  const pick = (name: string, fallback: string): string => {
-    const val = styles?.getPropertyValue(name).trim();
-    return val || fallback;
-  };
-
   const base: Omit<ShareCardThemeTokens, 'accentBg' | 'accentText' | 'accentBorder' | 'stripeColor'> = {
-    surfaceBase: pick('--color-surface-base', '#ffffff'),
-    surfaceMuted: pick('--color-surface-muted', '#f5f5f5'),
-    borderHairline: pick('--color-border-hairline', '#e5e5e5'),
-    borderDefault: pick('--color-border-default', '#d4d4d4'),
-    textStrong: pick('--color-text-strong', '#0a0a0a'),
-    textDefault: pick('--color-text-default', '#171717'),
-    textMuted: pick('--color-text-muted', '#525252'),
-    textSubtle: pick('--color-text-subtle', '#737373'),
-    textInverse: pick('--color-text-inverse', '#ffffff'),
-    actionPrimary: pick('--color-action-primary', '#171717'),
+    surfaceBase: PAPER.surfaceBase,
+    surfaceMuted: PAPER.surfaceMuted,
+    borderHairline: PAPER.borderHairline,
+    borderDefault: PAPER.borderDefault,
+    textStrong: PAPER.textStrong,
+    textDefault: PAPER.textDefault,
+    textMuted: PAPER.textMuted,
+    textSubtle: PAPER.textSubtle,
+    textInverse: PAPER.textInverse,
+    actionPrimary: PAPER.actionPrimary,
   };
 
   switch (type) {
@@ -747,39 +743,39 @@ function readThemeTokens(type: ShareCardType): ShareCardThemeTokens {
         accentBg: base.actionPrimary,
         accentText: base.textInverse,
         accentBorder: base.actionPrimary,
-        stripeColor: pick('--color-status-success-text', '#008236'),
+        stripeColor: PAPER.statusSuccessText,
       };
     case 'speaker_certificate':
       return {
         ...base,
-        accentBg: pick('--color-status-warning-surface', '#fffbeb'),
-        accentText: pick('--color-status-warning-text', '#a65f00'),
-        accentBorder: pick('--color-status-warning-border', '#fee685'),
-        stripeColor: pick('--color-status-warning-text', '#a65f00'),
+        accentBg: PAPER.statusWarningSurface,
+        accentText: PAPER.statusWarningText,
+        accentBorder: PAPER.statusWarningBorder,
+        stripeColor: PAPER.statusWarningText,
       };
     case 'event_recap':
       return {
         ...base,
-        accentBg: pick('--color-status-info-surface', '#eff6ff'),
-        accentText: pick('--color-status-info-text', '#1447e6'),
-        accentBorder: pick('--color-status-info-border', '#bedbff'),
-        stripeColor: pick('--color-status-info-text', '#1447e6'),
+        accentBg: PAPER.statusInfoSurface,
+        accentText: PAPER.statusInfoText,
+        accentBorder: PAPER.statusInfoBorder,
+        stripeColor: PAPER.statusInfoText,
       };
     case 'community_milestone':
       return {
         ...base,
-        accentBg: pick('--color-format-hybrid-surface', '#f0fdfa'),
-        accentText: pick('--color-format-hybrid-text', '#00786f'),
-        accentBorder: pick('--color-format-hybrid-border', '#96f7e4'),
-        stripeColor: pick('--color-format-hybrid-text', '#00786f'),
+        accentBg: PAPER.formatHybridSurface,
+        accentText: PAPER.formatHybridText,
+        accentBorder: PAPER.formatHybridBorder,
+        stripeColor: PAPER.formatHybridText,
       };
     case 'earned_badge':
       return {
         ...base,
-        accentBg: pick('--color-format-online-surface', '#f5f3ff'),
-        accentText: pick('--color-format-online-text', '#7008e7'),
-        accentBorder: pick('--color-format-online-border', '#ddd6ff'),
-        stripeColor: pick('--color-format-online-text', '#7008e7'),
+        accentBg: PAPER.formatOnlineSurface,
+        accentText: PAPER.formatOnlineText,
+        accentBorder: PAPER.formatOnlineBorder,
+        stripeColor: PAPER.formatOnlineText,
       };
   }
 }
@@ -1050,7 +1046,7 @@ export async function renderShareCardToBlob(
   if (layout.hasQr && layout.qrBox) {
     const box = layout.qrBox;
     drawRoundedRect(ctx, box.x, box.y, box.width, box.height, 12);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = QR.background;
     ctx.fill();
     ctx.strokeStyle = tokens.borderDefault;
     ctx.lineWidth = 1.5;

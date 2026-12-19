@@ -2,11 +2,10 @@
 // isolated test database without providing a runtime guard bypass.
 #[path = "../../src/tasks/seed_d01_d02/fixtures.rs"]
 mod fixtures;
-#[path = "../../src/tasks/seed_d01_d02/guard.rs"]
-mod guard;
 #[path = "../../src/tasks/seed_d01_d02/report.rs"]
 mod report;
 
+use super::dev_seed as guard;
 use event_platform as seed_d01_d02_app;
 use event_platform::{app::App, models::attendee_applications};
 use fixtures::{inspect_or_install, MAIN_EVENT};
