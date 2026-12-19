@@ -207,6 +207,9 @@ function renderAttendeeEvent() {
   );
 }
 
+// The fixtures use fixed December 2026 dates: freeze Date before their deadlines (2026-12-19).
+const FIXTURE_NOW = new Date('2026-12-15T00:00:00Z');
+
 describe('EventDetailPage characterization suite', () => {
   beforeEach(() => {
     clearCsrfToken();
@@ -348,6 +351,7 @@ describe('EventDetailPage characterization suite', () => {
   });
 
   it.each([false, true])('confirms an application at capacity (event refresh fails: %s)', async (refreshFails) => {
+    vi.setSystemTime(FIXTURE_NOW);
     setCsrfToken('csrf-user');
     let currentEvent = makeEvent();
     let failNextEventGet = false;
@@ -481,6 +485,7 @@ describe('EventDetailPage characterization suite', () => {
     expect(confirmation).not.toBeInTheDocument();
   });
   it('keeps the newly submitted application on both surfaces until refresh returns its ID', async () => {
+    vi.setSystemTime(FIXTURE_NOW);
     const result = await submitAndRefreshApplication(
       makeEvent({ viewer: viewerWithAttendee('reg-old', 'rejected') }),
       makeEvent({ viewer: viewerWithAttendee('reg-new', 'pending') }),
@@ -511,6 +516,7 @@ describe('EventDetailPage characterization suite', () => {
   });
 
   it('updates the confirmation when the first refresh returns the new registration approved', async () => {
+    vi.setSystemTime(FIXTURE_NOW);
     const { aside, confirmation, postCount } = await submitAndRefreshApplication(
       makeEvent(),
       makeEvent({ viewer: viewerWithAttendee('reg-new', 'registered') }),

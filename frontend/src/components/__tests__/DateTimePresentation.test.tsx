@@ -32,7 +32,10 @@ const event: EventView = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', viewer: null,
 };
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); clearCsrfToken(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); clearCsrfToken(); });
+
+// The fixtures use fixed December 2026 dates: freeze Date before their deadlines (2026-12-19).
+const FIXTURE_NOW = new Date('2026-12-15T00:00:00Z');
 
 describe('shared date/time rendering', () => {
   it('shows a Vietnam-time range in an event card and preserves meaningful badges', () => {
@@ -46,6 +49,7 @@ describe('shared date/time rendering', () => {
 
   it.each(['UTC', 'Asia/Tokyo', 'America/Los_Angeles'])(
     'renders an event stored in %s at the same Vietnam wall time on card, detail and Admin list', async (zone) => {
+      vi.setSystemTime(FIXTURE_NOW);
       const stored = { ...event, status: 'published' as const, timezone: zone };
       vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
         const url = typeof input === 'string' ? input : input.toString();
