@@ -238,11 +238,15 @@
   -webkit-appearance: none;
   border: none;
   border-radius: var(--radius-pill);
+  /* Fallback for the build target's browsers without color-mix() (Chrome 107, Safari 16, Firefox 104):
+     the stage pins text.inverse to white, so both lines draw the same track. */
+  background-color: rgba(255, 255, 255, 0.14);
   background-color: color-mix(in srgb, var(--color-text-inverse) 14%, transparent);
   overflow: hidden;
 }
 
 .poll-presenter-progress::-webkit-progress-bar {
+  background-color: rgba(255, 255, 255, 0.14);
   background-color: color-mix(in srgb, var(--color-text-inverse) 14%, transparent);
   border-radius: var(--radius-pill);
 }
