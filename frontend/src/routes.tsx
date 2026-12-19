@@ -182,6 +182,10 @@ const AdminLuckyDrawPresentPage = lazyNamed(
   () => import('./pages/admin/AdminLuckyDrawPresentPage'),
   'AdminLuckyDrawPresentPage',
 );
+const AdminEventFeedbackPresenterPage = lazyNamed(
+  () => import('./pages/admin/AdminEventFeedbackPresenterPage'),
+  'AdminEventFeedbackPresenterPage',
+);
 const AdminEventPollPresenterPage = lazyNamed(
   () => import('./pages/admin/AdminEventPollPresenterPage'),
   'AdminEventPollPresenterPage',
@@ -318,6 +322,14 @@ export const pageRoutes: RouteObject[] = [
         element: (
           <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
             <AdminEventPollPresenterPage />
+          </RequireEventStaffOrAdmin>
+        ),
+      },
+      {
+        path: '/admin/events/:eventId/feedback/present',
+        element: (
+          <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
+            <AdminEventFeedbackPresenterPage />
           </RequireEventStaffOrAdmin>
         ),
       },

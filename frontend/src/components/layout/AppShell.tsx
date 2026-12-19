@@ -17,8 +17,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     captureAttributionFromUrl(pathname, search);
   }, [pathname, search]);
-  const isLuckyDrawPresentRoute = /^\/admin\/events\/[^/]+\/lucky-draw\/present$/.test(pathname);
-  const isLivePollsPresentRoute = /^\/admin\/events\/[^/]+\/live-polls\/present$/.test(pathname);
+  const isPresenterRoute = /^\/admin\/events\/[^/]+\/(lucky-draw|live-polls|feedback)\/present\/?$/.test(pathname);
   const isKioskRoute = pathname === '/admin/check-in/kiosk';
 
   if (kioskLockedEventId && !isKioskRoute) {
@@ -37,7 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       '/me',
     ]).has(pathname) || isAccountPath(pathname) || /^\/me\/(?:submissions|events)\/[^/]+$/.test(pathname);
 
-  if (isLuckyDrawPresentRoute || isLivePollsPresentRoute || isKioskRoute) {
+  if (isPresenterRoute || isKioskRoute) {
     return (
       <div className="min-h-screen min-w-0 bg-surface-inverse text-text-inverse">
         <SkipLink />

@@ -65,12 +65,14 @@ export interface EventFeedbackPanelProps {
   eventId: string;
   programItems?: PublicProgramItemView[] | null;
   currentUserId?: string | null;
+  onReady?: () => void;
 }
 
 export function EventFeedbackPanel({
   eventId,
   programItems,
   currentUserId,
+  onReady,
 }: EventFeedbackPanelProps) {
   const [state, setState] = useState<MyEventFeedbackStateView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -405,9 +407,13 @@ export function EventFeedbackPanel({
     }
   };
 
+  useEffect(() => {
+    if (!loading || state) onReady?.();
+  }, [loading, state, onReady]);
+
   if (loading && !state) {
     return (
-      <Card id="feedback">
+      <Card>
         <LoadingState label="Loading feedback form…" />
       </Card>
     );
@@ -415,7 +421,7 @@ export function EventFeedbackPanel({
 
   if (loadError || !state) {
     return (
-      <Card id="feedback">
+      <Card>
         <Alert
           tone="destructive"
           title="Could not load feedback"
@@ -434,7 +440,7 @@ export function EventFeedbackPanel({
   const trimmedOverallCount = countChars(overallComment.trim());
 
   return (
-    <Card id="feedback">
+    <Card>
       <RemoteUpdateNotice
         visible={hasRemoteFeedbackUpdate}
         className="mb-4"

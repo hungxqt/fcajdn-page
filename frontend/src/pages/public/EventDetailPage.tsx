@@ -16,6 +16,7 @@ import {
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
+import { LoadingState } from '../../components/ui/Feedback';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
@@ -42,6 +43,7 @@ import { ApiError, apiFetch, listEventAnnouncements, respondMyRsvpReconfirmation
 import { visibleOnlineUrl } from '../../lib/onlineAccess';
 import { buildRegistrationAttributionPayload, clearStoredAttribution } from '../../lib/attribution';
 import { downloadEventIcs } from '../../lib/calendarIcs';
+import { EVENT_FEEDBACK_ID, EVENT_FEEDBACK_HASH } from '../../lib/eventQr';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
   calendarAction,
@@ -129,9 +131,35 @@ export function EventDetailPage() {
 }
 
 function EventDetail({ eventId }: { eventId?: string }) {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const feedbackAnchorRef = useRef<HTMLElement>(null);
+  const scrolledToFeedback = useRef(false);
+  const feedbackHash = location.hash === EVENT_FEEDBACK_HASH;
+  const searchParams = new URLSearchParams(location.search);
+  const resumeFeedback = searchParams.get('feedback') === '1';
+  const tabParam = searchParams.get('tab');
+  const scrollToFeedback = useCallback(() => {
+    const anchor = feedbackAnchorRef.current;
+    if (scrolledToFeedback.current || !anchor?.scrollIntoView) return;
+    scrolledToFeedback.current = true;
+    anchor.scrollIntoView({ block: 'start' });
+  }, []);
+
+  useEffect(() => {
+    if (!feedbackHash) scrolledToFeedback.current = false;
+  }, [feedbackHash]);
+
+  useEffect(() => {
+    if (!resumeFeedback) return;
+    const params = new URLSearchParams(location.search);
+    params.delete('feedback');
+    navigate(
+      { pathname: location.pathname, search: params.toString(), hash: EVENT_FEEDBACK_HASH },
+      { replace: true },
+    );
+  }, [resumeFeedback, location.pathname, location.search, navigate]);
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -658,6 +686,19 @@ function EventDetail({ eventId }: { eventId?: string }) {
     });
   };
 
+  const timeline = event ? eventTimeline(event, nowMs) : null;
+  const canAccessFeedback = Boolean(
+    user && event && hasConfirmedAttendee &&
+    ['published', 'completed'].includes(event.status) && timeline?.ended,
+  );
+  const programSettled = Boolean(program || programError);
+  const feedbackPageReady = Boolean(event && (!loadError || confirmation));
+  useEffect(() => {
+    if (feedbackHash && feedbackPageReady && !authLoading && programSettled && (!canAccessFeedback || !program)) {
+      scrollToFeedback();
+    }
+  }, [feedbackHash, feedbackPageReady, authLoading, programSettled, canAccessFeedback, program, scrollToFeedback]);
+
   if (loading && !event) return (
     <div className="event-detail-layout mx-auto w-full max-w-(--layout-container-max) pt-7" aria-label="Loading event details" data-slot="event-detail-loading">
       <div className="event-detail-header ui-flex ui-flex-col ui-gap-4">
@@ -668,11 +709,10 @@ function EventDetail({ eventId }: { eventId?: string }) {
       <div className="event-detail-sidebar h-80 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
     </div>
   );
-  if (!event || (loadError && !confirmation)) return <Card><Alert tone="destructive">{loadError || 'Event could not be found.'}</Alert><Button className="ui-mt-6" onClick={() => void loadEvent()}>Reload</Button></Card>;
+  if (!event || !timeline || (loadError && !confirmation)) return <Card><Alert tone="destructive">{loadError || 'Event could not be found.'}</Alert><Button className="ui-mt-6" onClick={() => void loadEvent()}>Reload</Button></Card>;
 
   // Publish status, registration state and event phase are separate inputs; every section reads
   // them from the same timeline instead of re-deriving them from `event.status`.
-  const timeline = eventTimeline(event, nowMs);
   const { phase } = timeline;
   const statusDescriptor = eventStatusDescriptor(event, timeline);
   const StatusIcon = STATUS_ICONS[statusDescriptor.kind];
@@ -694,9 +734,7 @@ function EventDetail({ eventId }: { eventId?: string }) {
   );
   const canAttend = isPublished && timeline.registration === 'open' && !isRestricted && !hasLiveAttendee && !awaitingApplicationRefresh;
   const canSpeak = timeline.speakerProposalsOpen && !isRestricted && !hasActiveSpeaker;
-  const canAccessFeedback = Boolean(user) && hasConfirmedAttendee && ['published', 'completed'].includes(event.status) && eventEnded;
-  const tabParam = new URLSearchParams(location.search).get('tab');
-  const feedbackOnly = canAccessFeedback && tabParam === 'feedback';
+  const feedbackOnly = feedbackHash || resumeFeedback || (canAccessFeedback && tabParam === 'feedback');
   const announcementsOnly = canAccessAnnouncements && tabParam === 'announcements';
   const focusedView = feedbackOnly || announcementsOnly;
   const speakers = programSpeakers(program?.data ?? []);
@@ -861,6 +899,14 @@ function EventDetail({ eventId }: { eventId?: string }) {
     phaseSections = announcementsSection;
   }
 
+  const feedbackUnavailable = phase === 'cancelled'
+    ? 'This event was canceled, so feedback is not accepted.'
+    : !eventEnded
+      ? 'Feedback opens as soon as the event ends.'
+      : !user
+        ? 'Sign in to leave feedback for this event.'
+        : 'Only attendees with a confirmed spot can submit feedback for this event.';
+
   const focusedContent = feedbackOnly ? (
     <div className="ui-flex ui-flex-col ui-gap-4" data-slot="event-feedback-view">
       <Link
@@ -870,7 +916,44 @@ function EventDetail({ eventId }: { eventId?: string }) {
         <ArrowLeft className="size-ext-16" aria-hidden="true" />
         Back to event
       </Link>
-      {program ? <EventFeedbackPanel eventId={event.id} programItems={program.data} currentUserId={user?.id ?? null} /> : null}
+      <section
+        ref={feedbackAnchorRef}
+        id={EVENT_FEEDBACK_ID}
+        aria-label="Event feedback"
+        className="event-feedback-anchor"
+      >
+        {authLoading || !programSettled ? (
+          <Card><LoadingState label="Loading feedback form…" /></Card>
+        ) : !canAccessFeedback ? (
+          <Card>
+            <h2 className="section-title">Event feedback</h2>
+            <Alert tone="info">{feedbackUnavailable}</Alert>
+            {!user && eventEnded && phase !== 'cancelled' ? (
+              <Button asChild className="mt-4">
+                <Link to={loginPath(`/events/${encodeURIComponent(event.id)}?feedback=1`)}>Sign in</Link>
+              </Button>
+            ) : null}
+          </Card>
+        ) : program ? (
+          <EventFeedbackPanel
+            key={user?.id}
+            eventId={event.id}
+            programItems={program.data}
+            currentUserId={user?.id ?? null}
+            onReady={feedbackHash ? scrollToFeedback : undefined}
+          />
+        ) : (
+          <Card>
+            <Alert
+              tone="destructive"
+              title="Could not load the event program"
+              action={<Button size="sm" variant="secondary" onClick={() => void loadProgram()}>Try again</Button>}
+            >
+              {programError}
+            </Alert>
+          </Card>
+        )}
+      </section>
     </div>
   ) : announcementsOnly ? announcementsSection : null;
 
