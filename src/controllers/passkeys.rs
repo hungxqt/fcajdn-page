@@ -1,11 +1,15 @@
 //! WebAuthn passkey registration, authentication, and management endpoints (`Finding 35`).
 
 use axum::{
+    extract::Extension,
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     Json as AxumJson,
 };
-use loco_rs::{controller::middleware::remote_ip::RemoteIP, prelude::*};
+use loco_rs::{
+    controller::middleware::{remote_ip::RemoteIP, request_id::LocoRequestId},
+    prelude::*,
+};
 use serde::Deserialize;
 use uuid::Uuid;
 use validator::Validate;
@@ -19,9 +23,12 @@ use crate::{
     },
     models::user_passkeys,
     services::{
+        account_sessions::{self, AuditContext, AuthIntent},
         cookies,
         http_rate_limit::{self, RateLimitScope},
-        identity, step_up, tokens,
+        identity,
+        moderation::extract_request_id,
+        step_up,
         webauthn::{self, AuthenticationCredentialPayload, RegistrationCredentialPayload},
     },
     settings::AppSettings,
@@ -48,6 +55,22 @@ pub struct FinishRegistrationParams {
 pub struct FinishAuthenticationParams {
     pub challenge_id: Uuid,
     pub credential: AuthenticationCredentialPayload,
+    /// `login` (default) or `add_account` (ADR-multi-account 3.5.1).
+    #[serde(default)]
+    #[validate(length(min = 1, max = 32))]
+    pub intent: Option<String>,
+    /// Member to re-authenticate; only with `intent = add_account`.
+    #[serde(default)]
+    pub reauth_account_id: Option<Uuid>,
+}
+
+/// Absent or `{}` keeps today's discoverable challenge (ADR-multi-account 3.7, 3.13).
+#[derive(Default, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct PasskeyLoginOptionsParams {
+    /// Member to re-authenticate in this browser's account group.
+    #[serde(default)]
+    pub reauth_account_id: Option<Uuid>,
 }
 
 #[derive(Deserialize, Validate)]
@@ -213,13 +236,31 @@ async fn delete_passkey(
     Ok(response)
 }
 
-/// `POST /api/v1/auth/passkeys/login/options`
+/// `POST /api/v1/auth/passkeys/login/options` (optional body `{ "reauth_account_id" }`).
 #[debug_handler]
-async fn login_options(State(ctx): State<AppContext>, ip: RemoteIP) -> Result<Response> {
+async fn login_options(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
+    OptionalValidJson(params): OptionalValidJson<PasskeyLoginOptionsParams>,
+) -> Result<Response> {
     if let Some(resp) = http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::AuthIp).await? {
         return Ok(resp);
     }
-    let res = webauthn::begin_authentication(&ctx).await?;
+    let res = match params.reauth_account_id {
+        None => webauthn::begin_authentication(&ctx).await?,
+        Some(account_id) => {
+            let settings = AppSettings::get(&ctx)?;
+            let audit = AuditContext::from_request(
+                &settings,
+                &headers,
+                ip,
+                extract_request_id(maybe_req_id),
+            );
+            account_sessions::begin_passkey_reauth(&ctx, &headers, audit, account_id).await?
+        }
+    };
     let options = serde_json::to_value(res.options)
         .map_err(|e| AppError::Internal(format!("serialize assertion options: {e}")))?;
     format::render().header("Cache-Control", "no-store").json(
@@ -236,17 +277,24 @@ async fn login_finish(
     State(ctx): State<AppContext>,
     ip: RemoteIP,
     headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     ValidJson(params): ValidJson<FinishAuthenticationParams>,
 ) -> Result<Response> {
     if let Some(resp) = http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::AuthIp).await? {
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
-    let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
-        .ok()
-        .flatten()
-        .filter(|v| !v.is_empty())
-        .map(|raw| tokens::hash(&raw));
+    let intent = AuthIntent::parse(params.intent.as_deref())?;
+    let audit =
+        AuditContext::from_request(&settings, &headers, ip, extract_request_id(maybe_req_id));
+    let placement = account_sessions::resolve_placement(
+        &ctx,
+        &headers,
+        audit,
+        intent,
+        params.reauth_account_id,
+    )
+    .await?;
     let device_label = identity::parse_device_label(
         headers
             .get(header::USER_AGENT)
@@ -259,7 +307,7 @@ async fn login_finish(
         &ctx,
         params.challenge_id,
         &params.credential,
-        replaced_hash.as_deref(),
+        &placement,
         device_label.as_deref(),
         attempt_hash.as_deref(),
     )

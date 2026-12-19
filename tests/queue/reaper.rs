@@ -67,9 +67,14 @@ async fn tc_auth_stale_04_reaped_job_finishes_as_stale() {
 
     // The worker "died" while running it; meanwhile the user changed the password (generation 2).
     simulate_dead_worker(&h, &job_id).await;
+    // `change_password` takes the calling session (INV-14, D5): a session of this user.
+    let calling = event_platform::models::user_sessions::create(&h.ctx.db, user.id, 3600)
+        .await
+        .unwrap();
     identity::change_password(
         &h.ctx,
         &user.to_actor().unwrap(),
+        calling.session.id,
         TEST_PASSWORD,
         NEW_PASSWORD,
     )

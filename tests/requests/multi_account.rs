@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use event_platform::{
     app::App,
+    errors::AppError,
     models::{
         _entities::{
             account_session_audit_logs, account_session_group_members, account_session_groups,
@@ -16,7 +17,10 @@ use event_platform::{
     },
     services::{
         auth_metrics::{self, AccountOpMetric, AccountOpOutcomeMetric, AccountOpReasonMetric},
-        csrf, tokens,
+        csrf, identity,
+        step_up::{self, StepUpAction, StepUpMethod},
+        tokens,
+        totp_mfa::{self, totp_code_for_step},
     },
     settings::{AppSettings, BucketRule},
     tasks::session_cleanup::SessionCleanup,
@@ -35,14 +39,17 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{
-    all_set_cookies, create_admin, create_user, execute, insert_event, plant_reset_token, reload,
-    TEST_ORIGIN, TEST_PASSWORD,
+use crate::{
+    requests::totp_mfa::{db_unix_step, decode_base32_20},
+    support::{
+        all_set_cookies, create_admin, create_user, execute, insert_event, plant_reset_token,
+        reload, TEST_ORIGIN, TEST_PASSWORD,
+    },
 };
 
-const SESSION: &str = "eh_session";
-const GROUP: &str = "eh_session_group";
-const PRE: &str = "eh_csrf_pre";
+pub(crate) const SESSION: &str = "eh_session";
+pub(crate) const GROUP: &str = "eh_session_group";
+pub(crate) const PRE: &str = "eh_csrf_pre";
 const NEW_PASSWORD: &str = "a brand new passphrase 2026";
 
 // ---------------------------------------------------------------------------------------------
@@ -65,17 +72,17 @@ fn error_code(resp: &axum_test::TestResponse) -> String {
         .to_string()
 }
 
-fn assert_error(resp: &axum_test::TestResponse, status: u16, code: &str) {
+pub(crate) fn assert_error(resp: &axum_test::TestResponse, status: u16, code: &str) {
     assert_eq!(resp.status_code(), status, "{}", resp.text());
     assert_eq!(error_code(resp), code, "{}", resp.text());
 }
 
-fn assert_ok(resp: &axum_test::TestResponse) {
+pub(crate) fn assert_ok(resp: &axum_test::TestResponse) {
     assert_eq!(resp.status_code(), 200, "{}", resp.text());
 }
 
 /// Set-Cookie headers of `name`.
-fn set_cookies_named(resp: &axum_test::TestResponse, name: &str) -> Vec<String> {
+pub(crate) fn set_cookies_named(resp: &axum_test::TestResponse, name: &str) -> Vec<String> {
     let prefix = format!("{name}=");
     all_set_cookies(resp)
         .into_iter()
@@ -83,19 +90,19 @@ fn set_cookies_named(resp: &axum_test::TestResponse, name: &str) -> Vec<String> 
         .collect()
 }
 
-fn clears(resp: &axum_test::TestResponse, name: &str) -> bool {
+pub(crate) fn clears(resp: &axum_test::TestResponse, name: &str) -> bool {
     set_cookies_named(resp, name)
         .iter()
         .any(|c| c.contains("Max-Age=0"))
 }
 
-fn sets(resp: &axum_test::TestResponse, name: &str) -> bool {
+pub(crate) fn sets(resp: &axum_test::TestResponse, name: &str) -> bool {
     set_cookies_named(resp, name)
         .iter()
         .any(|c| !c.contains("Max-Age=0"))
 }
 
-async fn enable_multi_account(ctx: &AppContext) {
+pub(crate) async fn enable_multi_account(ctx: &AppContext) {
     execute(
         ctx,
         "INSERT INTO system_feature_flags (key, enabled, description) \
@@ -106,7 +113,7 @@ async fn enable_multi_account(ctx: &AppContext) {
     .await;
 }
 
-async fn disable_multi_account(ctx: &AppContext) {
+pub(crate) async fn disable_multi_account(ctx: &AppContext) {
     execute(
         ctx,
         "INSERT INTO system_feature_flags (key, enabled, description) \
@@ -117,7 +124,7 @@ async fn disable_multi_account(ctx: &AppContext) {
     .await;
 }
 
-async fn make_users(ctx: &AppContext, prefix: &str, n: usize) -> Vec<users::Model> {
+pub(crate) async fn make_users(ctx: &AppContext, prefix: &str, n: usize) -> Vec<users::Model> {
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         out.push(
@@ -133,7 +140,7 @@ async fn make_users(ctx: &AppContext, prefix: &str, n: usize) -> Vec<users::Mode
     out
 }
 
-async fn session_of(ctx: &AppContext, raw: &str) -> user_sessions::Model {
+pub(crate) async fn session_of(ctx: &AppContext, raw: &str) -> user_sessions::Model {
     user_sessions::Entity::find()
         .filter(user_sessions::Column::TokenHash.eq(tokens::hash(raw)))
         .one(&ctx.db)
@@ -142,7 +149,7 @@ async fn session_of(ctx: &AppContext, raw: &str) -> user_sessions::Model {
         .expect("session row")
 }
 
-async fn session_by_id(ctx: &AppContext, id: i64) -> user_sessions::Model {
+pub(crate) async fn session_by_id(ctx: &AppContext, id: i64) -> user_sessions::Model {
     user_sessions::Entity::find_by_id(id)
         .one(&ctx.db)
         .await
@@ -150,7 +157,7 @@ async fn session_by_id(ctx: &AppContext, id: i64) -> user_sessions::Model {
         .expect("session row")
 }
 
-async fn member_rows(ctx: &AppContext) -> Vec<account_session_group_members::Model> {
+pub(crate) async fn member_rows(ctx: &AppContext) -> Vec<account_session_group_members::Model> {
     account_session_group_members::Entity::find()
         .order_by_asc(account_session_group_members::Column::Id)
         .all(&ctx.db)
@@ -158,7 +165,7 @@ async fn member_rows(ctx: &AppContext) -> Vec<account_session_group_members::Mod
         .expect("members")
 }
 
-async fn member_of_user(
+pub(crate) async fn member_of_user(
     ctx: &AppContext,
     user: &users::Model,
 ) -> Option<account_session_group_members::Model> {
@@ -169,14 +176,17 @@ async fn member_of_user(
         .expect("member")
 }
 
-async fn group_count(ctx: &AppContext) -> u64 {
+pub(crate) async fn group_count(ctx: &AppContext) -> u64 {
     account_session_groups::Entity::find()
         .count(&ctx.db)
         .await
         .expect("groups")
 }
 
-async fn audits(ctx: &AppContext, event: &str) -> Vec<account_session_audit_logs::Model> {
+pub(crate) async fn audits(
+    ctx: &AppContext,
+    event: &str,
+) -> Vec<account_session_audit_logs::Model> {
     account_session_audit_logs::Entity::find()
         .filter(account_session_audit_logs::Column::EventType.eq(event))
         .order_by_asc(account_session_audit_logs::Column::Id)
@@ -185,14 +195,14 @@ async fn audits(ctx: &AppContext, event: &str) -> Vec<account_session_audit_logs
         .expect("audit rows")
 }
 
-async fn audit_count(ctx: &AppContext) -> u64 {
+pub(crate) async fn audit_count(ctx: &AppContext) -> u64 {
     account_session_audit_logs::Entity::find()
         .count(&ctx.db)
         .await
         .expect("audit rows")
 }
 
-async fn me_status(server: &TestServer, raw_session: &str) -> u16 {
+pub(crate) async fn me_status(server: &TestServer, raw_session: &str) -> u16 {
     server
         .get("/api/v1/me")
         .add_header("cookie", format!("{SESSION}={raw_session}"))
@@ -201,7 +211,7 @@ async fn me_status(server: &TestServer, raw_session: &str) -> u16 {
         .as_u16()
 }
 
-fn csrf_for(ctx: &AppContext, session: &user_sessions::Model) -> String {
+pub(crate) fn csrf_for(ctx: &AppContext, session: &user_sessions::Model) -> String {
     let settings = AppSettings::get(ctx).expect("settings");
     csrf::issue_session_token(settings.auth_session.csrf_secret.expose(), session.pid)
 }
@@ -216,20 +226,20 @@ fn account_metric(op: AccountOpMetric, reason: AccountOpReasonMetric) -> u64 {
 
 /// One simulated browser profile with its own cookie jar.
 #[derive(Debug, Clone, Default)]
-struct Browser {
-    session: Option<String>,
-    group: Option<String>,
-    pre: Option<String>,
-    csrf: Option<String>,
+pub(crate) struct Browser {
+    pub(crate) session: Option<String>,
+    pub(crate) group: Option<String>,
+    pub(crate) pre: Option<String>,
+    pub(crate) csrf: Option<String>,
     /// Extra raw cookie pairs (duplicates, step-up cookie).
-    extra: Option<String>,
+    pub(crate) extra: Option<String>,
     /// `X-Forwarded-For` (resolved client IP).
-    ip: Option<String>,
-    user_agent: Option<String>,
+    pub(crate) ip: Option<String>,
+    pub(crate) user_agent: Option<String>,
 }
 
 impl Browser {
-    fn with(session: Option<&str>, group: Option<&str>) -> Self {
+    pub(crate) fn with(session: Option<&str>, group: Option<&str>) -> Self {
         Self {
             session: session.map(ToString::to_string),
             group: group.map(ToString::to_string),
@@ -237,7 +247,7 @@ impl Browser {
         }
     }
 
-    fn cookie_header(&self) -> String {
+    pub(crate) fn cookie_header(&self) -> String {
         let mut parts = Vec::new();
         if let Some(s) = &self.session {
             parts.push(format!("{SESSION}={s}"));
@@ -254,7 +264,7 @@ impl Browser {
         parts.join("; ")
     }
 
-    fn absorb(&mut self, resp: &axum_test::TestResponse) {
+    pub(crate) fn absorb(&mut self, resp: &axum_test::TestResponse) {
         for raw in all_set_cookies(resp) {
             let pair = raw.split(';').next().unwrap_or_default();
             let Some((name, value)) = pair.split_once('=') else {
@@ -279,7 +289,7 @@ impl Browser {
         }
     }
 
-    fn req(&self, r: axum_test::TestRequest) -> axum_test::TestRequest {
+    pub(crate) fn req(&self, r: axum_test::TestRequest) -> axum_test::TestRequest {
         let mut r = r.add_header("origin", TEST_ORIGIN);
         let cookie = self.cookie_header();
         if !cookie.is_empty() {
@@ -294,13 +304,13 @@ impl Browser {
         r
     }
 
-    async fn refresh_csrf(&mut self, server: &TestServer) {
+    pub(crate) async fn refresh_csrf(&mut self, server: &TestServer) {
         let resp = self.req(server.get("/api/v1/auth/csrf")).await;
         assert_eq!(resp.status_code(), 200, "{}", resp.text());
         self.absorb(&resp);
     }
 
-    async fn post(
+    pub(crate) async fn post(
         &mut self,
         server: &TestServer,
         path: &str,
@@ -316,7 +326,11 @@ impl Browser {
         resp
     }
 
-    async fn post_empty(&mut self, server: &TestServer, path: &str) -> axum_test::TestResponse {
+    pub(crate) async fn post_empty(
+        &mut self,
+        server: &TestServer,
+        path: &str,
+    ) -> axum_test::TestResponse {
         self.refresh_csrf(server).await;
         let resp = self
             .req(server.post(path))
@@ -326,13 +340,29 @@ impl Browser {
         resp
     }
 
-    async fn get(&mut self, server: &TestServer, path: &str) -> axum_test::TestResponse {
+    pub(crate) async fn delete(
+        &mut self,
+        server: &TestServer,
+        path: &str,
+        body: Value,
+    ) -> axum_test::TestResponse {
+        self.refresh_csrf(server).await;
+        let resp = self
+            .req(server.delete(path))
+            .add_header("x-csrf-token", self.csrf.clone().unwrap_or_default())
+            .json(&body)
+            .await;
+        self.absorb(&resp);
+        resp
+    }
+
+    pub(crate) async fn get(&mut self, server: &TestServer, path: &str) -> axum_test::TestResponse {
         let resp = self.req(server.get(path)).await;
         self.absorb(&resp);
         resp
     }
 
-    async fn login(
+    pub(crate) async fn login(
         &mut self,
         server: &TestServer,
         email: &str,
@@ -343,7 +373,7 @@ impl Browser {
             .await
     }
 
-    async fn login_with(
+    pub(crate) async fn login_with(
         &mut self,
         server: &TestServer,
         email: &str,
@@ -361,11 +391,15 @@ impl Browser {
         self.post(server, "/api/v1/auth/login", body).await
     }
 
-    async fn add_account(&mut self, server: &TestServer, email: &str) -> axum_test::TestResponse {
+    pub(crate) async fn add_account(
+        &mut self,
+        server: &TestServer,
+        email: &str,
+    ) -> axum_test::TestResponse {
         self.login(server, email, Some("add_account"), None).await
     }
 
-    async fn switch_to(
+    pub(crate) async fn switch_to(
         &mut self,
         server: &TestServer,
         account_id: Uuid,
@@ -378,7 +412,11 @@ impl Browser {
         .await
     }
 
-    async fn remove(&mut self, server: &TestServer, account_id: Uuid) -> axum_test::TestResponse {
+    pub(crate) async fn remove(
+        &mut self,
+        server: &TestServer,
+        account_id: Uuid,
+    ) -> axum_test::TestResponse {
         self.post(
             server,
             "/api/v1/auth/accounts/remove",
@@ -387,21 +425,24 @@ impl Browser {
         .await
     }
 
-    async fn logout_all_accounts(&mut self, server: &TestServer) -> axum_test::TestResponse {
+    pub(crate) async fn logout_all_accounts(
+        &mut self,
+        server: &TestServer,
+    ) -> axum_test::TestResponse {
         self.post(server, "/api/v1/auth/accounts/logout-all", json!({}))
             .await
     }
 
-    async fn regroup(&mut self, server: &TestServer) -> axum_test::TestResponse {
+    pub(crate) async fn regroup(&mut self, server: &TestServer) -> axum_test::TestResponse {
         self.post(server, "/api/v1/auth/accounts/regroup", json!({}))
             .await
     }
 
-    async fn logout(&mut self, server: &TestServer) -> axum_test::TestResponse {
+    pub(crate) async fn logout(&mut self, server: &TestServer) -> axum_test::TestResponse {
         self.post_empty(server, "/api/v1/auth/logout").await
     }
 
-    async fn list(&mut self, server: &TestServer) -> (u16, Value) {
+    pub(crate) async fn list(&mut self, server: &TestServer) -> (u16, Value) {
         let resp = self.get(server, "/api/v1/auth/accounts").await;
         let status = resp.status_code().as_u16();
         (
@@ -410,14 +451,14 @@ impl Browser {
         )
     }
 
-    async fn bootstrap(&mut self, server: &TestServer) -> Value {
+    pub(crate) async fn bootstrap(&mut self, server: &TestServer) -> Value {
         let resp = self.get(server, "/api/v1/auth/bootstrap").await;
         assert_eq!(resp.status_code(), 200, "{}", resp.text());
         json_body(&resp.text())
     }
 }
 
-fn entry<'a>(list: &'a Value, user: &users::Model) -> &'a Value {
+pub(crate) fn entry<'a>(list: &'a Value, user: &users::Model) -> &'a Value {
     list["accounts"]
         .as_array()
         .expect("accounts")
@@ -426,11 +467,11 @@ fn entry<'a>(list: &'a Value, user: &users::Model) -> &'a Value {
         .unwrap_or_else(|| panic!("{} not listed: {list}", user.email))
 }
 
-fn account_id(list: &Value, user: &users::Model) -> Uuid {
+pub(crate) fn account_id(list: &Value, user: &users::Model) -> Uuid {
     Uuid::parse_str(entry(list, user)["id"].as_str().expect("member id")).expect("uuid")
 }
 
-fn listed(list: &Value, user: &users::Model) -> usize {
+pub(crate) fn listed(list: &Value, user: &users::Model) -> usize {
     list["accounts"].as_array().map_or(0, |a| {
         a.iter()
             .filter(|e| e["user"]["id"] == user.pid.to_string())
@@ -438,27 +479,27 @@ fn listed(list: &Value, user: &users::Model) -> usize {
     })
 }
 
-struct SeededMember {
-    token: String,
-    session: user_sessions::Model,
-    member: account_session_group_members::Model,
+pub(crate) struct SeededMember {
+    pub(crate) token: String,
+    pub(crate) session: user_sessions::Model,
+    pub(crate) member: account_session_group_members::Model,
 }
 
-struct Seeded {
-    group_id: i64,
-    group_token: String,
-    members: Vec<SeededMember>,
+pub(crate) struct Seeded {
+    pub(crate) group_id: i64,
+    pub(crate) group_token: String,
+    pub(crate) members: Vec<SeededMember>,
 }
 
 impl Seeded {
     /// A browser of this group whose active account is member `active`.
-    fn browser(&self, active: usize) -> Browser {
+    pub(crate) fn browser(&self, active: usize) -> Browser {
         Browser::with(Some(&self.members[active].token), Some(&self.group_token))
     }
 }
 
 /// A group with one fresh session per user, inserted through the models (no Argon2).
-async fn seed_group(ctx: &AppContext, members: &[&users::Model]) -> Seeded {
+pub(crate) async fn seed_group(ctx: &AppContext, members: &[&users::Model]) -> Seeded {
     let tx = ctx.db.begin().await.expect("begin");
     let (group, token) = groups_model::create_in_tx(&tx, 604_800)
         .await
@@ -486,7 +527,7 @@ async fn seed_group(ctx: &AppContext, members: &[&users::Model]) -> Seeded {
     }
 }
 
-async fn expire_group(ctx: &AppContext, group_id: i64, days_ago: i64) {
+pub(crate) async fn expire_group(ctx: &AppContext, group_id: i64, days_ago: i64) {
     execute(
         ctx,
         "UPDATE account_session_groups \
@@ -498,7 +539,7 @@ async fn expire_group(ctx: &AppContext, group_id: i64, days_ago: i64) {
     .await;
 }
 
-async fn ungrouped_session(
+pub(crate) async fn ungrouped_session(
     ctx: &AppContext,
     user: &users::Model,
 ) -> (String, user_sessions::Model) {
@@ -508,7 +549,12 @@ async fn ungrouped_session(
     (created.raw_token.expose().to_string(), created.session)
 }
 
-async fn grant_staff(ctx: &AppContext, admin: &users::Model, user: &users::Model, role: &str) {
+pub(crate) async fn grant_staff(
+    ctx: &AppContext,
+    admin: &users::Model,
+    user: &users::Model,
+    role: &str,
+) {
     let event_pid = insert_event(ctx, admin.id, "published", &[]).await;
     execute(
         ctx,
@@ -525,7 +571,7 @@ async fn grant_staff(ctx: &AppContext, admin: &users::Model, user: &users::Model
     .await;
 }
 
-fn overwrite_rate_limits(
+pub(crate) fn overwrite_rate_limits(
     ctx: &AppContext,
     mutate: impl FnOnce(&mut event_platform::settings::HttpRateLimitSettings),
 ) {
@@ -1997,6 +2043,253 @@ async fn ma_t8_07_logout_all_devices_removes_only_that_member() {
         let rows = audits(&ctx, "logout_all_devices").await;
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].actor_user_id, Some(u[0].id));
+    })
+    .await;
+}
+
+/// Every `user_sessions` row of a user, ended or not.
+pub(crate) async fn count_user_sessions(ctx: &AppContext, user_id: i64) -> u64 {
+    user_sessions::Entity::find()
+        .filter(user_sessions::Column::UserId.eq(user_id))
+        .count(&ctx.db)
+        .await
+        .expect("sessions")
+}
+
+/// A passkey row for `user`: another sign-in method, never used to sign in.
+async fn insert_placeholder_passkey(ctx: &AppContext, user: &users::Model) {
+    execute(
+        ctx,
+        "INSERT INTO user_passkeys \
+           (pid, user_id, credential_id, credential_id_b64url, public_key_cose, nickname) \
+         VALUES (gen_random_uuid(), $1, convert_to($2, 'UTF8'), $2, decode('00', 'hex'), 'Key')",
+        vec![user.id.into(), format!("placeholder-{}", user.id).into()],
+    )
+    .await;
+}
+
+/// After a self-rotating flow (MA-T8-08): the member row points at the session the response set,
+/// the account is the active one, and switching away and back reaches that session again.
+async fn assert_member_follows(
+    server: &TestServer,
+    ctx: &AppContext,
+    browser: &mut Browser,
+    user: &users::Model,
+    other: Uuid,
+    flow: &str,
+) {
+    let raw = browser
+        .session
+        .clone()
+        .unwrap_or_else(|| panic!("{flow}: no session cookie"));
+    let session = session_of(ctx, &raw).await;
+    assert_eq!(session.user_id, user.id, "{flow}");
+    let member = member_of_user(ctx, user)
+        .await
+        .unwrap_or_else(|| panic!("{flow}: the member row is gone"));
+    assert_eq!(member.session_id, Some(session.id), "{flow}: member row");
+    let (status, list) = browser.list(server).await;
+    assert_eq!(status, 200, "{flow}: {list}");
+    assert_eq!(entry(&list, user)["active"], true, "{flow}: {list}");
+    assert_ok(&browser.switch_to(server, other).await);
+    assert_ok(&browser.switch_to(server, member.pid).await);
+    let back = session_of(ctx, browser.session.as_deref().expect("session")).await;
+    assert_eq!(back.id, session.id, "{flow}: switching back");
+}
+
+/// MA-T8-08: the active member runs every self-rotating flow (change password, TOTP enable, TOTP
+/// disable, Google unlink, remove password, set password, confirm email change). After each one
+/// the member row points at the replacement session, the account stays active, and switching
+/// away and back works.
+#[tokio::test]
+#[serial]
+async fn ma_t8_08_self_rotating_flows_keep_the_member_on_the_new_session() {
+    request::<App, _, _>(|server, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let u = make_users(&ctx, "ma-t8-08", 2).await;
+        insert_placeholder_passkey(&ctx, &u[0]).await;
+        execute(
+            &ctx,
+            "INSERT INTO user_oauth_identities \
+               (user_id, provider, issuer, provider_subject, provider_email, \
+                provider_email_verified) \
+             VALUES ($1, 'google', 'https://accounts.google.com', 'sub-ma-t8-08', $2, TRUE)",
+            vec![u[0].id.into(), u[0].email.clone().into()],
+        )
+        .await;
+        let seeded = seed_group(&ctx, &[&u[0], &u[1]]).await;
+        let other = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+
+        let resp = browser
+            .post(
+                &server,
+                "/api/v1/me/password",
+                json!({ "current_password": TEST_PASSWORD, "new_password": NEW_PASSWORD }),
+            )
+            .await;
+        assert_ok(&resp);
+        assert_member_follows(&server, &ctx, &mut browser, &u[0], other, "change password").await;
+
+        let setup = browser
+            .post(
+                &server,
+                "/api/v1/me/mfa/totp/setup",
+                json!({ "current_password": NEW_PASSWORD }),
+            )
+            .await;
+        assert_ok(&setup);
+        let secret = decode_base32_20(
+            json_body(&setup.text())["secret_base32"]
+                .as_str()
+                .expect("secret"),
+        );
+        let step = db_unix_step(&ctx).await - 1;
+        let code = totp_code_for_step(&secret, step).expect("code");
+        let resp = browser
+            .post(
+                &server,
+                "/api/v1/me/mfa/totp/enable",
+                json!({ "code": code }),
+            )
+            .await;
+        assert_ok(&resp);
+        assert_member_follows(&server, &ctx, &mut browser, &u[0], other, "TOTP enable").await;
+
+        let code = totp_code_for_step(&secret, step + 1).expect("code");
+        let resp = browser
+            .post(
+                &server,
+                "/api/v1/me/mfa/totp/disable",
+                json!({ "current_password": NEW_PASSWORD, "code": code }),
+            )
+            .await;
+        assert_ok(&resp);
+        assert_member_follows(&server, &ctx, &mut browser, &u[0], other, "TOTP disable").await;
+
+        let resp = browser
+            .delete(
+                &server,
+                "/api/v1/me/oauth/google",
+                json!({ "current_password": NEW_PASSWORD }),
+            )
+            .await;
+        assert_ok(&resp);
+        assert_member_follows(&server, &ctx, &mut browser, &u[0], other, "Google unlink").await;
+
+        let resp = browser
+            .delete(
+                &server,
+                "/api/v1/me/password",
+                json!({ "current_password": NEW_PASSWORD }),
+            )
+            .await;
+        assert_ok(&resp);
+        assert_member_follows(&server, &ctx, &mut browser, &u[0], other, "remove password").await;
+
+        // A passkey step-up proof for the current session authorizes the initial password.
+        let settings = AppSettings::get(&ctx).expect("settings");
+        let current = session_of(&ctx, browser.session.as_deref().expect("session")).await;
+        let fresh = reload(&ctx, u[0].id).await;
+        let (_, proof, _) = step_up::issue_proof_in_conn(
+            &ctx.db,
+            &settings,
+            fresh.id,
+            current.id,
+            fresh.token_version,
+            StepUpMethod::Passkey,
+            StepUpAction::PasswordSet,
+            step_up::hash_resource_scope(Some("password")),
+        )
+        .await
+        .expect("step-up proof");
+        let resp = browser
+            .post(
+                &server,
+                "/api/v1/me/password/set",
+                json!({ "new_password": TEST_PASSWORD, "step_up_token": proof.expose() }),
+            )
+            .await;
+        assert_ok(&resp);
+        assert_member_follows(&server, &ctx, &mut browser, &u[0], other, "set password").await;
+
+        let (raw, digest) = tokens::generate();
+        execute(
+            &ctx,
+            "UPDATE users SET pending_email = $1, email_change_token_hash = $2, \
+               email_change_requested_at = now(), email_change_sent_at = now(), \
+               email_change_request_tv = token_version \
+             WHERE id = $3",
+            vec![
+                "ma-t8-08-new@example.test".into(),
+                digest.into(),
+                u[0].id.into(),
+            ],
+        )
+        .await;
+        let resp = browser
+            .post(
+                &server,
+                "/api/v1/me/email-change/confirm",
+                json!({ "token": raw.expose() }),
+            )
+            .await;
+        assert_ok(&resp);
+        assert_member_follows(&server, &ctx, &mut browser, &u[0], other, "email change").await;
+        assert_eq!(
+            reload(&ctx, u[0].id).await.email,
+            "ma-t8-08-new@example.test"
+        );
+    })
+    .await;
+}
+
+/// INV-14: a self-rotating flow whose calling session was revoked after the request was
+/// authenticated (the race of MA-T7-12) answers 401, issues no replacement session, changes
+/// nothing and leaves the member row alone.
+#[tokio::test]
+#[serial]
+async fn inv_14_revoked_calling_session_gets_no_replacement() {
+    request::<App, _, _>(|_server, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let u = make_users(&ctx, "inv-14", 2).await;
+        let seeded = seed_group(&ctx, &[&u[0], &u[1]]).await;
+        let calling = seeded.members[0].session.clone();
+        execute(
+            &ctx,
+            "UPDATE user_sessions SET revoked_at = now(), revoked_reason = 'revoked_by_user' \
+             WHERE id = $1",
+            vec![calling.id.into()],
+        )
+        .await;
+        let sessions_before = count_user_sessions(&ctx, u[0].id).await;
+        let actor = u[0].to_actor().expect("actor");
+        let tv = u[0].token_version;
+
+        let err = identity::change_password(&ctx, &actor, calling.id, TEST_PASSWORD, NEW_PASSWORD)
+            .await
+            .expect_err("revoked calling session");
+        assert!(matches!(err, AppError::Unauthorized), "{err:?}");
+        assert_eq!(err.status().as_u16(), 401);
+        let err = totp_mfa::enable_totp(&ctx, &actor, tv, calling.id, "123456")
+            .await
+            .expect_err("revoked calling session");
+        assert!(matches!(err, AppError::Unauthorized), "{err:?}");
+        let err = identity::confirm_email_change(&ctx, &actor, tv, calling.id, "not-a-token")
+            .await
+            .expect_err("revoked calling session");
+        assert!(matches!(err, AppError::Unauthorized), "{err:?}");
+
+        assert_eq!(
+            count_user_sessions(&ctx, u[0].id).await,
+            sessions_before,
+            "no replacement session"
+        );
+        let after = reload(&ctx, u[0].id).await;
+        assert_eq!(after.password, u[0].password, "password unchanged");
+        assert_eq!(after.token_version, tv);
+        let member = member_of_user(&ctx, &u[0]).await.expect("member");
+        assert_eq!(member.session_id, Some(calling.id));
     })
     .await;
 }

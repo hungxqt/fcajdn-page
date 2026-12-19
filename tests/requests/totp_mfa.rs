@@ -10,7 +10,7 @@ use event_platform::{
     app::App,
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    models::user_totp_credentials,
+    models::{_entities::users, user_totp_credentials},
     services::{
         admin_users,
         identity::{self, argon2_call_counts, reset_argon2_call_counts},
@@ -22,17 +22,25 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
 use tokio::sync::Barrier;
+use uuid::Uuid;
 
-use crate::support::{
-    create_admin, create_user, extract_session_from_login_response, fetch_guest_csrf, guest_post,
-    login, reload, TestRequestSessionExt, TestSession, TEST_PASSWORD,
+use crate::{
+    requests::multi_account::{
+        assert_error, assert_ok, audits, count_user_sessions, enable_multi_account, entry,
+        member_of_user, seed_group, session_of, sets, Browser, SESSION,
+    },
+    support::{
+        create_admin, create_session_for_user, create_user, extract_session_from_login_response,
+        fetch_guest_csrf, guest_post, login, reload, TestRequestSessionExt, TestSession,
+        TEST_PASSWORD,
+    },
 };
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).expect("response body must be JSON")
 }
 
-fn decode_base32_20(secret_b32: &str) -> TotpSecret {
+pub(crate) fn decode_base32_20(secret_b32: &str) -> TotpSecret {
     let mut bits: u32 = 0;
     let mut bit_count: u8 = 0;
     let mut out = Vec::with_capacity(20);
@@ -56,7 +64,7 @@ fn decode_base32_20(secret_b32: &str) -> TotpSecret {
     TotpSecret::from_bytes(arr)
 }
 
-async fn db_unix_step(ctx: &AppContext) -> i64 {
+pub(crate) async fn db_unix_step(ctx: &AppContext) -> i64 {
     let row = ctx
         .db
         .query_one_raw(Statement::from_string(
@@ -70,7 +78,7 @@ async fn db_unix_step(ctx: &AppContext) -> i64 {
     ts.div_euclid(TOTP_PERIOD_SECONDS)
 }
 
-async fn setup_and_enable_totp(
+pub(crate) async fn setup_and_enable_totp(
     request: &TestServer,
     ctx: &AppContext,
     session: &TestSession,
@@ -940,6 +948,398 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
             json_body(&blocked.text())["error"],
             "last_mfa_admin_protected"
         );
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multi-account Switch: the TOTP step placed in the browser's account group
+// (ADR-multi-account 3.5.1, 3.7). Tests are named after the THREAT-MODEL cases they prove.
+// ---------------------------------------------------------------------------------------------
+
+/// Enable TOTP for `user` through the API; returns the reloaded user, the secret, the recovery
+/// codes and the step the enrollment used (sign-ins use later steps).
+async fn totp_user(
+    request: &TestServer,
+    ctx: &AppContext,
+    user: users::Model,
+) -> (users::Model, TotpSecret, Vec<String>, i64) {
+    let session = create_session_for_user(ctx, &user).await;
+    let (_, secret, codes, step) =
+        setup_and_enable_totp(request, ctx, &session, TEST_PASSWORD).await;
+    (reload(ctx, user.id).await, secret, codes, step)
+}
+
+/// Step 1 of a password + TOTP sign-in from `browser`; returns the MFA challenge.
+async fn password_step(
+    browser: &mut Browser,
+    request: &TestServer,
+    email: &str,
+    intent: Option<&str>,
+    reauth: Option<Uuid>,
+) -> String {
+    let resp = browser.login(request, email, intent, reauth).await;
+    assert_eq!(resp.status_code(), 200, "{}", resp.text());
+    assert!(!sets(&resp, SESSION), "step 1 sets no session cookie");
+    let body = json_body(&resp.text());
+    assert_eq!(body["status"], "mfa_required", "{body}");
+    body["mfa_challenge_token"]
+        .as_str()
+        .expect("challenge")
+        .to_string()
+}
+
+/// Step 2 with a TOTP code, or a recovery code when `code` has a dash.
+async fn mfa_step(
+    browser: &mut Browser,
+    request: &TestServer,
+    challenge: &str,
+    code: &str,
+    intent: Option<&str>,
+    reauth: Option<Uuid>,
+) -> axum_test::TestResponse {
+    let mut body = if code.contains('-') {
+        json!({ "mfa_challenge_token": challenge, "recovery_code": code })
+    } else {
+        json!({ "mfa_challenge_token": challenge, "code": code })
+    };
+    if let Some(intent) = intent {
+        body["intent"] = json!(intent);
+    }
+    if let Some(reauth) = reauth {
+        body["reauth_account_id"] = json!(reauth);
+    }
+    browser.post(request, "/api/v1/auth/login/mfa", body).await
+}
+
+/// `last_used_step` of a user's TOTP credential.
+async fn last_used_step(ctx: &AppContext, user_id: i64) -> Option<i64> {
+    user_totp_credentials::Model::find_for_user(&ctx.db, user_id)
+        .await
+        .unwrap()
+        .expect("credential")
+        .last_used_step
+}
+
+/// MA-T1-05 (TOTP): a plain password + TOTP sign-in that presents a valid session revokes it as
+/// `login_replaced` and issues a different session.
+#[tokio::test]
+#[serial]
+async fn ma_t1_05_totp_login_replaces_the_presented_session() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "ma-t1-05-totp@example.test", TEST_PASSWORD, true).await;
+        let (user, secret, _, step) = totp_user(&request, &ctx, user).await;
+        let other = create_user(&ctx, "ma-t1-05-other@example.test", TEST_PASSWORD, true).await;
+        let presented = create_session_for_user(&ctx, &other).await;
+        let mut browser = Browser::with(Some(&presented.secret), None);
+        let challenge = password_step(&mut browser, &request, &user.email, None, None).await;
+        let code = totp_code_for_step(&secret, step + 1).unwrap();
+        assert_ok(&mfa_step(&mut browser, &request, &challenge, &code, None, None).await);
+        let replaced = session_of(&ctx, &presented.secret).await;
+        assert_eq!(replaced.revoked_reason.as_deref(), Some("login_replaced"));
+        let fresh = browser.session.clone().expect("new session");
+        assert_ne!(fresh, presented.secret);
+        assert_eq!(session_of(&ctx, &fresh).await.user_id, user.id);
+    })
+    .await;
+}
+
+/// MA-T1-06 (TOTP): Add Account and the re-authentication of that member by password + TOTP
+/// (or a recovery code) each issue a session whose cookie differs from every presented value.
+#[tokio::test]
+#[serial]
+async fn ma_t1_06_totp_add_and_reauth_issue_fresh_sessions() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t1-06-a@example.test", TEST_PASSWORD, true).await;
+        let t = create_user(&ctx, "ma-t1-06-t@example.test", TEST_PASSWORD, true).await;
+        let (t, secret, codes, step) = totp_user(&request, &ctx, t).await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+
+        let challenge =
+            password_step(&mut browser, &request, &t.email, Some("add_account"), None).await;
+        let presented = browser.cookie_header();
+        let code = totp_code_for_step(&secret, step + 1).unwrap();
+        let resp = mfa_step(
+            &mut browser,
+            &request,
+            &challenge,
+            &code,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_ok(&resp);
+        let added = browser.session.clone().expect("session");
+        assert!(!presented.contains(&added), "{presented}");
+        let added_session = session_of(&ctx, &added).await;
+        assert_eq!(added_session.user_id, t.id);
+        let member = member_of_user(&ctx, &t).await.expect("member");
+        assert_eq!(member.session_id, Some(added_session.id));
+        assert!(member_of_user(&ctx, &a).await.is_some(), "A was adopted");
+
+        let challenge = password_step(
+            &mut browser,
+            &request,
+            &t.email,
+            Some("add_account"),
+            Some(member.pid),
+        )
+        .await;
+        let presented = browser.cookie_header();
+        let resp = mfa_step(
+            &mut browser,
+            &request,
+            &challenge,
+            &codes[0],
+            Some("add_account"),
+            Some(member.pid),
+        )
+        .await;
+        assert_ok(&resp);
+        let renewed = browser.session.clone().expect("session");
+        assert!(!presented.contains(&renewed), "{presented}");
+        let renewed_session = session_of(&ctx, &renewed).await;
+        assert_ne!(renewed_session.pid, added_session.pid);
+        let again = member_of_user(&ctx, &t).await.expect("member");
+        assert_eq!(again.id, member.id);
+        assert_eq!(again.session_id, Some(renewed_session.id));
+    })
+    .await;
+}
+
+/// MA-T5-09: re-authenticating a TOTP admin member by password answers `mfa_required` and
+/// creates no session; with a valid code the admin becomes the active account.
+#[tokio::test]
+#[serial]
+async fn ma_t5_09_reauth_into_a_totp_admin_needs_the_code() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t5-09-a@example.test", TEST_PASSWORD, true).await;
+        let m = create_admin(&ctx, "ma-t5-09-admin@example.test").await;
+        let (m, secret, _, step) = totp_user(&request, &ctx, m).await;
+        let seeded = seed_group(&ctx, &[&a, &m]).await;
+        let m_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+
+        let challenge = password_step(
+            &mut browser,
+            &request,
+            &m.email,
+            Some("add_account"),
+            Some(m_id),
+        )
+        .await;
+        assert_eq!(
+            member_of_user(&ctx, &m).await.expect("member").session_id,
+            Some(seeded.members[1].session.id),
+            "no session until the code"
+        );
+        let code = totp_code_for_step(&secret, step + 1).unwrap();
+        let resp = mfa_step(
+            &mut browser,
+            &request,
+            &challenge,
+            &code,
+            Some("add_account"),
+            Some(m_id),
+        )
+        .await;
+        assert_ok(&resp);
+        let active = session_of(&ctx, browser.session.as_deref().expect("session")).await;
+        assert_eq!(active.user_id, m.id);
+        assert_eq!(
+            member_of_user(&ctx, &m).await.expect("member").session_id,
+            Some(active.id)
+        );
+        let (status, list) = browser.list(&request).await;
+        assert_eq!(status, 200, "{list}");
+        assert_eq!(entry(&list, &m)["active"], true, "{list}");
+    })
+    .await;
+}
+
+/// MA-T6-05: a consumed MFA challenge cannot add an account. The API answers it with its
+/// existing `invalid_token` (400; THREAT-MODEL says 401) and no session is created.
+#[tokio::test]
+#[serial]
+async fn ma_t6_05_consumed_mfa_challenge_cannot_add() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t6-05-a@example.test", TEST_PASSWORD, true).await;
+        let t = create_user(&ctx, "ma-t6-05-t@example.test", TEST_PASSWORD, true).await;
+        let (t, secret, _, step) = totp_user(&request, &ctx, t).await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+        let challenge =
+            password_step(&mut browser, &request, &t.email, Some("add_account"), None).await;
+        let code = totp_code_for_step(&secret, step + 1).unwrap();
+        assert_ok(
+            &mfa_step(
+                &mut browser,
+                &request,
+                &challenge,
+                &code,
+                Some("add_account"),
+                None,
+            )
+            .await,
+        );
+        let sessions = count_user_sessions(&ctx, t.id).await;
+
+        let code = totp_code_for_step(&secret, step + 2).unwrap();
+        let replay = mfa_step(
+            &mut browser,
+            &request,
+            &challenge,
+            &code,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_error(&replay, 400, "invalid_token");
+        assert!(!sets(&replay, SESSION));
+        assert_eq!(count_user_sessions(&ctx, t.id).await, sessions);
+    })
+    .await;
+}
+
+/// MA-T10-01, MA-T11-09 (TOTP): adding a TOTP user answers `mfa_required` without a session or a
+/// member; a wrong code is 401 `invalid_mfa_code`, adds nobody and writes one
+/// `account_add_denied` row (actor = the active account, target = the challenge's user); the
+/// right code joins. The same failure in a plain sign-in without context writes no row.
+#[tokio::test]
+#[serial]
+async fn ma_t10_01_ma_t11_09_totp_add_wrong_code_then_right_code() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t10-01-a@example.test", TEST_PASSWORD, true).await;
+        let t = create_user(&ctx, "ma-t10-01-t@example.test", TEST_PASSWORD, true).await;
+        let (t, secret, _, step) = totp_user(&request, &ctx, t).await;
+        let seeded = seed_group(&ctx, &[&a]).await;
+        let mut browser = seeded.browser(0);
+
+        let challenge =
+            password_step(&mut browser, &request, &t.email, Some("add_account"), None).await;
+        assert!(member_of_user(&ctx, &t).await.is_none());
+        let wrong = totp_code_for_step(&secret, step - 5).unwrap();
+        let resp = mfa_step(
+            &mut browser,
+            &request,
+            &challenge,
+            &wrong,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_error(&resp, 401, "invalid_mfa_code");
+        assert!(member_of_user(&ctx, &t).await.is_none());
+        let rows = audits(&ctx, "account_add_denied").await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].reason.as_deref(), Some("invalid_mfa_code"));
+        assert_eq!(rows[0].actor_user_id, Some(a.id));
+        assert_eq!(rows[0].target_user_id, Some(t.id));
+
+        let right = totp_code_for_step(&secret, step + 1).unwrap();
+        assert_ok(
+            &mfa_step(
+                &mut browser,
+                &request,
+                &challenge,
+                &right,
+                Some("add_account"),
+                None,
+            )
+            .await,
+        );
+        assert!(member_of_user(&ctx, &t).await.is_some());
+
+        let mut guest = Browser::default();
+        let challenge = password_step(&mut guest, &request, &t.email, None, None).await;
+        let resp = mfa_step(&mut guest, &request, &challenge, &wrong, None, None).await;
+        assert_error(&resp, 401, "invalid_mfa_code");
+        assert_eq!(audits(&ctx, "account_add_denied").await.len(), 1);
+    })
+    .await;
+}
+
+/// MA-T15-01: four members; step 1 of a password + TOTP Add Account; another addition fills the
+/// fifth slot; step 2 answers 409 `account_limit_reached` without a session, the TOTP step stays
+/// unconsumed and the challenge works once an account is removed. The refusal also holds when it
+/// comes from the join itself, after the code was verified: a plain sign-in in chooser state
+/// checks free slots only in the transaction (A11), whose rollback keeps the step and challenge.
+#[tokio::test]
+#[serial]
+async fn ma_t15_01_full_group_between_the_steps_keeps_the_challenge() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let mut members = Vec::new();
+        for i in 0..5 {
+            members.push(
+                create_user(
+                    &ctx,
+                    &format!("ma-t15-01-{i}@example.test"),
+                    TEST_PASSWORD,
+                    true,
+                )
+                .await,
+            );
+        }
+        let t = create_user(&ctx, "ma-t15-01-t@example.test", TEST_PASSWORD, true).await;
+        let (t, secret, _, step) = totp_user(&request, &ctx, t).await;
+        let seeded = seed_group(&ctx, &[&members[0], &members[1], &members[2], &members[3]]).await;
+        let mut browser = seeded.browser(0);
+
+        let challenge =
+            password_step(&mut browser, &request, &t.email, Some("add_account"), None).await;
+        assert_ok(&browser.add_account(&request, &members[4].email).await);
+        let before = last_used_step(&ctx, t.id).await;
+        let code = totp_code_for_step(&secret, step + 1).unwrap();
+        let resp = mfa_step(
+            &mut browser,
+            &request,
+            &challenge,
+            &code,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_error(&resp, 409, "account_limit_reached");
+        assert!(!sets(&resp, SESSION));
+        assert!(member_of_user(&ctx, &t).await.is_none());
+        assert_eq!(
+            last_used_step(&ctx, t.id).await,
+            before,
+            "the TOTP step is not consumed"
+        );
+        assert!(reload(&ctx, t.id).await.mfa_challenge_token_hash.is_some());
+
+        let mut chooser = Browser::with(None, browser.group.as_deref());
+        let resp = mfa_step(&mut chooser, &request, &challenge, &code, None, None).await;
+        assert_error(&resp, 409, "account_limit_reached");
+        assert!(!sets(&resp, SESSION));
+        assert!(member_of_user(&ctx, &t).await.is_none());
+        assert_eq!(
+            last_used_step(&ctx, t.id).await,
+            before,
+            "the rolled-back join leaves the TOTP step unconsumed"
+        );
+        assert!(reload(&ctx, t.id).await.mfa_challenge_token_hash.is_some());
+
+        assert_ok(&browser.remove(&request, seeded.members[1].member.pid).await);
+        assert_ok(
+            &mfa_step(
+                &mut browser,
+                &request,
+                &challenge,
+                &code,
+                Some("add_account"),
+                None,
+            )
+            .await,
+        );
+        assert!(member_of_user(&ctx, &t).await.is_some());
     })
     .await;
 }

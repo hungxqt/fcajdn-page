@@ -96,6 +96,13 @@ pub struct LoginMfaParams {
     pub code: Option<String>,
     #[serde(default)]
     pub recovery_code: Option<String>,
+    /// `login` (default) or `add_account`, repeated from step 1 (ADR-multi-account 3.5.1).
+    #[serde(default)]
+    #[validate(length(min = 1, max = 32))]
+    pub intent: Option<String>,
+    /// Member to re-authenticate; only with `intent = add_account`.
+    #[serde(default)]
+    pub reauth_account_id: Option<Uuid>,
 }
 
 /// No `Debug` derive: holds a password.
@@ -636,12 +643,14 @@ async fn login(
     }
 }
 
-/// `POST /api/v1/auth/login/mfa` (`API-112`). Issues HttpOnly session cookie (rotating any existing session).
+/// `POST /api/v1/auth/login/mfa` (`API-112`). Issues HttpOnly session cookie (placed like a
+/// password sign-in: rotating the presented session or joining the browser's account group).
 #[debug_handler]
 async fn login_mfa(
     State(ctx): State<AppContext>,
     ip: RemoteIP,
     headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     ValidJson(params): ValidJson<LoginMfaParams>,
 ) -> Result<Response> {
     if let Some(resp) = http_rate_limit::check_auth_ip_and_token(&ctx, ip).await? {
@@ -688,11 +697,17 @@ async fn login_mfa(
             }
         };
 
-    let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
-        .ok()
-        .flatten()
-        .filter(|v| !v.is_empty())
-        .map(|raw| tokens::hash(&raw));
+    let intent = AuthIntent::parse(params.intent.as_deref())?;
+    let audit =
+        AuditContext::from_request(&settings, &headers, ip, extract_request_id(maybe_req_id));
+    let placement = account_sessions::resolve_placement(
+        &ctx,
+        &headers,
+        audit,
+        intent,
+        params.reauth_account_id,
+    )
+    .await?;
     let device_label = identity::parse_device_label(
         headers
             .get(header::USER_AGENT)
@@ -706,7 +721,7 @@ async fn login_mfa(
         binding_secret.as_deref(),
         params.code.as_deref(),
         params.recovery_code.as_deref(),
-        replaced_hash.as_deref(),
+        &placement,
         device_label.as_deref(),
         attempt_hash.as_deref(),
     )

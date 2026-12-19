@@ -72,9 +72,19 @@ async fn tc_auth_stale_01_password_change_invalidates_a_pending_reset_job() {
 
     // The user changes the password (FR-USER-03) before the job runs: generation 2.
     let actor = user.to_actor().unwrap();
-    identity::change_password(&ctx, &actor, TEST_PASSWORD, NEW_PASSWORD)
+    // `change_password` takes the calling session (INV-14, D5): a session of this user.
+    let calling = event_platform::models::user_sessions::create(&ctx.db, user.id, 3600)
         .await
-        .expect("change password");
+        .expect("calling session");
+    identity::change_password(
+        &ctx,
+        &actor,
+        calling.session.id,
+        TEST_PASSWORD,
+        NEW_PASSWORD,
+    )
+    .await
+    .expect("change password");
     let mid = reload(&ctx, user.id).await;
     assert_eq!(mid.password_reset_generation, 2);
 

@@ -1159,13 +1159,16 @@ pub async fn reset_password(
 }
 
 /// Change the password of the signed-in user and return a fresh session (design 7.11).
+/// `session_id` is the calling session: it is locked with its browser group membership before any
+/// session of the user is revoked, and its member row moves to the fresh session (INV-14).
 ///
 /// # Errors
 /// `InvalidCredentials` for a wrong current password; a `same_as_current` validation error when
-/// the new password equals the current one.
+/// the new password equals the current one; `Unauthorized` when the calling session ended.
 pub async fn change_password(
     ctx: &AppContext,
     actor: &Actor,
+    session_id: i64,
     current: &str,
     new: &str,
 ) -> Result<LoginResult, AppError> {
@@ -1206,6 +1209,7 @@ pub async fn change_password(
     let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.password != user.password {
         // The password changed while we were hashing: the "current" value we verified is stale.
         return Err(AppError::InvalidCredentials);
@@ -1230,6 +1234,7 @@ pub async fn change_password(
     user_sessions::revoke_all_for_user(&tx, updated.id, user_sessions::REASON_PASSWORD_CHANGED)
         .await?;
     let result = issue_session_in_conn(&tx, ctx, updated).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
 
     Ok(result)
@@ -1274,6 +1279,7 @@ pub async fn set_initial_password(
     let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -1326,6 +1332,7 @@ pub async fn set_initial_password(
     };
     let result =
         issue_session_in_conn_with_meta(&tx, ctx, updated, preserved_method, device_label).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
 
     let _ =
@@ -1357,6 +1364,7 @@ pub async fn remove_local_password(
     let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -1427,6 +1435,7 @@ pub async fn remove_local_password(
         .await?;
     let result =
         issue_session_in_conn_with_meta(&tx, ctx, updated, replacement_auth_method, None).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
 
     let _ =
@@ -2124,11 +2133,13 @@ pub async fn request_email_change(
 /// Confirm the authenticated user's pending email change (`POST /api/v1/me/email-change/confirm`, API-93).
 ///
 /// Binds email ownership (`VerificationSource::EmailChange`), rotates `token_version + 1`, clears
-/// pending challenge/reset tokens, and issues a fresh JWT session for the confirming client.
+/// pending challenge/reset tokens, and issues a fresh JWT session for the confirming client. The
+/// calling session's browser group member row moves to the fresh session (INV-14).
 pub async fn confirm_email_change(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
+    session_id: i64,
     raw_token: &str,
 ) -> Result<LoginResult, AppError> {
     let settings = AppSettings::get(ctx)?;
@@ -2140,6 +2151,7 @@ pub async fn confirm_email_change(
     let Some(user) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if user.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -2204,6 +2216,7 @@ pub async fn confirm_email_change(
 
     user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_EMAIL_CHANGED).await?;
     let result = issue_session_in_conn(&tx, ctx, updated).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
     Ok(result)
 }

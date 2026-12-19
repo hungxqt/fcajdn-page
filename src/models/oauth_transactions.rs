@@ -13,6 +13,9 @@ pub const OP_LOGIN: &str = "login";
 pub const OP_REGISTER: &str = "register";
 pub const OP_LINK: &str = "link";
 pub const OP_STEP_UP: &str = "step_up";
+/// Add an account to this browser's account group, or re-authenticate the member whose user is
+/// `target_user_id` (ADR-multi-account 3.5.1).
+pub const OP_ADD_ACCOUNT: &str = "add_account";
 
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {}

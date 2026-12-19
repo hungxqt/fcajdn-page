@@ -52,6 +52,7 @@ use crate::{
         realtime::{self, ControlSignal, EventAudience, RealtimeModule},
         step_up::{self, StepUpAction},
         tokens::{self, RawToken},
+        webauthn,
     },
     settings::{AppSettings, AuthSessionSettings},
     views::accounts::MultiAccountBootstrapView,
@@ -796,6 +797,63 @@ pub async fn resolve_placement(
     intent: AuthIntent,
     reauth_account_id: Option<Uuid>,
 ) -> Result<SessionPlacement, AppError> {
+    resolve_placement_by(
+        ctx,
+        headers,
+        audit,
+        intent,
+        reauth_account_id.map(ReauthKey::MemberPid),
+    )
+    .await
+}
+
+/// [`resolve_placement`] at a Google callback: the expected account of a re-authentication is
+/// the transaction's `target_user_id`, which must still be a member of the browser's valid group.
+///
+/// # Errors
+/// As [`resolve_placement`].
+pub async fn resolve_placement_for_target_user(
+    ctx: &AppContext,
+    headers: &HeaderMap,
+    audit: AuditContext,
+    intent: AuthIntent,
+    target_user_id: Option<i64>,
+) -> Result<SessionPlacement, AppError> {
+    resolve_placement_by(
+        ctx,
+        headers,
+        audit,
+        intent,
+        target_user_id.map(ReauthKey::UserId),
+    )
+    .await
+}
+
+/// How a re-authentication names its member.
+#[derive(Debug, Clone, Copy)]
+enum ReauthKey {
+    /// `reauth_account_id` of a request (the member pid).
+    MemberPid(Uuid),
+    /// `target_user_id` of a Google `add_account` transaction.
+    UserId(i64),
+}
+
+impl ReauthKey {
+    fn matches(self, member: &members::Model) -> bool {
+        match self {
+            Self::MemberPid(pid) => member.pid == pid,
+            Self::UserId(user_id) => member.user_id == user_id,
+        }
+    }
+}
+
+async fn resolve_placement_by(
+    ctx: &AppContext,
+    headers: &HeaderMap,
+    audit: AuditContext,
+    intent: AuthIntent,
+    reauth_account_id: Option<ReauthKey>,
+) -> Result<SessionPlacement, AppError> {
     if reauth_account_id.is_some() && intent != AuthIntent::AddAccount {
         return Err(AppError::validation(
             "reauth_account_id",
@@ -874,8 +932,8 @@ pub async fn resolve_placement(
             }
         }
     }
-    if let Some(account_id) = reauth_account_id {
-        let Some(member) = group_members.iter().find(|m| m.pid == account_id) else {
+    if let Some(key) = reauth_account_id {
+        let Some(member) = group_members.iter().find(|m| key.matches(m)) else {
             deny_placement(ctx, &placement, "account_not_found", None).await;
             return Err(AppError::AccountNotFound);
         };
@@ -957,6 +1015,192 @@ pub async fn record_placement_failure(
         _ => return,
     };
     deny_placement(ctx, placement, reason, target).await;
+}
+
+/// Whether the request has a valid session or a valid group token: a refused Google
+/// `add_account` callback redirects to `/accounts/add`, or to `/login` when no context remains
+/// (ADR 3.12).
+///
+/// # Errors
+/// Settings or database errors.
+pub async fn has_sign_in_context(ctx: &AppContext, headers: &HeaderMap) -> Result<bool, AppError> {
+    if find_valid_request_session(ctx, headers).await?.is_some() {
+        return Ok(true);
+    }
+    let settings = AppSettings::get(ctx)?;
+    let presented = cookies::read_group_cookie(headers, &settings.auth_session);
+    match presented_hash(&presented) {
+        Some(hash) => Ok(groups::find_live_by_token_hash(&ctx.db, hash)
+            .await?
+            .is_some()),
+        None => Ok(false),
+    }
+}
+
+/// The user id of the placement's re-authentication target when that member is privileged now
+/// (ADR 5.1, evaluated fresh): a passkey re-authentication then needs a challenge bound to that
+/// user with user verification required, and a Google one a fresh `auth_time` (ADR 3.7).
+///
+/// # Errors
+/// Database errors.
+pub async fn privileged_reauth_user<C: ConnectionTrait>(
+    db: &C,
+    placement: &SessionPlacement,
+) -> Result<Option<i64>, AppError> {
+    let Some(target) = placement.reauth else {
+        return Ok(None);
+    };
+    let Some(user) = user_entity::Entity::find_by_id(target.user_id)
+        .one(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(is_privileged(db, &user).await?.then_some(user.id))
+}
+
+/// A4 at the Google callback: the pid of `user`'s member row when the sign-in would join the
+/// placement's valid group (flag on) as an existing member that is privileged now. The callback
+/// then refuses before any MFA challenge or session exists, unless the transaction targeted that
+/// member and passed the fresh `auth_time` check.
+///
+/// # Errors
+/// Database errors.
+pub async fn privileged_member_of<C: ConnectionTrait>(
+    db: &C,
+    placement: &SessionPlacement,
+    user: &User,
+) -> Result<Option<Uuid>, AppError> {
+    if placement.flag != Some(true) {
+        return Ok(None);
+    }
+    let Some(group) = placement.group.valid_group() else {
+        return Ok(None);
+    };
+    let Some(member) = members::Entity::find()
+        .filter(members::Column::GroupId.eq(group.id))
+        .filter(members::Column::UserId.eq(user.id))
+        .one(db)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(is_privileged(db, user).await?.then_some(member.pid))
+}
+
+/// Passkey options for a re-authentication (`reauth_account_id`, ADR 3.7). The member is
+/// resolved in the browser's valid group (`stale` answers 409, `none` 401, as Switch). A member
+/// privileged now gets a challenge bound to its user with user verification required and its
+/// passkeys in `allowCredentials`; any other member gets today's discoverable challenge.
+///
+/// # Errors
+/// `MultiAccountDisabled`, `AccountGroupChanged`, `AccountGroupInvalid`, `AccountNotFound`,
+/// `PasskeyNotFound`, or database errors.
+pub async fn begin_passkey_reauth(
+    ctx: &AppContext,
+    headers: &HeaderMap,
+    audit: AuditContext,
+    account_id: Uuid,
+) -> Result<webauthn::AuthenticationChallengeResult, AppError> {
+    const OP: AccountOpMetric = AccountOpMetric::Reauth;
+    let settings = AppSettings::get(ctx)?;
+    let session = find_valid_request_session(ctx, headers).await?;
+    let presented = cookies::read_group_cookie(headers, &settings.auth_session);
+    let group =
+        resolve_presented_group(&ctx.db, &presented, session.as_ref().map(|(s, _)| s.id)).await?;
+    let enabled = flags::is_enabled(&ctx.db, FLAG_KEY).await?;
+    let placement = SessionPlacement {
+        intent: AuthIntent::AddAccount,
+        reauth_requested: true,
+        replaced_hash: None,
+        session: session.as_ref().map(|(s, _)| PresentedSession::of(s)),
+        group_hash: presented_hash(&presented).map(ToString::to_string),
+        group,
+        flag: Some(enabled),
+        reauth: None,
+        audit,
+    };
+    if !enabled {
+        deny_placement(ctx, &placement, "multi_account_disabled", None).await;
+        return Err(AppError::MultiAccountDisabled);
+    }
+    let group = match &placement.group {
+        GroupStatus::Valid(group) => group.clone(),
+        GroupStatus::Stale { .. } => {
+            denied(OP, "account_group_changed");
+            tracing::debug!("passkey re-authentication with a stale account group token");
+            return Err(AppError::AccountGroupChanged);
+        }
+        GroupStatus::None => {
+            denied(OP, "account_group_invalid");
+            return Err(AppError::AccountGroupInvalid);
+        }
+    };
+    let Some(member) = members::find_in_group_by_pid(&ctx.db, group.id, account_id).await? else {
+        deny_placement(ctx, &placement, "account_not_found", None).await;
+        return Err(AppError::AccountNotFound);
+    };
+    let Some(user) = user_entity::Entity::find_by_id(member.user_id)
+        .one(&ctx.db)
+        .await?
+    else {
+        return Err(AppError::AccountNotFound);
+    };
+    if is_privileged(&ctx.db, &user).await? {
+        webauthn::begin_reauth_authentication(ctx, &user).await
+    } else {
+        webauthn::begin_authentication(ctx).await
+    }
+}
+
+/// Kiosk lock, before the session row is locked (INV-8, ADR 3.7): lock the session's group and
+/// member row, and refuse while the group has any other member, in any state. Returns whether the
+/// session was a member.
+///
+/// # Errors
+/// `KioskRequiresSingleAccount`, or database errors.
+pub async fn refuse_grouped_kiosk_lock_in_tx(
+    tx: &DatabaseTransaction,
+    session_id: i64,
+) -> Result<bool, AppError> {
+    let Some(locked) = lock_membership_of_session_in_tx(tx, session_id, None).await? else {
+        return Ok(false);
+    };
+    let others = members::Entity::find()
+        .filter(members::Column::GroupId.eq(locked.group.id))
+        .filter(members::Column::Id.ne(locked.member.id))
+        .count(tx)
+        .await?;
+    if others > 0 {
+        tracing::info!(
+            group_pid = %locked.group.pid,
+            "kiosk lock refused: the session's account group has other members"
+        );
+        return Err(AppError::KioskRequiresSingleAccount);
+    }
+    Ok(true)
+}
+
+/// Kiosk lock, after the session row is locked, when the session was not a member at the first
+/// read: an addition that adopted it in between held a key-share lock on the session through the
+/// member FK until it committed, so a membership found now refuses the lock (INV-8).
+///
+/// # Errors
+/// `KioskRequiresSingleAccount`, or database errors.
+pub async fn refuse_adopted_kiosk_lock_in_tx(
+    tx: &DatabaseTransaction,
+    session_id: i64,
+) -> Result<(), AppError> {
+    let adopted = members::Entity::find()
+        .filter(members::Column::SessionId.eq(session_id))
+        .one(tx)
+        .await?
+        .is_some();
+    if adopted {
+        tracing::info!("kiosk lock refused: the session joined an account group meanwhile");
+        return Err(AppError::KioskRequiresSingleAccount);
+    }
+    Ok(())
 }
 
 /// A placed session; [`PlacedSession::finish`] runs after the login transaction committed.

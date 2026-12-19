@@ -28,7 +28,7 @@ use crate::{
         event_tickets::check_in_pack_window_bounds,
         events::EventStatus,
     },
-    services::{begin_locking_tx, email_notifications::mask_email, identity},
+    services::{account_sessions, begin_locking_tx, email_notifications::mask_email, identity},
 };
 
 /// Authenticated actor, staff assignment, and target event resolved for a kiosk operation.
@@ -388,11 +388,17 @@ pub async fn lock_kiosk_session(
     }
 
     let tx = begin_locking_tx(db).await?;
+    // INV-8: a kiosk-locked session is never grouped. The session's group and member row are
+    // locked before the session (ADR-multi-account 3.8).
+    let was_member = account_sessions::refuse_grouped_kiosk_lock_in_tx(&tx, session_id).await?;
     let session = user_sessions::Entity::find_by_id(session_id)
         .lock_exclusive()
         .one(&tx)
         .await?
         .ok_or(AppError::Unauthorized)?;
+    if !was_member {
+        account_sessions::refuse_adopted_kiosk_lock_in_tx(&tx, session_id).await?;
+    }
 
     let now_utc = Utc::now();
     if session.revoked_at.is_some()

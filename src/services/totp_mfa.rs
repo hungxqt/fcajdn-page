@@ -33,6 +33,7 @@ use crate::{
         users,
     },
     services::{
+        account_sessions::{self, AuthStrength, SessionPlacement},
         begin_locking_tx, email_ownership_policies,
         identity::{
             checked_next_i32, db_now, ensure_active_status, issue_session_in_conn,
@@ -796,7 +797,8 @@ pub async fn setup_totp(
 
 /// `API-114` (`POST /api/v1/me/mfa/totp/enable`): verify initial 6-digit TOTP code against the
 /// pending credential, activate TOTP, record `last_used_step`, mint 8 recovery codes, bump
-/// `token_version + 1`, and issue a fresh JWT session.
+/// `token_version + 1`, and issue a fresh JWT session. `session_id` is the calling session: its
+/// browser group member row moves to the fresh session (INV-14).
 ///
 /// # Errors
 /// `ValidationFailed`, `Unauthorized`, `AccountSuspended`/`AccountDeactivated`,
@@ -806,6 +808,7 @@ pub async fn enable_totp(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
+    session_id: i64,
     code: &str,
 ) -> Result<TotpEnableResult, AppError> {
     validate_totp_code(code)?;
@@ -815,6 +818,7 @@ pub async fn enable_totp(
     let Some(locked) = users::Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -893,6 +897,7 @@ pub async fn enable_totp(
     user_sessions::revoke_all_for_user(&tx, updated_user.id, user_sessions::REASON_MFA_ENABLED)
         .await?;
     let session = issue_session_in_conn(&tx, ctx, updated_user).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, session.session_id).await?;
     tx.commit().await?;
 
     Ok(TotpEnableResult {
@@ -945,7 +950,7 @@ pub async fn login_mfa_with_device(
         None,
         code,
         recovery_code,
-        replaced_session_hash,
+        &SessionPlacement::legacy(replaced_session_hash),
         device_label,
         None,
     )
@@ -1009,6 +1014,16 @@ pub async fn inspect_pending_mfa_cookie<C: sea_orm::ConnectionTrait>(
     Ok(true)
 }
 
+/// Step 2 of a sign-in with TOTP or a recovery code, placed by `placement`
+/// (ADR-multi-account 3.5.1): the session joins, adopts or replaces according to the browser's
+/// group. A placement refusal rolls back the whole transaction, so the TOTP step, a recovery code
+/// and the challenge stay unconsumed (MA-T15-01). In add mode with a valid context a wrong code
+/// also writes `account_add_denied` (`invalid_mfa_code`) after the failure was committed.
+///
+/// # Errors
+/// `ValidationFailed`, `InvalidToken`, `InvalidCredentials`, `AccountSuspended`,
+/// `AccountDeactivated`, `EmailNotVerified`, `InvalidMfaCode`, and the placement errors of
+/// `account_sessions::place_new_session_in_tx`.
 #[allow(clippy::too_many_arguments)]
 pub async fn login_mfa_with_device_and_attempt(
     ctx: &AppContext,
@@ -1016,7 +1031,7 @@ pub async fn login_mfa_with_device_and_attempt(
     mfa_binding_secret: Option<&str>,
     code: Option<&str>,
     recovery_code: Option<&str>,
-    replaced_session_hash: Option<&str>,
+    placement: &SessionPlacement,
     device_label: Option<&str>,
     login_attempt_hash: Option<&str>,
 ) -> Result<MfaLoginResult, AppError> {
@@ -1126,8 +1141,22 @@ pub async fn login_mfa_with_device_and_attempt(
         }
         Ok(None) => {}
         Err(()) => {
-            record_failed_mfa_in_tx(tx, locked, tx_now_offset, &settings.auth).await?;
-            return Err(AppError::InvalidMfaCode);
+            let challenge_user_id = locked.id;
+            let err = match record_failed_mfa_in_tx(tx, locked, tx_now_offset, &settings.auth).await
+            {
+                Ok(()) => AppError::InvalidMfaCode,
+                Err(err) => err,
+            };
+            if matches!(err, AppError::InvalidMfaCode | AppError::InvalidCredentials) {
+                account_sessions::deny_placement(
+                    ctx,
+                    placement,
+                    "invalid_mfa_code",
+                    Some(challenge_user_id),
+                )
+                .await;
+            }
+            return Err(err);
         }
     }
 
@@ -1140,28 +1169,41 @@ pub async fn login_mfa_with_device_and_attempt(
     let updated_user = am.update(&tx).await?;
     let remaining =
         user_recovery_codes::Model::count_available_for_user(&tx, updated_user.id).await?;
-    if let Some(old_hash) = replaced_session_hash {
-        user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
-            .await?;
-    }
-    let session_auth_method = if is_google_mfa {
-        user_sessions::AUTH_METHOD_GOOGLE_OAUTH_MFA
+    let (session_auth_method, strength) = if is_google_mfa {
+        (
+            user_sessions::AUTH_METHOD_GOOGLE_OAUTH_MFA,
+            AuthStrength::GoogleMfa,
+        )
     } else {
-        user_sessions::AUTH_METHOD_PASSWORD_MFA
+        (
+            user_sessions::AUTH_METHOD_PASSWORD_MFA,
+            AuthStrength::PasswordMfa,
+        )
     };
-    let session = issue_session_in_conn_with_meta_and_attempt(
+    let user_id = updated_user.id;
+    let placed = match account_sessions::place_new_session_in_tx(
         &tx,
         ctx,
+        placement,
         updated_user,
         session_auth_method,
+        strength,
         device_label,
         login_attempt_hash,
     )
-    .await?;
+    .await
+    {
+        Ok(placed) => placed,
+        Err(err) => {
+            drop(tx);
+            account_sessions::record_placement_failure(ctx, placement, &err, user_id).await;
+            return Err(err);
+        }
+    };
     tx.commit().await?;
 
     Ok(MfaLoginResult {
-        session,
+        session: placed.finish(ctx),
         recovery_codes_remaining: remaining,
     })
 }
@@ -1196,6 +1238,7 @@ pub async fn disable_totp(
     let Some(locked) = locked_users.iter().find(|u| u.id == actor.id).cloned() else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -1302,6 +1345,7 @@ pub async fn disable_totp(
         None,
     )
     .await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, session.session_id).await?;
     tx.commit().await?;
 
     Ok(session)

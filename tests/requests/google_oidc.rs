@@ -12,19 +12,33 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
 use event_platform::{
     app::App,
-    models::_entities::{user_oauth_identities, user_sessions, user_step_up_proofs, users},
+    models::_entities::{
+        oauth_transactions, user_oauth_identities, user_sessions, user_step_up_proofs, users,
+    },
     services::totp_mfa::{totp_code_for_step, TotpSecret, TOTP_PERIOD_SECONDS},
     settings::AppSettings,
 };
 use loco_rs::{app::AppContext, hash, testing::prelude::*, TestServer};
-use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement,
+};
 use serde_json::{json, Value};
 use serial_test::serial;
+use uuid::Uuid;
 
+use crate::requests::{
+    multi_account::{
+        assert_error, assert_ok, audit_count, audits, clears, disable_multi_account,
+        enable_multi_account, member_of_user, member_rows, seed_group, session_of,
+        set_cookies_named, sets, Browser, GROUP, SESSION,
+    },
+    totp_mfa::setup_and_enable_totp,
+};
 use crate::support::mock_oidc::{MockIdTokenClaimsSpec, MockOidcServer};
 use crate::support::{
-    all_set_cookies, by_email, create_user, extract_cookie_value, fetch_guest_csrf, guest_post,
-    login, plant_verification_token, reload, TestRequestSessionExt, TEST_ORIGIN, TEST_PASSWORD,
+    all_set_cookies, by_email, create_admin, create_session_for_user, create_user, execute,
+    extract_cookie_value, fetch_guest_csrf, guest_post, login, plant_verification_token, reload,
+    TestRequestSessionExt, TEST_ORIGIN, TEST_PASSWORD,
 };
 
 const TEST_CLIENT_ID: &str = "test-google-client-id";
@@ -96,6 +110,7 @@ struct ParsedAuthorizeUrl {
     redirect_uri: String,
     prompt: Option<String>,
     max_age: Option<String>,
+    login_hint: Option<String>,
 }
 
 fn parse_authorize_url(raw: &str) -> ParsedAuthorizeUrl {
@@ -107,6 +122,7 @@ fn parse_authorize_url(raw: &str) -> ParsedAuthorizeUrl {
     let mut redirect_uri = None;
     let mut prompt = None;
     let mut max_age = None;
+    let mut login_hint = None;
     for (k, v) in url.query_pairs() {
         match k.as_ref() {
             "state" => state = Some(v.into_owned()),
@@ -116,6 +132,7 @@ fn parse_authorize_url(raw: &str) -> ParsedAuthorizeUrl {
             "redirect_uri" => redirect_uri = Some(v.into_owned()),
             "prompt" => prompt = Some(v.into_owned()),
             "max_age" => max_age = Some(v.into_owned()),
+            "login_hint" => login_hint = Some(v.into_owned()),
             _ => {}
         }
     }
@@ -128,6 +145,7 @@ fn parse_authorize_url(raw: &str) -> ParsedAuthorizeUrl {
         redirect_uri: redirect_uri.expect("authorize_url must carry redirect_uri"),
         prompt,
         max_age,
+        login_hint,
     }
 }
 
@@ -1657,6 +1675,1007 @@ async fn ux5_google_preserves_safe_destination_and_rechecks_the_stored_path() {
             format!("{TEST_ORIGIN}/events")
         );
         assert!(extract_cookie_value(&all_set_cookies(&rechecked), "eh_session").is_some());
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multi-account Switch: Google sign-in placed in the browser's account group
+// (ADR-multi-account 3.5.1, 3.7). Tests are named after the THREAT-MODEL cases they prove.
+// ---------------------------------------------------------------------------------------------
+
+/// A verified local account (an admin when `admin`) with Google identity `sub` linked at the
+/// mock issuer.
+async fn google_user(
+    ctx: &AppContext,
+    oidc: &MockOidcServer,
+    email: &str,
+    sub: &str,
+    admin: bool,
+) -> users::Model {
+    let user = if admin {
+        create_admin(ctx, email).await
+    } else {
+        create_user(ctx, email, TEST_PASSWORD, true).await
+    };
+    execute(
+        ctx,
+        "INSERT INTO user_oauth_identities \
+           (user_id, provider, issuer, provider_subject, provider_email, provider_email_verified) \
+         VALUES ($1, 'google', $2, $3, $4, TRUE)",
+        vec![
+            user.id.into(),
+            oidc.issuer().into(),
+            sub.into(),
+            email.into(),
+        ],
+    )
+    .await;
+    user
+}
+
+/// Enable TOTP for `user` through the API; returns the secret and the step enrollment used.
+async fn enroll_totp(
+    request: &TestServer,
+    ctx: &AppContext,
+    user: &users::Model,
+) -> (TotpSecret, i64) {
+    let session = create_session_for_user(ctx, user).await;
+    let (_, secret, _, step) = setup_and_enable_totp(request, ctx, &session, TEST_PASSWORD).await;
+    (secret, step)
+}
+
+fn google_claims(sub: &str, email: &str) -> MockIdTokenClaimsSpec {
+    MockIdTokenClaimsSpec {
+        sub: sub.to_string(),
+        email: Some(email.to_string()),
+        ..Default::default()
+    }
+}
+
+fn add_body(reauth: Option<Uuid>) -> Value {
+    let mut body = json!({ "intent": "add_account", "redirect_after": "/events" });
+    if let Some(reauth) = reauth {
+        body["reauth_account_id"] = json!(reauth);
+    }
+    body
+}
+
+fn location(resp: &axum_test::TestResponse) -> String {
+    resp.headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A Google start from `browser`; returns the authorize URL and the binding cookie.
+async fn google_start_from(
+    server: &TestServer,
+    browser: &mut Browser,
+    body: Value,
+) -> (ParsedAuthorizeUrl, String) {
+    let resp = browser
+        .post(server, "/api/v1/auth/oauth/google/start", body)
+        .await;
+    assert_eq!(resp.status_code(), 200, "{}", resp.text());
+    let bind = extract_cookie_value(&all_set_cookies(&resp), "eh_oauth_bind").expect("bind");
+    let url = json_body(&resp.text())["authorize_url"]
+        .as_str()
+        .expect("authorize_url")
+        .to_string();
+    (parse_authorize_url(&url), bind)
+}
+
+/// The Google callback in `browser`, with `bind` as the binding cookie and an ID token for
+/// `spec` (its nonce filled in).
+async fn google_callback_in(
+    server: &TestServer,
+    oidc: &MockOidcServer,
+    browser: &mut Browser,
+    params: &ParsedAuthorizeUrl,
+    bind: Option<&str>,
+    mut spec: MockIdTokenClaimsSpec,
+) -> axum_test::TestResponse {
+    if spec.nonce.is_none() {
+        spec.nonce = Some(params.nonce.clone());
+    }
+    let code = oidc.issue_code(
+        Some(&params.code_challenge),
+        Some(&params.redirect_uri),
+        spec,
+    );
+    browser.extra = bind.map(|b| format!("eh_oauth_bind={b}"));
+    let resp = browser
+        .get(
+            server,
+            &format!(
+                "/api/v1/auth/oauth/google/callback?code={code}&state={}",
+                params.state
+            ),
+        )
+        .await;
+    browser.extra = None;
+    resp
+}
+
+/// MA-T1-05 (Google): a plain Google sign-in that presents a valid session revokes it as
+/// `login_replaced` and issues a different session.
+#[tokio::test]
+#[serial]
+async fn ma_t1_05_google_login_replaces_the_presented_session() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        let g = google_user(&ctx, &oidc, "ma-t1-05-g@gmail.com", "sub-ma-t1-05", false).await;
+        let other = create_user(&ctx, "ma-t1-05-g-other@example.test", TEST_PASSWORD, true).await;
+        let presented = create_session_for_user(&ctx, &other).await;
+        let mut browser = Browser::with(Some(&presented.secret), None);
+        let (params, bind) = google_start_from(
+            &request,
+            &mut browser,
+            json!({ "intent": "login", "redirect_after": "/events" }),
+        )
+        .await;
+        let cb = google_callback_in(
+            &request,
+            &oidc,
+            &mut browser,
+            &params,
+            Some(&bind),
+            google_claims("sub-ma-t1-05", &g.email),
+        )
+        .await;
+        assert_eq!(cb.status_code(), 303);
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+        let replaced = session_of(&ctx, &presented.secret).await;
+        assert_eq!(replaced.revoked_reason.as_deref(), Some("login_replaced"));
+        let fresh = browser.session.clone().expect("new session");
+        assert_ne!(fresh, presented.secret);
+        assert_eq!(session_of(&ctx, &fresh).await.user_id, g.id);
+    })
+    .await;
+}
+
+/// MA-T1-06 (Google): a plain Google add (`prompt=select_account`) and the re-authentication of
+/// that ordinary member (`prompt=select_account` and `login_hint`) each issue a session whose
+/// cookie differs from every presented value.
+#[tokio::test]
+#[serial]
+async fn ma_t1_06_google_add_and_reauth_issue_fresh_sessions() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t1-06-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t1-06-g@gmail.com", "sub-ma-t1-06", false).await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+
+        let presented = browser.cookie_header();
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        assert_eq!(params.prompt.as_deref(), Some("select_account"));
+        assert_eq!(params.login_hint, None);
+        let claims = google_claims("sub-ma-t1-06", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+        let added = browser.session.clone().expect("session");
+        assert!(!presented.contains(&added), "{presented}");
+        let added_session = session_of(&ctx, &added).await;
+        assert_eq!(added_session.user_id, g.id);
+        let member = member_of_user(&ctx, &g).await.expect("member");
+        assert_eq!(member.session_id, Some(added_session.id));
+        assert!(member_of_user(&ctx, &a).await.is_some(), "A was adopted");
+
+        let presented = browser.cookie_header();
+        let (params, bind) =
+            google_start_from(&request, &mut browser, add_body(Some(member.pid))).await;
+        assert_eq!(params.prompt.as_deref(), Some("select_account"));
+        assert_eq!(params.login_hint.as_deref(), Some(g.email.as_str()));
+        assert_eq!(params.max_age, None);
+        let claims = google_claims("sub-ma-t1-06", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+        let renewed = browser.session.clone().expect("session");
+        assert!(!presented.contains(&renewed), "{presented}");
+        let renewed_session = session_of(&ctx, &renewed).await;
+        assert_ne!(renewed_session.pid, added_session.pid);
+        let again = member_of_user(&ctx, &g).await.expect("member");
+        assert_eq!(
+            (again.id, again.session_id),
+            (member.id, Some(renewed_session.id))
+        );
+    })
+    .await;
+}
+
+/// MA-T2-06: an `add_account` callback without the binding cookie, or with another browser's,
+/// answers `binding_mismatch`: no session, the group token and members unchanged, no audit row.
+#[tokio::test]
+#[serial]
+async fn ma_t2_06_add_account_callback_needs_this_browsers_binding() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t2-06-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t2-06-g@gmail.com", "sub-ma-t2-06", false).await;
+        let seeded = seed_group(&ctx, &[&a]).await;
+        let mut browser = seeded.browser(0);
+        let group_token = browser.group.clone();
+        let audit_rows = audit_count(&ctx).await;
+
+        let (params, _) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let claims = google_claims("sub-ma-t2-06", &g.email);
+        let cb = google_callback_in(&request, &oidc, &mut browser, &params, None, claims).await;
+        assert_eq!(cb.status_code(), 303);
+        assert!(
+            location(&cb).contains("oauth_error=binding_mismatch"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION) && set_cookies_named(&cb, GROUP).is_empty());
+
+        let (params, _) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let mut other = Browser::default();
+        let (_, foreign) =
+            google_start_from(&request, &mut other, json!({ "intent": "login" })).await;
+        let claims = google_claims("sub-ma-t2-06", &g.email);
+        let cb = google_callback_in(
+            &request,
+            &oidc,
+            &mut browser,
+            &params,
+            Some(&foreign),
+            claims,
+        )
+        .await;
+        assert!(
+            location(&cb).contains("oauth_error=binding_mismatch"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION) && set_cookies_named(&cb, GROUP).is_empty());
+        assert_eq!(browser.group, group_token);
+        assert_eq!(member_rows(&ctx).await.len(), 1);
+        assert!(member_of_user(&ctx, &g).await.is_none());
+        assert_eq!(audit_count(&ctx).await, audit_rows);
+    })
+    .await;
+}
+
+/// MA-T2-07: replaying a consumed `add_account` state answers `invalid_state`.
+#[tokio::test]
+#[serial]
+async fn ma_t2_07_replayed_add_account_state_is_invalid() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t2-07-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t2-07-g@gmail.com", "sub-ma-t2-07", false).await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let claims = google_claims("sub-ma-t2-07", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+
+        let claims = google_claims("sub-ma-t2-07", &g.email);
+        let replay =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert_eq!(replay.status_code(), 303);
+        assert!(
+            location(&replay).contains("oauth_error=invalid_state"),
+            "{}",
+            location(&replay)
+        );
+        assert!(!sets(&replay, SESSION));
+    })
+    .await;
+}
+
+/// MA-T3-12 (Google), MA-T9-02: re-authenticating member B returns C's Google identity, or one
+/// linked to nobody: 303 `reauth_account_mismatch`, no session, B unchanged, C not added, no
+/// account created; the refusal is audited with B as the target.
+#[tokio::test]
+#[serial]
+async fn ma_t3_12_ma_t9_02_google_reauth_returns_another_account() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t3-12-a@example.test", TEST_PASSWORD, true).await;
+        let b = google_user(&ctx, &oidc, "ma-t3-12-b@gmail.com", "sub-ma-t3-12-b", false).await;
+        let c = google_user(&ctx, &oidc, "ma-t3-12-c@gmail.com", "sub-ma-t3-12-c", false).await;
+        let seeded = seed_group(&ctx, &[&a, &b]).await;
+        let b_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(Some(b_id))).await;
+        let claims = google_claims("sub-ma-t3-12-c", &c.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert_eq!(cb.status_code(), 303);
+        assert!(
+            location(&cb).contains("/accounts/add?oauth_error=reauth_account_mismatch"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION));
+        assert_eq!(
+            member_of_user(&ctx, &b).await.expect("member").session_id,
+            Some(seeded.members[1].session.id)
+        );
+        assert!(member_of_user(&ctx, &c).await.is_none());
+        let rows = audits(&ctx, "account_add_denied").await;
+        let last = rows.last().expect("denial row");
+        assert_eq!(last.reason.as_deref(), Some("reauth_account_mismatch"));
+        assert_eq!(last.target_user_id, Some(b.id));
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(Some(b_id))).await;
+        let claims = google_claims("sub-ma-t3-12-nobody", "ma-t3-12-nobody@gmail.com");
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(
+            location(&cb).contains("oauth_error=reauth_account_mismatch"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION));
+        let created = users::Entity::find()
+            .filter(users::Column::Email.eq("ma-t3-12-nobody@gmail.com"))
+            .one(&ctx.db)
+            .await
+            .unwrap();
+        assert!(created.is_none(), "a re-authentication creates no account");
+    })
+    .await;
+}
+
+/// MA-T5-11: a one-click Google add (no target, so no fresh `auth_time` check) as the user of a
+/// privileged member (a TOTP admin) is refused before any MFA challenge or session exists, with
+/// a redirect naming the member (A4).
+#[tokio::test]
+#[serial]
+async fn ma_t5_11_one_click_google_into_a_privileged_member_is_refused() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t5-11-a@example.test", TEST_PASSWORD, true).await;
+        let m = google_user(&ctx, &oidc, "ma-t5-11-m@gmail.com", "sub-ma-t5-11-m", true).await;
+        enroll_totp(&request, &ctx, &m).await;
+        let seeded = seed_group(&ctx, &[&a, &m]).await;
+        let m_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let claims = google_claims("sub-ma-t5-11-m", &m.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert_eq!(cb.status_code(), 303);
+        assert!(
+            location(&cb).ends_with(&format!(
+                "/accounts/add?oauth_error=account_reauth_required&account_id={m_id}"
+            )),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION));
+        assert!(extract_cookie_value(&all_set_cookies(&cb), "eh_mfa_pending").is_none());
+        assert!(reload(&ctx, m.id).await.mfa_challenge_token_hash.is_none());
+        assert_eq!(
+            member_of_user(&ctx, &m).await.expect("member").session_id,
+            Some(seeded.members[1].session.id)
+        );
+    })
+    .await;
+}
+
+/// MA-T9-01: the flag is turned off between the start of an `add_account` and its callback:
+/// 303 `multi_account_disabled`, no session, the group unchanged.
+#[tokio::test]
+#[serial]
+async fn ma_t9_01_flag_turned_off_before_the_callback() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t9-01-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t9-01-g@gmail.com", "sub-ma-t9-01", false).await;
+        let seeded = seed_group(&ctx, &[&a]).await;
+        let mut browser = seeded.browser(0);
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        disable_multi_account(&ctx).await;
+        let claims = google_claims("sub-ma-t9-01", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert_eq!(cb.status_code(), 303);
+        assert!(
+            location(&cb).contains("/accounts/add?oauth_error=multi_account_disabled"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION) && set_cookies_named(&cb, GROUP).is_empty());
+        assert_eq!(member_rows(&ctx).await.len(), 1);
+        assert!(member_of_user(&ctx, &g).await.is_none());
+    })
+    .await;
+}
+
+/// MA-T9-03: a Google link started as A and completed after a switch to B answers
+/// `session_changed`; no identity is linked.
+#[tokio::test]
+#[serial]
+async fn ma_t9_03_link_started_before_a_switch_is_session_changed() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t9-03-a@example.test", TEST_PASSWORD, true).await;
+        let b = create_user(&ctx, "ma-t9-03-b@example.test", TEST_PASSWORD, true).await;
+        let seeded = seed_group(&ctx, &[&a, &b]).await;
+        let mut browser = seeded.browser(0);
+        let link = browser
+            .post(
+                &request,
+                "/api/v1/me/oauth/google/link/start",
+                json!({ "current_password": TEST_PASSWORD }),
+            )
+            .await;
+        assert_eq!(link.status_code(), 200, "{}", link.text());
+        let bind = extract_cookie_value(&all_set_cookies(&link), "eh_oauth_bind").expect("bind");
+        let params = parse_authorize_url(
+            json_body(&link.text())["authorize_url"]
+                .as_str()
+                .expect("authorize_url"),
+        );
+        assert_ok(
+            &browser
+                .switch_to(&request, seeded.members[1].member.pid)
+                .await,
+        );
+        let claims = google_claims("sub-ma-t9-03", &a.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(
+            location(&cb).contains("oauth_error=session_changed"),
+            "{}",
+            location(&cb)
+        );
+        let linked = user_oauth_identities::Entity::find()
+            .filter(user_oauth_identities::Column::UserId.eq(a.id))
+            .one(&ctx.db)
+            .await
+            .unwrap();
+        assert!(linked.is_none());
+    })
+    .await;
+}
+
+/// MA-T9-04: a Google step-up started as A and completed after a switch to B answers
+/// `session_changed`; no proof is issued.
+#[tokio::test]
+#[serial]
+async fn ma_t9_04_step_up_started_before_a_switch_is_session_changed() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = google_user(&ctx, &oidc, "ma-t9-04-a@gmail.com", "sub-ma-t9-04-a", false).await;
+        let b = create_user(&ctx, "ma-t9-04-b@example.test", TEST_PASSWORD, true).await;
+        let seeded = seed_group(&ctx, &[&a, &b]).await;
+        let mut browser = seeded.browser(0);
+        let start = browser
+            .post(
+                &request,
+                "/api/v1/me/step-up/google/start",
+                json!({ "action": "passkey_register", "redirect_after": "/settings/notifications" }),
+            )
+            .await;
+        assert_eq!(start.status_code(), 200, "{}", start.text());
+        let bind = extract_cookie_value(&all_set_cookies(&start), "eh_oauth_bind").expect("bind");
+        let params = parse_authorize_url(
+            json_body(&start.text())["authorize_url"]
+                .as_str()
+                .expect("authorize_url"),
+        );
+        assert_ok(
+            &browser
+                .switch_to(&request, seeded.members[1].member.pid)
+                .await,
+        );
+        let claims = google_claims("sub-ma-t9-04-a", &a.email);
+        let cb = google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims)
+            .await;
+        assert!(
+            location(&cb).contains("oauth_error=session_changed"),
+            "{}",
+            location(&cb)
+        );
+        let proofs = user_step_up_proofs::Entity::find()
+            .filter(user_step_up_proofs::Column::UserId.eq(a.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert!(proofs.is_empty());
+    })
+    .await;
+}
+
+/// MA-T9-06: adding an MFA-enabled Google account while A is active sets the MFA-pending cookie,
+/// keeps A's session cookie and lands on `/accounts/add?mfa=pending`; bootstrap (as A) keeps the
+/// pending cookie and reports `mfa_pending`; the TOTP step with `intent = add_account` joins the
+/// group and A stays a member.
+#[tokio::test]
+#[serial]
+async fn ma_t9_06_mfa_google_account_added_while_a_is_active() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t9-06-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t9-06-g@gmail.com", "sub-ma-t9-06", false).await;
+        let (secret, step) = enroll_totp(&request, &ctx, &g).await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let claims = google_claims("sub-ma-t9-06", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert_eq!(cb.status_code(), 303);
+        assert!(
+            location(&cb).contains("/accounts/add?mfa=pending&next="),
+            "{}",
+            location(&cb)
+        );
+        assert!(!clears(&cb, SESSION), "A's session cookie stays");
+        assert_eq!(browser.session.as_deref(), Some(a_session.secret.as_str()));
+        let mfa = extract_cookie_value(&all_set_cookies(&cb), "eh_mfa_pending").expect("mfa");
+
+        browser.extra = Some(format!("eh_mfa_pending={mfa}"));
+        let boot = browser.bootstrap(&request).await;
+        assert_eq!(boot["authenticated"], true, "{boot}");
+        assert_eq!(boot["mfa_pending"], true, "{boot}");
+        let code = totp_code_for_step(&secret, step + 1).unwrap();
+        let resp = browser
+            .post(
+                &request,
+                "/api/v1/auth/login/mfa",
+                json!({ "code": code, "intent": "add_account" }),
+            )
+            .await;
+        browser.extra = None;
+        assert_ok(&resp);
+        let active = session_of(&ctx, browser.session.as_deref().expect("session")).await;
+        assert_eq!(active.user_id, g.id);
+        assert_eq!(active.auth_method, "google_oauth_mfa");
+        assert_eq!(
+            member_of_user(&ctx, &g).await.expect("member").session_id,
+            Some(active.id)
+        );
+        assert!(member_of_user(&ctx, &a).await.is_some(), "A stays a member");
+    })
+    .await;
+}
+
+/// MA-T9-07: an add and a link started back to back in one browser: the add's callback carries
+/// the link's binding cookie and fails `binding_mismatch`; no session for the add.
+#[tokio::test]
+#[serial]
+async fn ma_t9_07_add_then_link_back_to_back_fails_binding() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t9-07-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t9-07-g@gmail.com", "sub-ma-t9-07", false).await;
+        let seeded = seed_group(&ctx, &[&a]).await;
+        let mut browser = seeded.browser(0);
+        let (add_params, _) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let link = browser
+            .post(
+                &request,
+                "/api/v1/me/oauth/google/link/start",
+                json!({ "current_password": TEST_PASSWORD }),
+            )
+            .await;
+        assert_eq!(link.status_code(), 200, "{}", link.text());
+        let link_bind =
+            extract_cookie_value(&all_set_cookies(&link), "eh_oauth_bind").expect("bind");
+        let claims = google_claims("sub-ma-t9-07", &g.email);
+        let cb = google_callback_in(
+            &request,
+            &oidc,
+            &mut browser,
+            &add_params,
+            Some(&link_bind),
+            claims,
+        )
+        .await;
+        assert!(
+            location(&cb).contains("oauth_error=binding_mismatch"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION));
+        assert!(member_of_user(&ctx, &g).await.is_none());
+    })
+    .await;
+}
+
+/// MA-T9-08: an add started as A completes after a switch to B in another tab: the new account
+/// joins this browser's group, B stays a member and is the audited actor.
+#[tokio::test]
+#[serial]
+async fn ma_t9_08_add_joins_with_the_account_active_at_callback() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t9-08-a@example.test", TEST_PASSWORD, true).await;
+        let b = create_user(&ctx, "ma-t9-08-b@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t9-08-g@gmail.com", "sub-ma-t9-08", false).await;
+        let seeded = seed_group(&ctx, &[&a, &b]).await;
+        let mut browser = seeded.browser(0);
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        assert_ok(
+            &browser
+                .switch_to(&request, seeded.members[1].member.pid)
+                .await,
+        );
+        let claims = google_claims("sub-ma-t9-08", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+        let member = member_of_user(&ctx, &g).await.expect("member");
+        assert_eq!(member.group_id, seeded.group_id);
+        assert!(member_of_user(&ctx, &a).await.is_some());
+        assert!(member_of_user(&ctx, &b).await.is_some());
+        let added = audits(&ctx, "account_added").await;
+        let last = added.last().expect("account_added row");
+        assert_eq!(last.actor_user_id, Some(b.id));
+        assert_eq!(last.target_user_id, Some(g.id));
+    })
+    .await;
+}
+
+/// MA-T9-09: another addition rotates the group token between start and callback. With the
+/// rotated token in the jar the add joins; with the old token (the rotation response was lost)
+/// the callback answers `account_group_changed` without a session or a group cookie change.
+#[tokio::test]
+#[serial]
+async fn ma_t9_09_add_callback_with_a_rotated_or_lost_group_token() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t9-09-a@example.test", TEST_PASSWORD, true).await;
+        let c = create_user(&ctx, "ma-t9-09-c@example.test", TEST_PASSWORD, true).await;
+        let d = create_user(&ctx, "ma-t9-09-d@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t9-09-g@gmail.com", "sub-ma-t9-09-g", false).await;
+        let h = google_user(&ctx, &oidc, "ma-t9-09-h@gmail.com", "sub-ma-t9-09-h", false).await;
+        let seeded = seed_group(&ctx, &[&a]).await;
+        let mut browser = seeded.browser(0);
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        assert_ok(&browser.add_account(&request, &c.email).await);
+        let claims = google_claims("sub-ma-t9-09-g", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+        assert!(member_of_user(&ctx, &g).await.is_some());
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let mut stale = browser.clone();
+        assert_ok(&browser.add_account(&request, &d.email).await);
+        let claims = google_claims("sub-ma-t9-09-h", &h.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut stale, &params, Some(&bind), claims).await;
+        assert!(
+            location(&cb).contains("oauth_error=account_group_changed"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION));
+        assert!(set_cookies_named(&cb, GROUP).is_empty());
+        assert!(member_of_user(&ctx, &h).await.is_none());
+    })
+    .await;
+}
+
+/// MA-T9-10 (listed by PLAN item 21 and FEAT-003; THREAT-MODEL.md defines T9 only up to
+/// MA-T9-09): the group fills between the start of a plain `add_account` and its callback:
+/// 303 `account_limit_reached` (ADR 3.7 Google callback row), no session, nobody added.
+#[tokio::test]
+#[serial]
+async fn ma_t9_10_add_callback_after_the_group_filled() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let mut u = Vec::new();
+        for i in 0..5 {
+            u.push(
+                create_user(
+                    &ctx,
+                    &format!("ma-t9-10-{i}@example.test"),
+                    TEST_PASSWORD,
+                    true,
+                )
+                .await,
+            );
+        }
+        let g = google_user(&ctx, &oidc, "ma-t9-10-g@gmail.com", "sub-ma-t9-10", false).await;
+        let seeded = seed_group(&ctx, &[&u[0], &u[1], &u[2], &u[3]]).await;
+        let mut browser = seeded.browser(0);
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        assert_ok(&browser.add_account(&request, &u[4].email).await);
+        let claims = google_claims("sub-ma-t9-10", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(
+            location(&cb).contains("/accounts/add?oauth_error=account_limit_reached"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION));
+        assert_eq!(member_rows(&ctx).await.len(), 5);
+        assert!(member_of_user(&ctx, &g).await.is_none());
+    })
+    .await;
+}
+
+/// MA-T10-02: while a Google add of an MFA user waits for its second factor, that user is not a
+/// member yet: switching to it answers 404 `account_not_found`.
+#[tokio::test]
+#[serial]
+async fn ma_t10_02_pending_mfa_google_add_is_not_a_member_yet() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t10-02-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t10-02-g@gmail.com", "sub-ma-t10-02", false).await;
+        enroll_totp(&request, &ctx, &g).await;
+        let seeded = seed_group(&ctx, &[&a]).await;
+        let mut browser = seeded.browser(0);
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let claims = google_claims("sub-ma-t10-02", &g.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).contains("mfa=pending"), "{}", location(&cb));
+        let resp = browser.switch_to(&request, g.pid).await;
+        assert_error(&resp, 404, "account_not_found");
+        assert!(member_of_user(&ctx, &g).await.is_none());
+    })
+    .await;
+}
+
+/// MA-T10-08: re-authenticating a privileged member by Google sends `prompt=login`, `max_age=0`
+/// and `login_hint`; a callback whose `auth_time` is stale or missing answers `token_invalid`
+/// without a session; a fresh one re-enters the member.
+#[tokio::test]
+#[serial]
+async fn ma_t10_08_google_reauth_of_a_privileged_member_needs_a_fresh_auth_time() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t10-08-a@example.test", TEST_PASSWORD, true).await;
+        let m = google_user(&ctx, &oidc, "ma-t10-08-m@gmail.com", "sub-ma-t10-08", true).await;
+        let seeded = seed_group(&ctx, &[&a, &m]).await;
+        let m_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+
+        for auth_time in [Some(Utc::now().timestamp() - 900), None] {
+            let (params, bind) =
+                google_start_from(&request, &mut browser, add_body(Some(m_id))).await;
+            assert_eq!(params.prompt.as_deref(), Some("login"));
+            assert_eq!(params.max_age.as_deref(), Some("0"));
+            assert_eq!(params.login_hint.as_deref(), Some(m.email.as_str()));
+            let claims = MockIdTokenClaimsSpec {
+                auth_time,
+                ..google_claims("sub-ma-t10-08", &m.email)
+            };
+            let cb =
+                google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims)
+                    .await;
+            assert!(
+                location(&cb).contains("oauth_error=token_invalid"),
+                "{}",
+                location(&cb)
+            );
+            assert!(!sets(&cb, SESSION));
+            assert_eq!(
+                member_of_user(&ctx, &m).await.expect("member").session_id,
+                Some(seeded.members[1].session.id)
+            );
+        }
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(Some(m_id))).await;
+        let claims = google_claims("sub-ma-t10-08", &m.email);
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+        let active = session_of(&ctx, browser.session.as_deref().expect("session")).await;
+        assert_eq!(active.user_id, m.id);
+        assert_eq!(
+            member_of_user(&ctx, &m).await.expect("member").session_id,
+            Some(active.id)
+        );
+    })
+    .await;
+}
+
+/// MA-T10-09: re-authenticating an ordinary member whose session ended sends
+/// `prompt=select_account` and `login_hint` without `max_age`; a callback without `auth_time`
+/// succeeds.
+#[tokio::test]
+#[serial]
+async fn ma_t10_09_google_reauth_of_an_ordinary_member_whose_session_ended() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t10-09-a@example.test", TEST_PASSWORD, true).await;
+        let b = google_user(&ctx, &oidc, "ma-t10-09-b@gmail.com", "sub-ma-t10-09", false).await;
+        let seeded = seed_group(&ctx, &[&a, &b]).await;
+        execute(
+            &ctx,
+            "UPDATE user_sessions SET created_at = now() - interval '2 days', \
+               expires_at = now() - interval '1 minute' WHERE id = $1",
+            vec![seeded.members[1].session.id.into()],
+        )
+        .await;
+        let b_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(Some(b_id))).await;
+        assert_eq!(params.prompt.as_deref(), Some("select_account"));
+        assert_eq!(params.login_hint.as_deref(), Some(b.email.as_str()));
+        assert_eq!(params.max_age, None);
+        let claims = MockIdTokenClaimsSpec {
+            auth_time: None,
+            ..google_claims("sub-ma-t10-09", &b.email)
+        };
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(location(&cb).ends_with("/events"), "{}", location(&cb));
+        let active = session_of(&ctx, browser.session.as_deref().expect("session")).await;
+        assert_eq!(active.user_id, b.id);
+        assert_eq!(
+            member_of_user(&ctx, &b).await.expect("member").session_id,
+            Some(active.id)
+        );
+    })
+    .await;
+}
+
+/// MA-T10-10: a member promoted to admin between the Google start (as an ordinary member) and
+/// the callback needs a fresh `auth_time`: a stale one answers `token_invalid`.
+#[tokio::test]
+#[serial]
+async fn ma_t10_10_member_promoted_before_the_callback_needs_a_fresh_auth_time() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t10-10-a@example.test", TEST_PASSWORD, true).await;
+        let b = google_user(&ctx, &oidc, "ma-t10-10-b@gmail.com", "sub-ma-t10-10", false).await;
+        let seeded = seed_group(&ctx, &[&a, &b]).await;
+        let b_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(Some(b_id))).await;
+        assert_eq!(params.max_age, None);
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'admin' WHERE id = $1",
+            vec![b.id.into()],
+        )
+        .await;
+        let claims = MockIdTokenClaimsSpec {
+            auth_time: Some(Utc::now().timestamp() - 900),
+            ..google_claims("sub-ma-t10-10", &b.email)
+        };
+        let cb =
+            google_callback_in(&request, &oidc, &mut browser, &params, Some(&bind), claims).await;
+        assert!(
+            location(&cb).contains("oauth_error=token_invalid"),
+            "{}",
+            location(&cb)
+        );
+        assert!(!sets(&cb, SESSION));
+        assert_eq!(
+            member_of_user(&ctx, &b).await.expect("member").session_id,
+            Some(seeded.members[1].session.id)
+        );
+    })
+    .await;
+}
+
+/// MA-T11-09 (Google): a Google add whose ID token is invalid lands on `/accounts/add` and writes
+/// one `account_add_denied` row (`oauth_failed`, actor = the active account, no target); the same
+/// failure in a plain sign-in without context writes no row.
+#[tokio::test]
+#[serial]
+async fn ma_t11_09_google_add_mode_token_failure_is_audited() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t11-09-a@example.test", TEST_PASSWORD, true).await;
+        let g = google_user(&ctx, &oidc, "ma-t11-09-g@gmail.com", "sub-ma-t11-09", false).await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+        let corrupt = || MockIdTokenClaimsSpec {
+            corrupt_signature: true,
+            ..google_claims("sub-ma-t11-09", "ma-t11-09-g@gmail.com")
+        };
+
+        let (params, bind) = google_start_from(&request, &mut browser, add_body(None)).await;
+        let cb = google_callback_in(
+            &request,
+            &oidc,
+            &mut browser,
+            &params,
+            Some(&bind),
+            corrupt(),
+        )
+        .await;
+        assert!(
+            location(&cb).contains("/accounts/add?oauth_error=token_invalid"),
+            "{}",
+            location(&cb)
+        );
+        let rows = audits(&ctx, "account_add_denied").await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].reason.as_deref(), Some("oauth_failed"));
+        assert_eq!(rows[0].actor_user_id, Some(a.id));
+        assert_eq!(rows[0].target_user_id, None);
+        assert!(member_of_user(&ctx, &g).await.is_none());
+
+        let mut guest = Browser::default();
+        let (params, bind) =
+            google_start_from(&request, &mut guest, json!({ "intent": "login" })).await;
+        let cb =
+            google_callback_in(&request, &oidc, &mut guest, &params, Some(&bind), corrupt()).await;
+        assert!(
+            location(&cb).contains("/login?oauth_error=token_invalid"),
+            "{}",
+            location(&cb)
+        );
+        assert_eq!(audits(&ctx, "account_add_denied").await.len(), 1);
+    })
+    .await;
+}
+
+/// MA-T14-01 (Google): with the flag off, a Google start with `intent = add_account` answers 403
+/// `multi_account_disabled` and creates no OAuth transaction.
+#[tokio::test]
+#[serial]
+async fn ma_t14_01_flag_off_refuses_the_google_add_start() {
+    request::<App, _, _>(|request, ctx| async move {
+        let oidc = MockOidcServer::start(TEST_CLIENT_ID, TEST_CLIENT_SECRET).await;
+        enable_google_oauth(&ctx, &oidc);
+        disable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t14-01-g-a@example.test", TEST_PASSWORD, true).await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+        let resp = browser
+            .post(&request, "/api/v1/auth/oauth/google/start", add_body(None))
+            .await;
+        assert_error(&resp, 403, "multi_account_disabled");
+        assert!(extract_cookie_value(&all_set_cookies(&resp), "eh_oauth_bind").is_none());
+        let transactions = oauth_transactions::Entity::find()
+            .count(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(transactions, 0);
     })
     .await;
 }
