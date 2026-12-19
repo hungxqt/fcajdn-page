@@ -687,10 +687,12 @@ test.describe('Ink theme', () => {
 
     const html = page.locator('html');
     const toggle = page.getByRole('button', { name: 'Ink theme' });
-    for (const expected of ['ink', 'light', 'ink']) {
+    // On the light OS the second click returns to System instead of pinning Light.
+    for (const [expected, stored] of [['ink', 'ink'], ['light', 'system'], ['ink', 'ink']]) {
       await toggle.click();
       await expect(html).toHaveAttribute('data-theme', expected);
       await waitForThemeIdle(page);
+      expect(await page.evaluate(() => window.localStorage.getItem('fcaj:theme'))).toBe(stored);
     }
     await assertCleanPage(page, 'csp toggles');
   });
@@ -929,6 +931,83 @@ test.describe('Ink theme', () => {
 
     writeReport('qr-decode.log', `${log.join('\n')}\n`, true);
     await assertCleanPage(page, 'qr decode');
+  });
+
+  test('event QR codes stay scannable in Ink, and the new event surfaces meet AA', async ({ page, request }, testInfo) => {
+    test.setTimeout(150_000);
+    const log: string[] = [];
+    const record = (label: string, value: string | null) => log.push(`${new Date().toISOString()} ${label}: ${value ?? '<no QR decoded>'}`);
+    const decode = async (name: string) => {
+      const qr = page.getByRole('img', { name });
+      await expect(qr).toBeVisible();
+      return decodeQrPng(await qr.screenshot({ caret: 'initial' }));
+    };
+
+    const adminAuth = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
+    const eventId = await apiCreateAndPublishEvent(request, adminAuth, { title: `E2E Ink event QR ${Date.now()}`, capacity: 5 });
+    const otherEventId = await apiCreateAndPublishEvent(request, adminAuth, { title: `E2E Ink compare ${Date.now()}`, capacity: 5 });
+    const pollUrl = `${new URL(BASE_URL).origin}/events/${eventId}`;
+    const feedbackUrl = `${pollUrl}#feedback`;
+    const audits: Record<string, { checked: number; skippedUnknownBackground: number }> = {};
+    const audit = async (label: string) => {
+      const { contrast } = await auditInkPage(page, label, testInfo);
+      audits[label] = { checked: contrast.checked, skippedUnknownBackground: contrast.skippedUnknownBackground };
+    };
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await attachCspAndErrorGuards(page);
+    await storeTheme(page, 'ink');
+    await loginViaUi(page, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
+
+    // 1. The Feedback tab's QR card (a paper frame) and its SVG download.
+    await page.goto(`/admin/events/${eventId}?tab=feedback`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'ink');
+    const cardDecoded = await decode('Event feedback QR code');
+    record('admin feedback QR card (expected)', feedbackUrl);
+    record('admin feedback QR card (decoded)', cardDecoded);
+    expect(cardDecoded).toBe(feedbackUrl);
+    const [svgDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByRole('button', { name: 'Download SVG' }).click(),
+    ]);
+    const svg = readFileSync((await svgDownload.path())!, 'utf8');
+    const fills = [...new Set([...svg.matchAll(/fill="([^"]+)"/g)].map((match) => match[1].toLowerCase()))].sort();
+    record(`downloaded ${svgDownload.suggestedFilename()} fill colors`, fills.join(' '));
+    expect(fills).toEqual(['#000000', '#ffffff']);
+    await audit('admin feedback tab');
+
+    // 2. The standalone feedback presenter. It is a stage, identical in both themes; the visual
+    // suite compares its Light and Ink shots.
+    await page.goto(`/admin/events/${eventId}/feedback/present`);
+    const presenterDecoded = await decode('Event feedback QR code');
+    record('feedback presenter QR (decoded)', presenterDecoded);
+    expect(presenterDecoded).toBe(feedbackUrl);
+
+    // 3. The live-poll presenter (a stage) in both QR destinations.
+    await page.goto(`/admin/events/${eventId}/live-polls/present`);
+    const pollDecoded = await decode('Live poll QR code');
+    record('poll presenter, Poll destination (expected)', pollUrl);
+    record('poll presenter, Poll destination (decoded)', pollDecoded);
+    expect(pollDecoded).toBe(pollUrl);
+    await page.getByRole('group', { name: 'QR destination' }).getByRole('button', { name: 'Feedback' }).click();
+    const pollFeedbackDecoded = await decode('Event feedback QR code');
+    record('poll presenter, Feedback destination (decoded)', pollFeedbackDecoded);
+    expect(pollFeedbackDecoded).toBe(feedbackUrl);
+
+    // 4. The scan target, the event page with its spots-remaining bar, and the event comparison.
+    await page.goto(`/events/${eventId}#feedback`);
+    await expect(page.getByRole('region', { name: 'Event feedback' })).toBeVisible();
+    await audit('event feedback notice');
+    await page.goto(`/events/${eventId}`);
+    await expect(page.locator('[data-slot="spots-remaining"]')).toBeVisible();
+    await audit('event detail with spots remaining');
+    await page.goto(`/admin/analytics/compare?event_a=${eventId}&event_b=${otherEventId}`);
+    await expect(page.getByRole('tablist', { name: 'Attendee groups' })).toBeVisible();
+    await audit('compare events');
+
+    writeReport('event-qr-decode.log', `${log.join('\n')}\n`);
+    writeReport('event-surfaces-contrast.json', JSON.stringify(audits, null, 2));
+    await assertCleanPage(page, 'event qr decode');
   });
 
   test('flag-off keeps the preference and shows Light', async ({ page, request }) => {
