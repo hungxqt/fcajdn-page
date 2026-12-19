@@ -1,4 +1,5 @@
 import { QRCodeSVG } from 'qrcode.react';
+import { QR } from '@/lib/theme/palette.generated';
 import type { BadgeItemView } from '@/types/api';
 
 function shortTicketTail(ticketId: string | null): string | null {
@@ -50,8 +51,8 @@ export function BadgeCard({
               value={badge.qr_payload}
               level="M"
               marginSize={1}
-              bgColor="#ffffff"
-              fgColor="#09090b"
+              bgColor={QR.background}
+              fgColor={QR.foreground}
               role="img"
               aria-label={`Check-in QR code for ${badge.display_name}`}
               className="badge-qr-svg"

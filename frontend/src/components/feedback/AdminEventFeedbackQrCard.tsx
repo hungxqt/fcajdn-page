@@ -37,7 +37,7 @@ export function AdminEventFeedbackQrCard({ eventId }: { eventId: string }) {
     <Card>
       <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold text-text-strong">Feedback QR</h2>
       <div className="ui-flex ui-flex-col ui-items-start ui-gap-6 sm:flex-row sm:items-center">
-        <div className="w-full max-w-fit self-center overflow-hidden rounded-md border border-solid border-border-hairline bg-surface-base">
+        <div className="theme-paper w-full max-w-fit self-center overflow-hidden rounded-md border border-solid border-border-hairline bg-surface-base">
           <EventQrCode ref={qrRef} link={link} size={176} />
         </div>
         <div className="min-w-0 ui-flex ui-flex-col ui-gap-3">

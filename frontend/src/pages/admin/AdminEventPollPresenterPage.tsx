@@ -184,7 +184,7 @@ export function AdminEventPollPresenterPage() {
 
   if (loading && !data) {
     return (
-      <div className="poll-presenter-root ui-items-center justify-center p-6">
+      <div className="theme-stage poll-presenter-root ui-items-center justify-center p-6">
         <LoadingState label="Preparing live polls projector…" />
       </div>
     );
@@ -192,7 +192,7 @@ export function AdminEventPollPresenterPage() {
 
   if (error && !data) {
     return (
-      <div className="poll-presenter-root ui-items-center justify-center gap-4 p-6">
+      <div className="theme-stage poll-presenter-root ui-items-center justify-center gap-4 p-6">
         <Alert tone="destructive">{error}</Alert>
         <Button asChild variant="outline">
           <Link to={exitHref}>Exit presentation</Link>
@@ -204,7 +204,7 @@ export function AdminEventPollPresenterPage() {
   const maxVotes = Math.max(activePoll?.total_voters ?? 0, 1);
 
   return (
-    <div className="poll-presenter-root" data-slot="poll-presenter-page">
+    <div className="theme-stage poll-presenter-root" data-slot="poll-presenter-page">
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {liveAnnouncement}
       </div>

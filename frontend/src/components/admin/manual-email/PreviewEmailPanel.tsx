@@ -210,7 +210,7 @@ export function PreviewEmailPanel({
                   <img
                     src={previewQrBlobUrl}
                     alt="Demonstration check-in QR preview"
-                    className="h-28 w-28 border border-border bg-white p-1"
+                    className="theme-paper h-28 w-28 border border-border bg-surface-base p-1"
                   />
                 ) : null}
                 <div className="flex flex-col gap-1 text-xs text-muted-foreground">

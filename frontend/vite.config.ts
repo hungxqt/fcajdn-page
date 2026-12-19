@@ -51,6 +51,8 @@ export default defineConfig(({ mode }) => {
   // Load repo-root settings, then allow frontend-specific VITE_* overrides.
   const env = { ...loadEnv(mode, '..', ''), ...loadEnv(mode, '.', '') };
   const publicImageUrl = resolvePublicImageUrl(env.VITE_PUBLIC_ORIGIN);
+  // Backend for the dev and preview proxies (preview.proxy defaults to server.proxy).
+  const apiTarget = env.VITE_DEV_PROXY_TARGET?.trim() || 'http://localhost:5150';
   return {
     plugins: [
       react(),
@@ -70,31 +72,39 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       allowedHosts: collectAllowedHosts(env),
+      // Vitest only: the token staleness test reads docs/UI_DESIGN/tokens.json (outside the
+      // frontend root). The dev server keeps Vite's default allow-list.
+      ...(mode === 'test' ? { fs: { allow: ['.', '../docs/UI_DESIGN'] } } : {}),
       proxy: {
         '/api/v1/events/stream': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
           timeout: 0,
           proxyTimeout: 0,
         },
         '/api': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/_ping': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/_health': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/robots.txt': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
           changeOrigin: true,
         },
         '/sitemap.xml': {
-          target: 'http://localhost:5150',
+          target: apiTarget,
+          changeOrigin: true,
+        },
+        // Rendered by the backend with settings.theme.ink_theme_enabled (src/controllers/theme_init.rs).
+        '/theme-init.js': {
+          target: apiTarget,
           changeOrigin: true,
         },
       },
@@ -112,6 +122,9 @@ export default defineConfig(({ mode }) => {
       setupFiles: ['./src/test/setup.ts'],
       maxWorkers: 4,
       testTimeout: 30_000,
+      // Token tests (src/styles/tokens) compare generated files as `?raw` text; without
+      // this Vitest returns CSS `?raw` imports as empty strings.
+      css: { include: [/\.css\?raw$/] },
     },
   };
 });

@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { AccountSecuritySettings } from '../../components/account/AccountSecuritySettings';
+import { AppearanceSettings } from '../../components/account/AppearanceSettings';
 import { EmailNotificationSettings } from '../../components/account/EmailNotificationSettings';
 import { ProfileSettings } from '../../components/account/ProfileSettings';
 import { focusAccountSection, isPasswordSectionFragment } from '../../components/account/accountFocus';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../hooks/useTheme';
 import { ACCOUNT_PATHS } from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
@@ -13,12 +15,15 @@ const accountTabs = [
   { path: ACCOUNT_PATHS.profile, label: 'Profile', Content: ProfileSettings },
   { path: ACCOUNT_PATHS.notifications, label: 'Email & notifications', Content: EmailNotificationSettings },
   { path: ACCOUNT_PATHS.security, label: 'Security', Content: AccountSecuritySettings },
+  { path: ACCOUNT_PATHS.appearance, label: 'Appearance', Content: AppearanceSettings },
 ];
 
 export function AccountPage() {
   const { user } = useAuth();
   const { pathname, hash, key: locationKey } = useLocation();
-  const tab = accountTabs.find((entry) => entry.path === pathname) ?? accountTabs[0];
+  const { inkEnabled } = useTheme();
+  const tabs = accountTabs.filter((entry) => inkEnabled || entry.path !== ACCOUNT_PATHS.appearance);
+  const tab = tabs.find((entry) => entry.path === pathname) ?? tabs[0];
   const headingRef = useRef<HTMLHeadingElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const userId = user?.id;
@@ -43,7 +48,7 @@ export function AccountPage() {
       navigation={
         <nav className="account-nav" aria-label="Account settings">
           <ul className="account-nav-list">
-            {accountTabs.map(({ path, label }) => (
+            {tabs.map(({ path, label }) => (
               <li key={path}>
                 <Link className="account-nav-link" to={path} aria-current={tab.path === path ? 'page' : undefined}>
                   {label}

@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 
 export function CfpBand({ event }: { event: EventSummaryView }) {
   return (
-    <aside className="grid ui-gap-4 rounded-md bg-surface-inverse p-5 text-text-inverse md:grid-cols-8 md:p-7">
+    <aside className="theme-stage stage-edge grid ui-gap-4 rounded-md bg-surface-inverse p-5 text-text-inverse md:grid-cols-8 md:p-7">
       <div className="md:col-span-5">
         <p className="ui-m-0 ui-mb-2 ui-flex ui-items-center ui-gap-2 text-xs font-medium uppercase tracking-heading text-text-inverse" data-slot="cfp-label">
           <Mic2 className="size-ext-16 shrink-0" aria-hidden="true" /> CFP open

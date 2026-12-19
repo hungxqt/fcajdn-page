@@ -75,7 +75,7 @@ export function HeroVideoSection() {
   };
 
   return (
-    <section className="hero-video-section" aria-labelledby="hero-title" data-slot="hero-video-section">
+    <section className="theme-stage hero-video-section" aria-labelledby="hero-title" data-slot="hero-video-section">
       <picture className="hero-media hero-poster">
         <source media={MOBILE_QUERY} srcSet="/media/hero-poster-mobile.jpg" />
         <img src="/media/hero-poster.jpg" alt="" aria-hidden="true" />

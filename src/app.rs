@@ -114,6 +114,7 @@ impl Hooks for App {
         AppRoutes::with_default_routes() // controller routes below
             .add_route(controllers::metrics::routes())
             .add_route(controllers::seo::routes())
+            .add_route(controllers::theme_init::routes())
             .add_route(controllers::announcements::admin_routes())
             .add_route(controllers::announcements::event_routes())
             .add_route(controllers::speakers::routes())

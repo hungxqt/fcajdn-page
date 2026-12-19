@@ -1,6 +1,8 @@
 /*
- * Tailwind v4 theme generated from docs/UI_DESIGN/tokens.json with:
- * ui tokens compile docs/UI_DESIGN/tokens.json --target tailwind
+ * Tailwind v4 theme built from docs/UI_DESIGN/tokens.json. The color and shadow
+ * lines between the theme-tokens markers are generated (Light values) by
+ * `npm run tokens` (frontend/scripts/build-tokens.ts); edit tokens.json, not them.
+ * Per-theme values live in themes.generated.css.
  *
  * Preflight is intentionally omitted during the legacy migration. Existing
  * unlayered styles load after this file and keep their current precedence.
@@ -12,6 +14,7 @@
 @import "tw-animate-css";
 
 @theme {
+  /* @generated theme-tokens:start */
   --color-surface-base: #ffffff;
   --color-surface-muted: #f5f5f5;
   --color-surface-hover: #ebebeb;
@@ -32,6 +35,7 @@
   --color-status-error-text: #c10007;
   --color-status-error-hover: #9f0712;
   --color-status-error-surface: #fef2f2;
+  --color-status-error-border: #fecaca;
   --color-status-success-text: #008236;
   --color-status-success-surface: #f0fdf4;
   --color-status-success-border: #b9f8cf;
@@ -63,6 +67,16 @@
   --color-glass-dark-fallback: #0a0a0a;
   --color-glass-dark-border: rgba(255, 255, 255, 0.12);
   --color-glass-dark-text: #ffffff;
+  --color-chart-series-2: #0f766e;
+  --color-paper-qr-foreground: #000000;
+  --color-paper-qr-background: #ffffff;
+  --shadow-ring: inset 0 0 0 1px #d4d4d4;
+  --shadow-ring-error: inset 0 0 0 1px #fb2c36;
+  --shadow-focus: 0 0 0 2px #000000;
+  --shadow-focus-inverse: 0 0 0 2px #ffffff;
+  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.12);
+  /* @generated theme-tokens:end */
   --font-family: Geist;
   --typography-display-xl-font-family: Geist;
   --typography-display-xl-font-size: 72px;
@@ -127,12 +141,6 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 9999px;
-  --shadow-ring: inset 0 0 0 1px #d4d4d4;
-  --shadow-ring-error: inset 0 0 0 1px #fb2c36;
-  --shadow-focus: 0 0 0 2px #000000;
-  --shadow-focus-inverse: 0 0 0 2px #ffffff;
-  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0, 0, 0, 0.06);
-  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.12);
   --motion-instant: 150ms;
   --blur-sm: 4px;
   --blur-md: 8px;
@@ -180,8 +188,22 @@
   --duration-instant: var(--motion-instant);
 }
 
-:root {
-  /* shadcn semantic aliases; values remain owned by the FCAJ token set. */
+/* Shadow utilities read the per-theme --shadow-* variables instead of inlined Light literals.
+   `reference` emits no CSS here: the values live in themes.generated.css. */
+@theme inline reference {
+  /* @generated theme-shadow-refs:start */
+  --shadow-ring: var(--shadow-ring);
+  --shadow-ring-error: var(--shadow-ring-error);
+  --shadow-focus: var(--shadow-focus);
+  --shadow-focus-inverse: var(--shadow-focus-inverse);
+  --shadow-card: var(--shadow-card);
+  --shadow-overlay: var(--shadow-overlay);
+  /* @generated theme-shadow-refs:end */
+}
+
+:root, .theme-paper, .theme-stage {
+  /* shadcn semantic aliases; values remain owned by the FCAJ token set.
+     Redeclared on the paper and stage scopes so they resolve to Light there. */
   --background: var(--color-surface-base);
   --foreground: var(--color-text-default);
   --card: var(--color-surface-base);
@@ -1031,6 +1053,21 @@ dialog::backdrop {
   color: var(--color-glass-dark-text);
 }
 
+/* Stages keep their black surface in Ink (theme-stage); inline stage cards such as the CFP band
+   gain a hairline edge there so they stay defined against the Ink canvas. */
+:root[data-theme='ink'] .stage-edge {
+  box-shadow: 0 0 0 1px var(--color-glass-dark-border);
+}
+
+/* Ink: placeholders without their own color fall back to the subtle text token. The browser default
+   (#757575) is 4.0:1 on the Ink canvas. Base layer, so placeholder utilities and component rules win;
+   paper and stage scopes keep the Light default. */
+@layer base {
+  :root[data-theme='ink'] :not(:is(.theme-paper, .theme-stage) *)::placeholder {
+    color: var(--color-text-subtle);
+  }
+}
+
 .home-dark-band-inner {
   box-sizing: border-box;
   max-inline-size: var(--layout-container-max);
@@ -1441,6 +1478,14 @@ html {
 .shell-brand-logo {
   block-size: var(--layout-logo-height-mobile);
   inline-size: auto;
+}
+
+/* The lockup SVG is black on transparent and loads through <img>, so currentColor cannot reach it:
+   Ink inverts it to white on screen. Print is always Light, so the printed logo stays black. */
+@media not print {
+  :root[data-theme='ink'] [data-slot='brand-logo'] img {
+    filter: invert(1);
+  }
 }
 
 .shell-skip-link {

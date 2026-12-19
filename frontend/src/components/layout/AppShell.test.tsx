@@ -6,6 +6,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { StickyRegisterBar } from '@/components/events/StickyRegisterBar';
 import { AuthProvider } from '@/context/AuthContext';
 import { clearCsrfToken, setCsrfToken } from '@/lib/csrf';
+import { resetThemeStoreForTests } from '@/lib/theme/themeStore';
 import { AppShell } from './AppShell';
 
 function renderShell(pathname = '/events', content: ReactNode = <button type="button">Content</button>) {
@@ -314,5 +315,113 @@ describe('Phase 3 application shell', () => {
       'href',
       '/terms',
     );
+  });
+});
+
+describe('theme controls in the shell', () => {
+  const root = document.documentElement;
+
+  function mockSignedIn() {
+    setCsrfToken('csrf-theme');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/bootstrap' || url === '/api/v1/auth/csrf') {
+        return new Response('{}', { status: 404 });
+      }
+      return Response.json({
+        id: 'user-theme', email: 'theme@example.com', name: 'Theme Member', role: 'user', status: 'active',
+        email_verified: true, created_at: '2026-11-01T00:00:00Z', avatar: null,
+      });
+    });
+  }
+
+  beforeEach(() => {
+    clearCsrfToken();
+    vi.restoreAllMocks();
+    resetThemeStoreForTests();
+    window.localStorage.clear();
+    root.setAttribute('data-ink-theme', 'enabled');
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearCsrfToken();
+    resetThemeStoreForTests();
+    root.removeAttribute('data-ink-theme');
+    root.removeAttribute('data-theme');
+    window.localStorage.clear();
+  });
+
+  it('offers the theme in the account menu, the Site menu sheet and the lg quick toggle when signed in', async () => {
+    mockSignedIn();
+    const user = userEvent.setup();
+    renderShell('/events');
+
+    const toggle = await screen.findByRole('button', { name: 'Ink theme' });
+    expect(toggle).toHaveClass('hidden', 'lg:inline-flex');
+    const bell = screen.getByRole('button', { name: /notification/i });
+    expect(toggle.compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Open account menu' }));
+    const menu = await screen.findByRole('menu');
+    const group = within(menu).getByRole('group', { name: 'Theme' });
+    expect(within(group).getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(['System', 'Light', 'Ink']);
+    expect(within(group).getByRole('menuitemradio', { name: 'System' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(menu).getAllByRole('separator')).toHaveLength(3);
+
+    await user.click(within(group).getByRole('menuitemradio', { name: 'Ink' }));
+    // The menu stays open, so the ink visibly spreads from the chosen item.
+    expect(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: 'Ink' })).toHaveAttribute('aria-checked', 'true');
+    expect(root.getAttribute('data-theme')).toBe('ink');
+    expect(window.localStorage.getItem('fcaj:theme')).toBe('ink');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: 'Site menu' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Site menu' });
+    const selector = within(dialog).getByRole('radiogroup', { name: 'Theme' });
+    expect(within(selector).getByRole('radio', { name: 'Ink' })).toHaveAttribute('aria-checked', 'true');
+    const signOut = within(dialog).getByRole('button', { name: 'Sign out' });
+    expect(selector.compareDocumentPosition(signOut) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('gives guests the quick toggle and the Site menu selector', async () => {
+    const user = userEvent.setup();
+    renderShell('/events');
+    const toggle = screen.getByRole('button', { name: 'Ink theme' });
+    expect(toggle).toHaveClass('hidden', 'lg:inline-flex');
+    const signIn = screen.getAllByRole('link', { name: 'Sign in' })[0];
+    expect(toggle.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Site menu' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Site menu' });
+    const selector = within(dialog).getByRole('radiogroup', { name: 'Theme' });
+    const sheetSignIn = within(dialog).getByRole('link', { name: 'Sign in' });
+    expect(selector.compareDocumentPosition(sheetSignIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(within(selector).getByRole('radio', { name: 'Light' }));
+    expect(window.localStorage.getItem('fcaj:theme')).toBe('light');
+    expect(screen.getByRole('dialog', { name: 'Site menu' })).toBeInTheDocument();
+  });
+
+  it.each([['disabled'], [null]])('hides every theme control when data-ink-theme is %s', async (flag) => {
+    if (flag) root.setAttribute('data-ink-theme', flag);
+    else root.removeAttribute('data-ink-theme');
+    window.localStorage.setItem('fcaj:theme', 'ink');
+    mockSignedIn();
+    const user = userEvent.setup();
+    renderShell('/events');
+
+    await user.click(await screen.findByRole('button', { name: 'Open account menu' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryAllByRole('menuitemradio')).toHaveLength(0);
+    expect(within(menu).getAllByRole('separator')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Ink theme' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'Site menu' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Site menu' });
+    expect(within(dialog).queryByRole('radiogroup')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('fcaj:theme')).toBe('ink');
   });
 });

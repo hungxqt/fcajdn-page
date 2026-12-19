@@ -58,6 +58,7 @@ pub mod announcements;
 pub mod seo;
 pub mod speakers;
 pub mod sponsors;
+pub mod theme_init;
 pub mod user_notifications;
 pub mod venue_maps;
 pub mod webhooks;

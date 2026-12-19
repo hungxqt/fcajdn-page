@@ -497,7 +497,7 @@ export function QrScannerPanel({
         </div>
       ) : null}
 
-      <div className={(captureActive || showResume) ? 'relative mx-auto aspect-video w-full max-w-modal overflow-hidden rounded-md border border-solid border-border-focus bg-surface-inverse sm:aspect-square' : 'hidden'}>
+      <div className={(captureActive || showResume) ? 'theme-stage relative mx-auto aspect-video w-full max-w-modal overflow-hidden rounded-md border border-solid border-border-focus bg-surface-inverse sm:aspect-square' : 'theme-stage hidden'}>
         <video
           ref={videoRef}
           className={showResume ? 'hidden' : 'block size-full object-cover'}

@@ -21,5 +21,11 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
     },
+    {
+      // The theme-relevant specs again with a dark OS: the default System preference resolves to Ink.
+      name: 'chromium-ink',
+      use: { ...devices['Desktop Chrome'], colorScheme: 'dark' },
+      testMatch: /(csp-and-routes|mobile-viewport|share-cards|live-polls|lucky-draw|kiosk-and-badges|feedback-qr\.mock)\.spec\.ts/,
+    },
   ],
 });

@@ -12,6 +12,7 @@ mod participation;
 mod production_guard;
 mod realtime;
 mod storage_assets;
+mod theme;
 
 use std::sync::Arc;
 
@@ -71,6 +72,7 @@ pub use storage_assets::{
     SPONSOR_LOGO_MIN_DIMENSION_FLOOR, SPONSOR_LOGO_OBJECT_PREFIX,
     SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP,
 };
+pub use theme::ThemeSettings;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppSettings {
@@ -126,6 +128,8 @@ pub struct AppSettings {
     pub community_impact: CommunityImpactSettings,
     #[serde(default)]
     pub realtime: RealtimeSettings,
+    #[serde(default)]
+    pub theme: ThemeSettings,
 }
 
 const fn default_calendar_cache_ttl_seconds() -> u64 {

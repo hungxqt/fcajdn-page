@@ -18,7 +18,7 @@ const figures: Array<{ value: string; label: string }> = [
 /** Full-bleed black band: what the community does, then FCAJ national figures. */
 export function WhatWeDoSection() {
   return (
-    <section aria-labelledby="what-we-do-title" className="home-dark-band" data-slot="what-we-do">
+    <section aria-labelledby="what-we-do-title" className="theme-stage home-dark-band" data-slot="what-we-do">
       <div className="home-dark-band-inner ui-flex ui-flex-col ui-gap-6">
         <div className="grid grid-cols-1 ui-gap-4 lg:grid-cols-12">
           <div className="ui-flex ui-flex-col ui-gap-3 lg:col-span-7">

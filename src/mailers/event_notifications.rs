@@ -2327,6 +2327,7 @@ mod tests {
             chatops: Default::default(),
             community_impact: Default::default(),
             realtime: Default::default(),
+            theme: Default::default(),
         }
     }
 

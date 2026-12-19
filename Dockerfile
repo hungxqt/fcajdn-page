@@ -45,6 +45,8 @@ COPY migration migration
 COPY src src
 # src/controllers/brand.rs embeds frontend/public/brand/aws-bimi.svg via include_str! at compile time.
 COPY frontend/public/brand/aws-bimi.svg frontend/public/brand/aws-bimi.svg
+# src/controllers/theme_init.rs embeds the pre-render theme script the same way.
+COPY frontend/src/theme/theme-init.js frontend/src/theme/theme-init.js
 ARG BUILD_SHA=dev
 ENV BUILD_SHA=${BUILD_SHA}
 RUN if [ -z "${CARGO_BUILD_JOBS}" ]; then unset CARGO_BUILD_JOBS; fi \
