@@ -53,7 +53,7 @@ function FeedbackPresenter({ eventId, isAdmin }: { eventId: string; isAdmin: boo
   }, [encodedEventId, isAdmin, attempt]);
 
   return (
-    <div className="poll-presenter-root feedback-presenter-root" data-slot="feedback-presenter-page">
+    <div className="theme-stage poll-presenter-root feedback-presenter-root" data-slot="feedback-presenter-page">
       <header className="poll-presenter-header">
         <Button asChild variant="outline" className="ui-touch-target">
           <Link to={exitHref}>Exit</Link>
