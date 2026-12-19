@@ -959,7 +959,7 @@ async fn admin_mfa_policy_require_admin_gate_and_v52_last_mfa_admin_protection()
 
 /// Enable TOTP for `user` through the API; returns the reloaded user, the secret, the recovery
 /// codes and the step the enrollment used (sign-ins use later steps).
-async fn totp_user(
+pub(crate) async fn totp_user(
     request: &TestServer,
     ctx: &AppContext,
     user: users::Model,
@@ -971,7 +971,7 @@ async fn totp_user(
 }
 
 /// Step 1 of a password + TOTP sign-in from `browser`; returns the MFA challenge.
-async fn password_step(
+pub(crate) async fn password_step(
     browser: &mut Browser,
     request: &TestServer,
     email: &str,
@@ -990,7 +990,7 @@ async fn password_step(
 }
 
 /// Step 2 with a TOTP code, or a recovery code when `code` has a dash.
-async fn mfa_step(
+pub(crate) async fn mfa_step(
     browser: &mut Browser,
     request: &TestServer,
     challenge: &str,

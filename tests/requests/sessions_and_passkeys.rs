@@ -464,7 +464,7 @@ const PASSKEY_OPTIONS: &str = "/api/v1/auth/passkeys/login/options";
 const PASSKEY_FINISH: &str = "/api/v1/auth/passkeys/login/finish";
 
 /// An ES256 passkey stored for a user; assertions are signed here, with or without the UV flag.
-struct TestPasskey {
+pub(crate) struct TestPasskey {
     keypair: EcdsaKeyPair,
     cred_id: Vec<u8>,
     user_handle: String,
@@ -472,7 +472,7 @@ struct TestPasskey {
 }
 
 impl TestPasskey {
-    async fn insert(ctx: &AppContext, user: &users::Model, tag: &str) -> Self {
+    pub(crate) async fn insert(ctx: &AppContext, user: &users::Model, tag: &str) -> Self {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
         let keypair =
@@ -569,7 +569,7 @@ async fn passkey_finish(
 }
 
 /// Discoverable options, then an assertion of `passkey` (with UV when `uv`).
-async fn passkey_sign_in(
+pub(crate) async fn passkey_sign_in(
     browser: &mut Browser,
     server: &TestServer,
     passkey: &mut TestPasskey,

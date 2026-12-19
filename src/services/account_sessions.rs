@@ -19,8 +19,8 @@ use axum::{
 use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::{app::AppContext, controller::middleware::remote_ip::RemoteIP};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, PaginatorTrait,
-    QueryFilter, QuerySelect, Statement,
+    sea_query::LockType, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement,
 };
 use uuid::Uuid;
 
@@ -465,6 +465,33 @@ pub async fn is_privileged<C: ConnectionTrait>(db: &C, user: &User) -> Result<bo
 // ---------------------------------------------------------------------------------------------
 // Lock helpers
 // ---------------------------------------------------------------------------------------------
+
+/// Lock `FOR KEY SHARE`, ascending id, the `users` rows that rows this transaction inserts will
+/// reference: audit actor and target, member user. Their foreign key checks would otherwise take
+/// these locks last, after the group lock, and deadlock with a self-rotating flow or Logout All
+/// Devices of the same user, which holds its row `FOR UPDATE` and then waits for the group. ADR
+/// 3.8 puts `users` rows first.
+///
+/// # Errors
+/// Database errors.
+pub async fn lock_referenced_users_in_tx(
+    tx: &DatabaseTransaction,
+    user_ids: &[i64],
+) -> Result<(), AppError> {
+    let mut ids = user_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    user_entity::Entity::find()
+        .filter(user_entity::Column::Id.is_in(ids))
+        .order_by_asc(user_entity::Column::Id)
+        .lock(LockType::KeyShare)
+        .all(tx)
+        .await?;
+    Ok(())
+}
 
 /// Lock a group `FOR UPDATE` and return it only while it is live and the presented token still
 /// matches (INV-6 re-check).
@@ -1318,6 +1345,10 @@ pub async fn place_new_session_in_tx(
         device_label,
         attempt_hash,
     };
+    // The audit rows (actor) and an adopted member row reference the presented session's user.
+    if let Some(s) = placement.session.filter(|s| s.user_id != user.id) {
+        lock_referenced_users_in_tx(tx, &[s.user_id]).await?;
+    }
     if placement.flag.is_none() {
         return place_plain(tx, ctx, placement, user, &issue).await;
     }
@@ -1891,12 +1922,22 @@ async fn switch_in_tx(
     departing: Option<&(Session, User)>,
     audit: &AuditContext,
 ) -> Result<SwitchDone, AppError> {
-    // Step 7: users(target) FOR SHARE, flag FOR SHARE, group FOR UPDATE, member rows.
+    // Step 7: users(target) FOR SHARE and the departing user (audit actor, adopted member)
+    // FOR KEY SHARE in ascending id, flag FOR SHARE, group FOR UPDATE, member rows.
+    let departing_user = departing
+        .map(|(d, _)| d.user_id)
+        .filter(|id| *id != target.user_id);
+    if let Some(id) = departing_user.filter(|id| *id < target.user_id) {
+        lock_referenced_users_in_tx(tx, &[id]).await?;
+    }
     let target_user = user_entity::Entity::find_by_id(target.user_id)
         .lock_shared()
         .one(tx)
         .await?
         .ok_or(AppError::AccountGroupChanged)?;
+    if let Some(id) = departing_user.filter(|id| *id > target.user_id) {
+        lock_referenced_users_in_tx(tx, &[id]).await?;
+    }
     if !flags::is_enabled_for_share_in_tx(tx, FLAG_KEY).await? {
         return Err(AppError::MultiAccountDisabled);
     }
@@ -2181,6 +2222,12 @@ pub async fn remove(
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let result = async {
+        let referenced: Vec<i64> = session
+            .map(|s| s.user_id)
+            .into_iter()
+            .chain([target.user_id])
+            .collect();
+        lock_referenced_users_in_tx(&tx, &referenced).await?;
         if !flags::is_enabled_for_share_in_tx(&tx, FLAG_KEY).await? {
             return Err(AppError::MultiAccountDisabled);
         }
@@ -2292,6 +2339,7 @@ pub async fn logout_current(
     let group_hash = presented_hash(&presented);
 
     let tx = begin_locking_tx(&ctx.db).await?;
+    lock_referenced_users_in_tx(&tx, &[session.user_id]).await?;
     let enabled = flags::is_enabled_for_share_in_tx(&tx, FLAG_KEY).await?;
     let membership =
         lock_membership_of_session_in_tx(&tx, session.id, if enabled { None } else { group_hash })
@@ -2415,6 +2463,9 @@ pub async fn logout_all_accounts(
     }
 
     let tx = begin_locking_tx(&ctx.db).await?;
+    if let Some(s) = session {
+        lock_referenced_users_in_tx(&tx, &[s.user_id]).await?;
+    }
     let verified = match status.valid_group() {
         Some(group) => lock_verified_group(&tx, group.id, presented_hash(&presented)).await?,
         None => None,
@@ -2576,6 +2627,7 @@ pub async fn regroup(
     let presented = cookies::read_group_cookie(headers, &settings.auth_session);
 
     let tx = begin_locking_tx(&ctx.db).await?;
+    lock_referenced_users_in_tx(&tx, &[session.user_id]).await?;
     if !flags::is_enabled_for_share_in_tx(&tx, FLAG_KEY).await? {
         denied(OP, "multi_account_disabled");
         return Err(AppError::MultiAccountDisabled);

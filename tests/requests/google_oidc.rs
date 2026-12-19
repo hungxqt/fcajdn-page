@@ -41,8 +41,8 @@ use crate::support::{
     TestRequestSessionExt, TEST_ORIGIN, TEST_PASSWORD,
 };
 
-const TEST_CLIENT_ID: &str = "test-google-client-id";
-const TEST_CLIENT_SECRET: &str = "test-only-google-oauth-client-secret-01234";
+pub(crate) const TEST_CLIENT_ID: &str = "test-google-client-id";
+pub(crate) const TEST_CLIENT_SECRET: &str = "test-only-google-oauth-client-secret-01234";
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
@@ -86,7 +86,7 @@ async fn db_unix_step(ctx: &AppContext) -> i64 {
     ts.div_euclid(TOTP_PERIOD_SECONDS)
 }
 
-fn enable_google_oauth(ctx: &AppContext, oidc: &MockOidcServer) {
+pub(crate) fn enable_google_oauth(ctx: &AppContext, oidc: &MockOidcServer) {
     let mut custom = (*AppSettings::get(ctx).expect("settings")).clone();
     custom.google_oauth.enabled = true;
     custom.google_oauth.allow_insecure_http_endpoints = true;
@@ -1686,7 +1686,7 @@ async fn ux5_google_preserves_safe_destination_and_rechecks_the_stored_path() {
 
 /// A verified local account (an admin when `admin`) with Google identity `sub` linked at the
 /// mock issuer.
-async fn google_user(
+pub(crate) async fn google_user(
     ctx: &AppContext,
     oidc: &MockOidcServer,
     email: &str,

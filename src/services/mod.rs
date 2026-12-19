@@ -45,6 +45,7 @@ pub mod moderation;
 pub mod name_badges;
 pub mod networking_directory;
 pub mod notification_preferences;
+pub mod offline_check_ins;
 pub mod oidc;
 pub mod ops;
 pub mod outbox;

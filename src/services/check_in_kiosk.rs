@@ -389,7 +389,9 @@ pub async fn lock_kiosk_session(
 
     let tx = begin_locking_tx(db).await?;
     // INV-8: a kiosk-locked session is never grouped. The session's group and member row are
-    // locked before the session (ADR-multi-account 3.8).
+    // locked before the session (ADR-multi-account 3.8), after the users row the audit row below
+    // references.
+    account_sessions::lock_referenced_users_in_tx(&tx, &[ctx.actor.id]).await?;
     let was_member = account_sessions::refuse_grouped_kiosk_lock_in_tx(&tx, session_id).await?;
     let session = user_sessions::Entity::find_by_id(session_id)
         .lock_exclusive()

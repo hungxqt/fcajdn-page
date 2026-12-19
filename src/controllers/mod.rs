@@ -63,3 +63,5 @@ pub mod venue_maps;
 pub mod webhooks;
 
 pub mod accounts;
+
+pub mod offline_check_ins;

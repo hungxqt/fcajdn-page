@@ -202,6 +202,22 @@ impl Model {
             > 0)
     }
 
+    /// Returns `true` when `user_id` has, or had, a staff assignment for event `event_id`, in any
+    /// status: a revoked staff member still owns the offline check-ins they recorded for it
+    /// (ADR-multi-account 3.10.5, revision 4 A6).
+    pub async fn has_any_assignment_for_event<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> Result<bool, AppError> {
+        Ok(Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .count(db)
+            .await?
+            > 0)
+    }
+
     /// Returns `true` when `user_id` currently holds at least one active, non-draft staff
     /// assignment satisfying `min_role` on an active, email-verified user account.
     pub async fn has_any_active_eligible_role<C: ConnectionTrait>(
