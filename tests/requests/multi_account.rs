@@ -2577,6 +2577,76 @@ async fn ma_t10_05_ma_t15_06_locked_member_needs_a_new_sign_in() {
     .await;
 }
 
+/// MA-T10-06: with `require_mfa_for_admins` on, an admin without MFA who joins the group by Add
+/// Account, and again by re-authentication after a switch away, gets a session as any sign-in
+/// does, but `RequireAdmin` still answers 403 `admin_mfa_enrollment_required` on the admin
+/// endpoints; the group changes nothing about the policy, and enrolling lifts the block.
+#[tokio::test]
+#[serial]
+async fn ma_t10_06_admin_without_mfa_stays_blocked_after_add_and_reauth() {
+    request::<App, _, _>(|server, ctx| async move {
+        enable_multi_account(&ctx).await;
+        execute(
+            &ctx,
+            "INSERT INTO email_ownership_policies \
+             (id, require_email_ownership_for_password_reset, \
+              require_email_ownership_for_event_emails, require_mfa_for_admins) \
+             VALUES (1, true, true, true) \
+             ON CONFLICT (id) DO UPDATE SET require_mfa_for_admins = true",
+            vec![],
+        )
+        .await;
+        let u = make_users(&ctx, "ma-t10-06", 1).await;
+        let admin = create_admin(&ctx, "ma-t10-06-admin@example.test").await;
+        assert!(admin.mfa_enabled_at.is_none());
+        let mut browser = Browser::default();
+        assert_ok(&browser.login(&server, &u[0].email, None, None).await);
+        assert_ok(&browser.add_account(&server, &admin.email).await);
+        for path in ["/api/v1/admin/users", "/api/v1/admin/events"] {
+            assert_error(
+                &browser.get(&server, path).await,
+                403,
+                "admin_mfa_enrollment_required",
+            );
+        }
+        assert_eq!(
+            me_status(&server, browser.session.as_deref().unwrap()).await,
+            200
+        );
+
+        let (_, list) = browser.list(&server).await;
+        let admin_id = account_id(&list, &admin);
+        assert_ok(&browser.switch_to(&server, account_id(&list, &u[0])).await);
+        assert_error(
+            &browser.switch_to(&server, admin_id).await,
+            403,
+            "account_reauth_required",
+        );
+        assert_ok(
+            &browser
+                .login(&server, &admin.email, Some("add_account"), Some(admin_id))
+                .await,
+        );
+        let reauthenticated = session_of(&ctx, browser.session.as_deref().unwrap()).await;
+        assert_eq!(reauthenticated.user_id, admin.id);
+        assert_error(
+            &browser.get(&server, "/api/v1/admin/users").await,
+            403,
+            "admin_mfa_enrollment_required",
+        );
+
+        execute(
+            &ctx,
+            "UPDATE users SET mfa_enabled_at = now() WHERE id = $1",
+            vec![admin.id.into()],
+        )
+        .await;
+        let resp = browser.get(&server, "/api/v1/admin/users").await;
+        assert_eq!(resp.status_code(), 200, "{}", resp.text());
+    })
+    .await;
+}
+
 // ---------------------------------------------------------------------------------------------
 // T11 Leakage through logs, caches or storage
 // ---------------------------------------------------------------------------------------------
