@@ -167,6 +167,11 @@
   color: var(--color-text-inverse);
 }
 
+.poll-presenter-root :is(a, button):focus-visible {
+  outline: 2px solid var(--color-text-inverse);
+  outline-offset: 2px;
+}
+
 .poll-presenter-header {
   display: flex;
   flex-wrap: wrap;
@@ -285,4 +290,41 @@
   .poll-presenter-progress::-webkit-progress-value {
     transition: none;
   }
+}
+
+.feedback-presenter-root {
+  min-height: 100dvh;
+}
+
+.feedback-presenter-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(var(--spacing-2), 2.5dvh, var(--spacing-7));
+  min-width: 0;
+  padding: clamp(var(--spacing-4), 3dvh, var(--spacing-7)) var(--spacing-6);
+  text-align: center;
+}
+
+.feedback-presenter-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-width: 42ch;
+  margin: 0 auto;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--color-text-inverse);
+  font-size: clamp(1.25rem, min(4.2vw, 5dvh), 2.5rem);
+  font-weight: 600;
+  line-height: 1.15;
+}
+
+.feedback-presenter-qr {
+  width: min(100%, 55dvh, 32rem);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-base);
 }

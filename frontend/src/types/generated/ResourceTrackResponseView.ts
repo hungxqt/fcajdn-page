@@ -2,6 +2,6 @@
 import type { ResourceSourceKind } from "./ResourceSourceKind";
 
 /**
- * Response of `POST /api/v1/resources/{source_kind}/{target_pid}/track`.
+ * Response of `POST /api/v1/resources/{source_kind}/{target_pid}/open`.
  */
 export type ResourceTrackResponseView = { source_kind: ResourceSourceKind, id: string, access_count: number, };

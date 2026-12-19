@@ -233,6 +233,7 @@ describe('AdminAnalyticsPage', () => {
       expect(screen.getByText('Speakers & CFP pipeline')).toBeTruthy();
     });
 
+    expect(screen.getByRole('link', { name: 'Compare events' })).toHaveAttribute('href', '/admin/analytics/compare');
     expect(screen.getByText('Volunteers & operational friction')).toBeTruthy();
     expect(screen.getByText('Resources & library health')).toBeTruthy();
     expect(screen.getByText('Topic bank & live engagement')).toBeTruthy();

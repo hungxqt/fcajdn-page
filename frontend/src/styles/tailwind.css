@@ -839,7 +839,8 @@ dialog::backdrop {
 [data-slot='after-this-event'] [id] {
   scroll-margin-top: calc(var(--layout-header-height) + var(--spacing-4));
 }
-/* Admin capacity bar on the event page: ink fill for confirmed attendees on a muted track. */
+/* Spots remaining bar on the event page: ink fill for the share of the capacity taken on a muted
+   track, for every viewer. */
 .capacity-meter-bar {
   display: block;
   inline-size: 100%;
@@ -865,6 +866,11 @@ dialog::backdrop {
 .capacity-meter-bar::-moz-progress-bar {
   border-radius: var(--radius-lg);
   background-color: currentColor;
+}
+
+/* Nearly full: the bar takes the seat-availability warning colour (DESIGN.md status tokens). */
+[data-slot='spots-remaining'][data-state='nearly-full'] .capacity-meter-bar {
+  color: var(--color-status-warning-text);
 }
 
 /* Event detail: one column below 1024px with the sidebar right after the header; two columns

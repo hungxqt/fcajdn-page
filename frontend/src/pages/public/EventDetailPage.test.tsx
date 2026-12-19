@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { APPLICATION_REVIEW_NOTICE } from '../../components/events/attendeeApplicationCopy';
 import { AuthProvider } from '../../context/AuthContext';
 import * as calendarIcs from '../../lib/calendarIcs';
@@ -730,7 +730,7 @@ describe('EventDetailPage characterization suite', () => {
         location: { type: 'in_person', venue_name: 'Hall A', venue_address: '1 Bach Dang, Da Nang', online_url: null },
         capacity: 120,
         registered_count: null,
-        seats_remaining: null,
+        seats_remaining: 75,
         viewer: null,
       }),
     });
@@ -745,10 +745,10 @@ describe('EventDetailPage characterization suite', () => {
     expect(aside.getByText('1 Bach Dang, Da Nang')).toBeInTheDocument();
     expect(aside.getByRole('link', { name: /View Hall A on map/ })).toHaveAttribute('target', '_blank');
     expect(aside.getByRole('button', { name: 'Copy address' })).toBeInTheDocument();
-    expect(aside.getByText('Event capacity')).toBeInTheDocument();
-    expect(aside.getByText('120')).toBeInTheDocument();
-    expect(aside.queryByText(/Target capacity|Spots remaining|Confirmed attendees/)).toBeNull();
-    expect(aside.queryByRole('progressbar')).toBeNull();
+    // Spots remaining with a bar of the share taken; no capacity, confirmed count or percentage.
+    expect(aside.getByText('Spots remaining').nextElementSibling).toHaveTextContent('75');
+    expect(aside.getByRole('progressbar', { name: 'Spots taken' })).toHaveAttribute('value', '45');
+    expect(aside.queryByText(/Event capacity|Target capacity|Confirmed attendees|%/)).toBeNull();
 
     // One filled action, the speaker proposal as an outline action, the calendar as a quiet one.
     const register = aside.getByRole('link', { name: 'Apply to attend' });
@@ -822,7 +822,7 @@ describe('EventDetailPage characterization suite', () => {
     await waitFor(() => expect(screen.queryByRole('heading', { name: /Live Q&A/ })).toBeNull());
   });
 
-  it('shows admins the confirmed attendees and spots remaining from the admin numbers', async () => {
+  it('shows admins the capacity and confirmed attendees above the shared spots remaining row', async () => {
     mockApi({
       user: makeUser({ role: 'admin' }),
       eventFor: () => makeEvent({
@@ -841,8 +841,10 @@ describe('EventDetailPage characterization suite', () => {
     const aside = within(await screen.findByRole('complementary', { name: 'Event registration' }));
     const capacity = aside.getByText('Confirmed attendees').closest('dl')!;
     expect(within(capacity).getByText('80')).toBeInTheDocument();
-    expect(within(capacity).getByText('Spots remaining').nextElementSibling).toHaveTextContent('40');
-    expect(aside.getByRole('progressbar', { name: '80 of 120 spots confirmed' })).toBeInTheDocument();
+    expect(within(capacity).getByText('120')).toBeInTheDocument();
+    // The same spots remaining row and bar as everyone else.
+    expect(aside.getByText('Spots remaining').nextElementSibling).toHaveTextContent('40');
+    expect(aside.getByRole('progressbar', { name: 'Spots taken' })).toHaveAttribute('aria-valuetext', '80 of 120');
     expect(screen.getByRole('link', { name: 'Manage event' })).toHaveAttribute('href', '/admin/events/ev-1');
   });
 
@@ -869,5 +871,121 @@ describe('EventDetailPage characterization suite', () => {
     expect(aside.getByRole('button', { name: /Update your calendar/ })).toBeInTheDocument();
     expect(screen.queryByText(/announced soon/)).toBeNull();
     expect(screen.queryByRole('region', { name: 'Participation actions' })).not.toBeInTheDocument();
+  });
+});
+
+describe('event feedback QR destination', () => {
+  const scrollIntoView = vi.fn();
+  const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  const programList = { data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } };
+
+  beforeEach(() => {
+    clearCsrfToken();
+    scrollIntoView.mockReset();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+  });
+
+  afterEach(() => {
+    if (originalScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalScroll);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    vi.restoreAllMocks();
+    clearCsrfToken();
+  });
+
+  function openEvent(
+    initialEntry: string,
+    viewer: EventView['viewer'],
+    options: { guest?: boolean; program?: Promise<Response>; feedback?: Promise<Response> } = {},
+  ) {
+    const event = makeEvent({
+      status: 'completed',
+      starts_at: new Date(Date.now() - 172_800_000).toISOString(),
+      ends_at: new Date(Date.now() - 86_400_000).toISOString(),
+      viewer,
+    });
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/bootstrap') {
+        return Response.json({
+          authenticated: !options.guest,
+          user: options.guest ? null : makeUser(),
+          csrf_token: 'csrf-feedback-test',
+        });
+      }
+      if (url === '/api/v1/me') return Response.json(makeUser());
+      if (url === '/api/v1/events/ev-1') return Response.json(event);
+      if (url.startsWith('/api/v1/events/ev-1/program') && options.program) return (await options.program).clone();
+      if (url.endsWith('/my-feedback') && options.feedback) return (await options.feedback).clone();
+      if (url.includes('/photos') || url.includes('/venue-map')) return Response.json({}, { status: 404 });
+      return Response.json(programList);
+    });
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <Link to="/events/ev-1#feedback">Jump to feedback</Link>
+          <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+    return requests;
+  }
+
+  function pendingResponse() {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>((send) => { resolve = send; });
+    return { promise, resolve };
+  }
+
+  it('waits for the program and feedback form before scrolling a direct link once', async () => {
+    const program = pendingResponse();
+    const feedback = pendingResponse();
+    const requests = openEvent('/events/ev-1#feedback', viewerWithAttendee('reg-1', 'registered'), {
+      program: program.promise,
+      feedback: feedback.promise,
+    });
+    await screen.findByText('Loading feedback form…');
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    program.resolve(Response.json(programList));
+    await waitFor(() => expect(requests.mock.calls.some(([input]) => String(input).endsWith('/my-feedback'))).toBe(true));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    feedback.resolve(Response.json({
+      can_submit: true,
+      closes_at: new Date(Date.now() + 86_400_000).toISOString(),
+      event_feedback: null,
+      session_feedbacks: {},
+    }));
+    expect(await screen.findByRole('heading', { name: 'Overall event feedback' })).toBeInTheDocument();
+    const anchor = screen.getByRole('region', { name: 'Event feedback' });
+    expect(anchor).toHaveAttribute('id', 'feedback');
+    expect(scrollIntoView.mock.contexts).toEqual([anchor]);
+
+    fireEvent.click(screen.getByRole('link', { name: 'Jump to feedback' }));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a plain URL alone and scrolls if a member changes the hash', async () => {
+    const requests = openEvent('/events/ev-1', null);
+    await screen.findByRole('heading', { name: 'Rust Summit Hanoi' });
+    expect(screen.queryByRole('region', { name: 'Event feedback' })).toBeNull();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Jump to feedback' }));
+    expect(await screen.findByText('Only attendees with a confirmed spot can submit feedback for this event.')).toBeInTheDocument();
+    expect(scrollIntoView.mock.contexts).toEqual([screen.getByRole('region', { name: 'Event feedback' })]);
+    expect(requests.mock.calls.some(([input]) => String(input).endsWith('/my-feedback'))).toBe(false);
+  });
+
+  it('scrolls guests to the sign-in notice and keeps the feedback destination in the return link', async () => {
+    const requests = openEvent('/events/ev-1#feedback', null, { guest: true });
+    const anchor = await screen.findByRole('region', { name: 'Event feedback' });
+    const signIn = await within(anchor).findByRole('link', { name: 'Sign in' });
+    expect(new URL(signIn.getAttribute('href')!, window.location.origin).searchParams.get('next'))
+      .toBe('/events/ev-1?feedback=1');
+    expect(scrollIntoView.mock.contexts).toEqual([anchor]);
+    expect(requests.mock.calls.some(([input]) => String(input).endsWith('/my-feedback'))).toBe(false);
   });
 });

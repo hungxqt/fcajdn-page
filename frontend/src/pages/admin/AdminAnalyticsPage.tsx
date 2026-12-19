@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Download, ExternalLink, Link2 } from 'lucide-react';
+import { Columns2, Download, ExternalLink, Link2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useEventStream } from '../../hooks/useEventStream';
 import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
@@ -159,6 +159,12 @@ export function AdminAnalyticsPage() {
         description="Cross-event attendance cohorts, lifetime retention rates, operational friction, cross-domain impact, and formula-safe CSV export."
       />
       <div className="ui-flex ui-flex-wrap ui-gap-2">
+        <Button asChild variant="outline">
+          <Link to="/admin/analytics/compare">
+            <Columns2 className="size-ext-16" aria-hidden="true" />
+            Compare events
+          </Link>
+        </Button>
         <Button asChild variant="outline">
           <Link to="/impact">
             <ExternalLink className="size-ext-16" aria-hidden="true" />

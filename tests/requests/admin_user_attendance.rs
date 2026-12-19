@@ -36,7 +36,7 @@ fn cache_control(resp: &axum_test::TestResponse) -> Option<String> {
         .and_then(|v| v.to_str().ok().map(str::to_owned))
 }
 
-async fn seed_tracked_participation(
+pub(super) async fn seed_tracked_participation(
     ctx: &AppContext,
     event_id: i64,
     user_id: i64,

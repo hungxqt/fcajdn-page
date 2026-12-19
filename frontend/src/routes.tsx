@@ -62,6 +62,10 @@ const AdminTopicBankPage = lazyNamed(
   () => import('./pages/admin/AdminTopicBankPage'),
   'AdminTopicBankPage',
 );
+const AdminCompareEventsPage = lazyNamed(
+  () => import('./pages/admin/AdminCompareEventsPage'),
+  'AdminCompareEventsPage',
+);
 const AdminAnalyticsPage = lazyNamed(
   () => import('./pages/admin/AdminAnalyticsPage'),
   'AdminAnalyticsPage',
@@ -177,6 +181,10 @@ const AdminCheckInPage = lazyNamed(
 const AdminLuckyDrawPresentPage = lazyNamed(
   () => import('./pages/admin/AdminLuckyDrawPresentPage'),
   'AdminLuckyDrawPresentPage',
+);
+const AdminEventFeedbackPresenterPage = lazyNamed(
+  () => import('./pages/admin/AdminEventFeedbackPresenterPage'),
+  'AdminEventFeedbackPresenterPage',
 );
 const AdminEventPollPresenterPage = lazyNamed(
   () => import('./pages/admin/AdminEventPollPresenterPage'),
@@ -297,6 +305,7 @@ export const pageRoutes: RouteObject[] = [
       { path: '/admin/events', element: <RequireAdmin><AdminEventsPage /></RequireAdmin> },
       { path: '/admin/series', element: <RequireAdmin><AdminSeriesPage /></RequireAdmin> },
       { path: '/admin/topic-bank', element: <RequireAdmin><AdminTopicBankPage /></RequireAdmin> },
+      { path: '/admin/analytics/compare', element: <RequireAdmin><AdminCompareEventsPage /></RequireAdmin> },
       { path: '/admin/analytics', element: <RequireAdmin><AdminAnalyticsPage /></RequireAdmin> },
       { path: '/admin/events/new', element: <RequireAdmin><AdminEventFormPage mode="create" /></RequireAdmin> },
       { path: '/admin/events/prep-templates', element: <RequireAdmin><AdminPrepTemplatesPage /></RequireAdmin> },
@@ -314,6 +323,14 @@ export const pageRoutes: RouteObject[] = [
         element: (
           <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
             <AdminEventPollPresenterPage />
+          </RequireEventStaffOrAdmin>
+        ),
+      },
+      {
+        path: '/admin/events/:eventId/feedback/present',
+        element: (
+          <RequireEventStaffOrAdmin allowedRoles={['co_organizer']}>
+            <AdminEventFeedbackPresenterPage />
           </RequireEventStaffOrAdmin>
         ),
       },

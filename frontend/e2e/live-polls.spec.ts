@@ -111,6 +111,17 @@ test.describe('Live Polls & Mini-Quizzes E2E', () => {
       await expect(adminPage.getByText('Live Polls Stage')).toBeVisible();
       await expect(adminPage.locator('nav[aria-label="Admin navigation"]')).toHaveCount(0);
 
+      const destination = adminPage.getByRole('group', { name: 'QR destination' });
+      const pollQr = destination.getByRole('button', { name: 'Poll' });
+      const feedbackQr = destination.getByRole('button', { name: 'Feedback' });
+      await expect(pollQr).toHaveAttribute('aria-pressed', 'true');
+      await feedbackQr.click();
+      await expect(feedbackQr).toHaveAttribute('aria-pressed', 'true');
+      await expect(adminPage.getByRole('img', { name: 'Event feedback QR code' })).toBeVisible();
+      await expect(adminPage.getByText(`/events/${eventId}#feedback`, { exact: true })).toBeVisible();
+      await pollQr.click();
+      await expect(adminPage.getByRole('img', { name: 'Live poll QR code' })).toBeVisible();
+
       const stageText = await adminPage.locator('main').innerText();
       expect(stageText).not.toContain(attendeeCreds.email);
       expect(stageText).not.toContain('Minh Voter');

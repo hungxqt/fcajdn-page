@@ -1,13 +1,12 @@
 //! Explicit Dev-only QA fixture. The private importer never runs from app boot.
 
 mod fixtures;
-mod guard;
 mod report;
 
 use loco_rs::prelude::*;
-use sea_orm::{AccessMode, IsolationLevel, TransactionTrait};
 
-use crate::{self as seed_d01_d02_app, settings::AppSettings};
+use super::dev_seed as guard;
+use crate as seed_d01_d02_app;
 
 pub struct SeedD01D02;
 
@@ -23,32 +22,7 @@ impl Task for SeedD01D02 {
     }
 
     async fn run(&self, ctx: &AppContext, vars: &task::Vars) -> Result<()> {
-        let mode = guard::Mode::parse(vars)?;
-        let marker = std::env::var("ENABLE_D01_D02_DEV_SEED").ok();
-        guard::check_marker(marker.as_deref())?;
-        let settings = AppSettings::get(ctx).map_err(|_| {
-            Error::string("seed_d01_d02 guard refused: could not read effective frontend origin")
-        })?;
-        guard::check_origins(&ctx.config.server.host, &settings.frontend_url)?;
-
-        let access_mode = if mode == guard::Mode::Apply {
-            AccessMode::ReadWrite
-        } else {
-            AccessMode::ReadOnly
-        };
-        // Apply uses READ COMMITTED: after waiting for the transaction lock, the next
-        // statement must see the previous installer commit. Verify uses one snapshot.
-        let isolation = if mode == guard::Mode::Apply {
-            IsolationLevel::ReadCommitted
-        } else {
-            IsolationLevel::RepeatableRead
-        };
-        let tx = ctx
-            .db
-            .begin_with_config(Some(isolation), Some(access_mode))
-            .await
-            .map_err(|_| Error::string("seed_d01_d02 could not start a database transaction"))?;
-        guard::check_database(&tx).await?;
+        let (mode, tx) = guard::begin(ctx, vars, "ENABLE_D01_D02_DEV_SEED").await?;
         let report = fixtures::inspect_or_install(&tx, mode).await?;
         tx.commit()
             .await

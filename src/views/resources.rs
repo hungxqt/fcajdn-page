@@ -223,7 +223,7 @@ impl From<&ResourceFacets> for ResourceFacetsView {
     }
 }
 
-/// Response of `POST /api/v1/resources/{source_kind}/{target_pid}/track`.
+/// Response of `POST /api/v1/resources/{source_kind}/{target_pid}/open`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct ResourceTrackResponseView {
     pub source_kind: ResourceSourceKind,
