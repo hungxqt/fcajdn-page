@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
   EyeOff,
   Maximize2,
@@ -10,15 +11,17 @@ import {
   Square,
   Users,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { EventQrCode } from '../../components/events/EventQrCode';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { LiveStatusBadge } from '../../components/ui/LiveStatusBadge';
 import { useAuth } from '../../context/AuthContext';
+import { usePresenterFullscreen } from '../../hooks/usePresenterFullscreen';
+import { eventQrLink, type EventQrMode } from '../../lib/eventQr';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
   closeAdminEventPoll,
@@ -34,7 +37,8 @@ export function AdminEventPollPresenterPage() {
   const { eventId = '' } = useParams<{ eventId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { isAdmin } = useAuth();
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [qrMode, setQrMode] = useState<EventQrMode>('poll');
+  const { isFullscreen, fullscreenError, toggleFullscreen } = usePresenterFullscreen();
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
@@ -98,29 +102,6 @@ export function AdminEventPollPresenterPage() {
     [nonArchivedPolls, setSearchParams],
   );
 
-  const handleToggleFullscreen = useCallback(async () => {
-    if (typeof document === 'undefined') return;
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-        setIsFullscreen(false);
-      } else if (document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
-        setIsFullscreen(true);
-      }
-    } catch {
-      // Fullscreen API can be rejected by browser permissions.
-    }
-  }, []);
-
-  useEffect(() => {
-    const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
-
   const handleStageAction = useCallback(
     async (action: () => Promise<AdminEventPollView>, announcement: string) => {
       if (!activePoll || busyAction) return;
@@ -156,7 +137,7 @@ export function AdminEventPollPresenterPage() {
 
       if (event.key === 'f' || event.key === 'F') {
         event.preventDefault();
-        void handleToggleFullscreen();
+        void toggleFullscreen();
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
         if (activeIndex >= 0) selectPollByIndex(activeIndex + 1);
@@ -191,7 +172,7 @@ export function AdminEventPollPresenterPage() {
     activePoll,
     eventId,
     handleStageAction,
-    handleToggleFullscreen,
+    toggleFullscreen,
     selectPollByIndex,
   ]);
 
@@ -199,9 +180,7 @@ export function AdminEventPollPresenterPage() {
     ? `/admin/events/${encodeURIComponent(eventId)}?tab=live`
     : '/me/staff-events';
 
-  const joinPath = `/events/${encodeURIComponent(eventId)}`;
-  const joinUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}${joinPath}` : joinPath;
+  const qrLink = eventQrLink(eventId, qrMode);
 
   if (loading && !data) {
     return (
@@ -287,7 +266,7 @@ export function AdminEventPollPresenterPage() {
             type="button"
             size="sm"
             variant="outline"
-            onClick={() => void handleToggleFullscreen()}
+            onClick={() => void toggleFullscreen()}
           >
             {isFullscreen ? (
               <>
@@ -302,9 +281,9 @@ export function AdminEventPollPresenterPage() {
         </div>
       </header>
 
-      {actionError ? (
+      {actionError || fullscreenError ? (
         <div className="px-6 pt-4">
-          <Alert tone="destructive">{actionError}</Alert>
+          <Alert tone="destructive">{actionError ?? fullscreenError}</Alert>
         </div>
       ) : null}
 
@@ -473,18 +452,36 @@ export function AdminEventPollPresenterPage() {
           )}
         </section>
 
-        <aside className="poll-presenter-qr-box" aria-label="Join live poll">
-          <div className="text-sm font-semibold text-text-inverse">Scan to vote</div>
-          <div className="poll-presenter-qr-frame">
-            <QRCodeSVG
-              value={joinUrl}
-              size={176}
-              level="M"
-              bgColor="#ffffff"
-              fgColor="#000000"
-            />
+        <aside className="poll-presenter-qr-box min-w-0" aria-label="Audience QR code">
+          <div role="group" aria-label="QR destination" className="ui-flex ui-flex-wrap justify-center ui-gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={qrMode === 'poll' ? 'primary' : 'outline'}
+              className="ui-touch-target"
+              aria-pressed={qrMode === 'poll'}
+              onClick={() => setQrMode('poll')}
+            >
+              <Check className={`size-4 ${qrMode === 'poll' ? '' : 'invisible'}`} aria-hidden="true" />
+              Poll
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={qrMode === 'feedback' ? 'primary' : 'outline'}
+              className="ui-touch-target"
+              aria-pressed={qrMode === 'feedback'}
+              onClick={() => setQrMode('feedback')}
+            >
+              <Check className={`size-4 ${qrMode === 'feedback' ? '' : 'invisible'}`} aria-hidden="true" />
+              Feedback
+            </Button>
           </div>
-          <code className="text-xs break-all text-text-subtle">{joinPath}</code>
+          <div role="status" className="text-sm font-semibold text-text-inverse">{qrLink.prompt}</div>
+          <div className="poll-presenter-qr-frame max-w-full">
+            <EventQrCode link={qrLink} size={176} />
+          </div>
+          <code className="max-w-full break-all text-sm text-text-inverse">{qrLink.path}</code>
           <div className="text-xs text-text-subtle">
             Shortcuts: <strong>F</strong> full screen · <strong>C</strong> close ·{' '}
             <strong>R</strong> reveal · <strong>← / →</strong> switch

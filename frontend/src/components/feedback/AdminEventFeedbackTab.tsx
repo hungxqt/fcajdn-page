@@ -18,6 +18,7 @@ import type {
   EventStatus,
   FeedbackDistribution,
 } from '../../types/api';
+import { AdminEventFeedbackQrCard } from './AdminEventFeedbackQrCard';
 import '../../styles/feedback.css';
 
 const STAR_ROWS: Array<keyof FeedbackDistribution> = ['5', '4', '3', '2', '1'];
@@ -27,7 +28,16 @@ export interface AdminEventFeedbackTabProps {
   eventStatus: EventStatus;
 }
 
-export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedbackTabProps) {
+export function AdminEventFeedbackTab(props: AdminEventFeedbackTabProps) {
+  return (
+    <div className="ui-flex ui-flex-col ui-gap-4">
+      <AdminEventFeedbackQrCard key={props.eventId} eventId={props.eventId} />
+      <AdminEventFeedbackResults {...props} />
+    </div>
+  );
+}
+
+function AdminEventFeedbackResults({ eventId, eventStatus }: AdminEventFeedbackTabProps) {
   const [summary, setSummary] = useState<AdminEventFeedbackSummaryView | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -193,7 +203,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
       : null;
 
   return (
-    <div className="flex flex-col gap-4">
+    <>
       <Card>
         <h2 className="section-title">Event feedback overview</h2>
 
@@ -417,6 +427,6 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
           </ul>
         </PaginatedList>
       )}
-    </div>
+    </>
   );
 }
