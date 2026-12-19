@@ -270,13 +270,6 @@ fn blinded_prefix_hex(settings: &AppSettings, domain: &str, value: &str) -> Stri
 /// (32 lowercase hex characters). The `account_audit_ip` domain keeps it unlinkable to the
 /// rate-limit bucket keys of the same address (ADR-multi-account 3.3).
 #[must_use]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used by services::account_sessions in Multi-account Switch phase 2"
-    )
-)]
 pub(crate) fn blind_ip_for_audit(settings: &AppSettings, ip: RemoteIP) -> Option<String> {
     Some(blinded_prefix_hex(
         settings,

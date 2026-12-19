@@ -1487,7 +1487,15 @@ async fn test_b06_05_session_revocation_and_token_version_bump_invalidate_sessio
                 .await
                 .expect("find user");
         let actor = model.to_actor().expect("to_actor");
-        event_platform::services::identity::logout_all(&ctx, &actor)
+        // `logout_all` takes the calling session (A9, D5).
+        let calling_session = event_platform::models::user_sessions::find_by_token_hash(
+            &ctx.db,
+            &event_platform::services::tokens::hash(&user.session.secret),
+        )
+        .await
+        .expect("find calling session")
+        .expect("calling session exists");
+        event_platform::services::identity::logout_all(&ctx, &actor, calling_session.id)
             .await
             .expect("logout_all");
 

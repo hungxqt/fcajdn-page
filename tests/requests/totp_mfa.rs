@@ -523,7 +523,13 @@ async fn two_step_login_concurrency_recovery_codes_lockout_and_session_hygiene()
             role: Role::User,
             status: AccountStatus::Active,
         };
-        identity::logout_all(&ctx, &actor).await.unwrap();
+        // `logout_all` takes the calling session (A9, D5): a session of this user.
+        let calling_session = event_platform::models::user_sessions::create(&ctx.db, user.id, 3600)
+            .await
+            .unwrap();
+        identity::logout_all(&ctx, &actor, calling_session.session.id)
+            .await
+            .unwrap();
         let after_logout_all = reload(&ctx, user.id).await;
         assert!(after_logout_all.mfa_challenge_token_hash.is_none());
         assert!(after_logout_all.mfa_enabled_at.is_some());

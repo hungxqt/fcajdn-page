@@ -28,6 +28,11 @@ use event_platform::{
     models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
     services::name_badges::BadgeRoleKind,
     views::{
+        accounts::{
+            AccountListResponse, AccountMemberView, AccountUserBriefView,
+            AdminMultiAccountSettingsView, LogoutAllAccountsResponse, MultiAccountBootstrapView,
+            RegroupResponse, RemoveAccountResponse, SwitchAccountResponse,
+        },
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
             AdminEmailOwnershipSettingsView, AdminOpsBackupHealthView, AdminOpsChatopsHealthView,
@@ -255,6 +260,17 @@ fn export_bindings() {
     export_type::<StepUpStatusResponse>(&cfg, &mut expected_files);
     export_type::<StepUpPasskeyOptionsResponse>(&cfg, &mut expected_files);
     export_type::<MessageResponse>(&cfg, &mut expected_files);
+
+    // views::accounts (Multi-account Switch)
+    export_type::<AccountUserBriefView>(&cfg, &mut expected_files);
+    export_type::<AccountMemberView>(&cfg, &mut expected_files);
+    export_type::<AccountListResponse>(&cfg, &mut expected_files);
+    export_type::<SwitchAccountResponse>(&cfg, &mut expected_files);
+    export_type::<RemoveAccountResponse>(&cfg, &mut expected_files);
+    export_type::<LogoutAllAccountsResponse>(&cfg, &mut expected_files);
+    export_type::<RegroupResponse>(&cfg, &mut expected_files);
+    export_type::<MultiAccountBootstrapView>(&cfg, &mut expected_files);
+    export_type::<AdminMultiAccountSettingsView>(&cfg, &mut expected_files);
 
     // views::users & data_export
     export_type::<AvatarView>(&cfg, &mut expected_files);
@@ -1181,6 +1197,30 @@ fn export_bindings() {
 
     let auth_boot = read_gen("AuthBootstrapResponse.ts");
     assert!(auth_boot.contains("kiosk_locked_event_id: string | null"));
+    assert!(auth_boot.contains("multi_account: MultiAccountBootstrapView"));
+    assert!(auth_boot.contains("session_expires_in?: number"));
+
+    // MA-T4-03: the account list carries no session id, token, IP or device data.
+    let account_member = read_gen("AccountMemberView.ts");
+    let account_member_def = account_member
+        .lines()
+        .find(|line| line.starts_with("export type "))
+        .expect("AccountMemberView export");
+    for forbidden in [
+        "session_id",
+        "session_pid",
+        "token",
+        "ip_hash",
+        "device_label",
+    ] {
+        assert!(
+            !account_member_def.contains(forbidden),
+            "{forbidden} in AccountMemberView"
+        );
+    }
+    let multi_boot = read_gen("MultiAccountBootstrapView.ts");
+    assert!(multi_boot.contains("account_count?: number"));
+    assert!(multi_boot.contains("out_of_sync?: boolean"));
 
     let pack_entry = read_gen("CheckInPackEntryView.ts");
     assert!(pack_entry.contains("masked_email: string"));

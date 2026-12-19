@@ -14,6 +14,7 @@ use crate::{
         valid_json::{present, ValidJson},
     },
     services::{
+        account_sessions,
         email_ownership_policies::{self, PolicyPatch},
         realtime::{
             self,
@@ -21,8 +22,17 @@ use crate::{
             types::{EventAudience, RealtimeModule},
         },
     },
-    views::{admin::AdminEmailOwnershipSettingsView, realtime::AdminRealtimeSettingsView},
+    views::{
+        accounts::AdminMultiAccountSettingsView, admin::AdminEmailOwnershipSettingsView,
+        realtime::AdminRealtimeSettingsView,
+    },
 };
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateMultiAccountSettingsParams {
+    pub enabled: bool,
+}
 
 #[derive(Debug, Deserialize, Validate)]
 #[serde(deny_unknown_fields)]
@@ -123,6 +133,33 @@ async fn patch_realtime(
         .json(AdminRealtimeSettingsView::from_snapshot(&snapshot))
 }
 
+/// `GET /api/v1/admin/settings/multi-account`.
+#[debug_handler]
+async fn get_multi_account(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+) -> Result<Response> {
+    let snapshot = account_sessions::get_flag_settings(&ctx, &admin.actor, &admin.user).await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(AdminMultiAccountSettingsView::from_snapshot(&snapshot))
+}
+
+/// `PATCH /api/v1/admin/settings/multi-account` (ADR-multi-account 4.1).
+#[debug_handler]
+async fn patch_multi_account(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    ValidJson(params): ValidJson<UpdateMultiAccountSettingsParams>,
+) -> Result<Response> {
+    let snapshot =
+        account_sessions::update_flag(&ctx, &admin.actor, admin.user.token_version, params.enabled)
+            .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(AdminMultiAccountSettingsView::from_snapshot(&snapshot))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin/settings")
@@ -130,4 +167,6 @@ pub fn routes() -> Routes {
         .add("/email-ownership", patch(patch_email_ownership))
         .add("/realtime", get(get_realtime))
         .add("/realtime", patch(patch_realtime))
+        .add("/multi-account", get(get_multi_account))
+        .add("/multi-account", patch(patch_multi_account))
 }

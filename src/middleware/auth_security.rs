@@ -30,7 +30,7 @@ use crate::{
     settings::{normalize_origin, AppSettings},
 };
 
-const PRE_AUTH_CSRF_PATHS: [&str; 13] = [
+const PRE_AUTH_CSRF_PATHS: [&str; 16] = [
     "/api/v1/auth/register",
     "/api/v1/auth/verify-email",
     "/api/v1/auth/resend-verification",
@@ -44,6 +44,10 @@ const PRE_AUTH_CSRF_PATHS: [&str; 13] = [
     "/api/v1/notification-preferences/unsubscribe",
     "/api/v1/rsvp-reconfirmation/inspect",
     "/api/v1/rsvp-reconfirmation/respond",
+    // Multi-account Switch: usable in chooser state (no active session) with a `p.*` token.
+    "/api/v1/auth/accounts/switch",
+    "/api/v1/auth/accounts/remove",
+    "/api/v1/auth/accounts/logout-all",
 ];
 
 const LOGOUT_PATH: &str = "/api/v1/auth/logout";

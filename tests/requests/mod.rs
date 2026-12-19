@@ -25,6 +25,7 @@ mod events_read;
 mod events_write;
 mod jwt;
 mod me;
+mod multi_account;
 mod notification_preferences;
 mod ops_health_and_audit_logs;
 mod ops_report;

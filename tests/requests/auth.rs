@@ -1473,3 +1473,46 @@ async fn bootstrap_returns_5xx_on_database_error_instead_of_guest() {
         ))
         .await;
 }
+
+/// MA-T1-05 (password): a plain sign-in while a valid session is presented revokes that session
+/// as `login_replaced` and issues a different one (the fixation defence, now pinned).
+#[tokio::test]
+#[serial]
+async fn ma_t1_05_password_login_replaces_the_presented_session() {
+    request::<App, _, _>(|request, ctx| async move {
+        let a = create_user(&ctx, "ma-t1-05-a@example.test", TEST_PASSWORD, true).await;
+        let b = create_user(&ctx, "ma-t1-05-b@example.test", TEST_PASSWORD, true).await;
+        let a_sess = login(&request, &a.email, TEST_PASSWORD).await;
+        let resp = request
+            .post("/api/v1/auth/login")
+            .with_session(&a_sess)
+            .json(&json!({ "email": b.email, "password": TEST_PASSWORD }))
+            .await;
+        assert_eq!(resp.status_code(), 200, "{}", resp.text());
+        let new_secret = crate::support::extract_cookie_value(
+            &crate::support::all_set_cookies(&resp),
+            "eh_session",
+        )
+        .expect("new session cookie");
+        assert_ne!(new_secret, a_sess.secret);
+        let presented = event_platform::models::user_sessions::find_by_token_hash(
+            &ctx.db,
+            &tokens::hash(&a_sess.secret),
+        )
+        .await
+        .unwrap()
+        .expect("presented session row");
+        assert!(presented.revoked_at.is_some());
+        assert_eq!(presented.revoked_reason.as_deref(), Some("login_replaced"));
+        let issued = event_platform::models::user_sessions::find_by_token_hash(
+            &ctx.db,
+            &tokens::hash(&new_secret),
+        )
+        .await
+        .unwrap()
+        .expect("new session row");
+        assert_eq!(issued.user_id, b.id);
+        assert_ne!(issued.pid, presented.pid);
+    })
+    .await;
+}

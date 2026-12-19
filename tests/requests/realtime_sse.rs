@@ -952,3 +952,115 @@ async fn ma_t3_07_event_stream_with_another_account_context_is_409() {
     drop(ok);
     srv.abort();
 }
+
+/// MA-T4-11, MA-T8-05 (stream part): a switch closes the departing session's stream
+/// (`InvalidateSession`), and Logout All Accounts closes the stream of the account it signed out.
+#[tokio::test]
+#[serial]
+async fn ma_t4_11_switch_closes_the_departing_stream() {
+    use event_platform::{
+        models::{
+            account_session_group_members as members_model, account_session_groups as groups_model,
+            user_sessions as sessions_model,
+        },
+        services::csrf,
+    };
+    use sea_orm::TransactionTrait;
+
+    let boot = boot_test::<App>().await.expect("boot_test");
+    let ctx = &boot.app_context;
+    enable_global_realtime(ctx).await;
+    execute(
+        ctx,
+        "INSERT INTO system_feature_flags (key, enabled, description) \
+         VALUES ('multi_account_enabled', TRUE, 'test') \
+         ON CONFLICT (key) DO UPDATE SET enabled = TRUE",
+        vec![],
+    )
+    .await;
+    let server = app_server(&boot);
+    let (addr, srv) = spawn_http_router(&boot).await;
+    let client = reqwest::Client::new();
+
+    let a = create_user(ctx, "ma-t4-11-a@example.test", TEST_PASSWORD, true).await;
+    let b = create_user(ctx, "ma-t4-11-b@example.test", TEST_PASSWORD, true).await;
+    let tx = ctx.db.begin().await.unwrap();
+    let (group, group_token) = groups_model::create_in_tx(&tx, 604_800).await.unwrap();
+    let a_created = sessions_model::create(&tx, a.id, 86_400).await.unwrap();
+    let b_created = sessions_model::create(&tx, b.id, 86_400).await.unwrap();
+    members_model::insert_in_tx(&tx, group.id, a.id, a_created.session.id, 1)
+        .await
+        .unwrap();
+    let b_member = members_model::insert_in_tx(&tx, group.id, b.id, b_created.session.id, 2)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let secret = AppSettings::get(ctx)
+        .unwrap()
+        .auth_session
+        .csrf_secret
+        .expose()
+        .to_string();
+    let a_sess = TestSession {
+        cookie_name: "eh_session".to_string(),
+        secret: a_created.raw_token.expose().to_string(),
+        csrf_token: csrf::issue_session_token(&secret, a_created.session.pid),
+    };
+
+    let mut a_stream = SseReader::new(open_sse(&client, addr, Some(&a_sess), None).await);
+    sleep(Duration::from_millis(50)).await;
+    let switched = server
+        .post("/api/v1/auth/accounts/switch")
+        .add_header("origin", "http://localhost:3000")
+        .add_header(
+            "cookie",
+            format!(
+                "eh_session={}; eh_session_group={}",
+                a_sess.secret,
+                group_token.expose()
+            ),
+        )
+        .add_header("x-csrf-token", a_sess.csrf_token.clone())
+        .json(&json!({ "account_id": b_member.pid }))
+        .await;
+    assert_eq!(switched.status_code(), 200, "{}", switched.text());
+    let next = a_stream.next_raw_frame(Duration::from_secs(2)).await;
+    assert!(
+        matches!(next, Ok(None)),
+        "the departing stream must end after the switch, got {next:?}"
+    );
+
+    let b_secret = crate::support::extract_cookie_value(
+        &crate::support::all_set_cookies(&switched),
+        "eh_session",
+    )
+    .expect("switched session cookie");
+    let b_body: Value = serde_json::from_str(&switched.text()).unwrap();
+    let b_sess = TestSession {
+        cookie_name: "eh_session".to_string(),
+        secret: b_secret,
+        csrf_token: b_body["csrf_token"].as_str().unwrap().to_string(),
+    };
+    let mut b_stream = SseReader::new(open_sse(&client, addr, Some(&b_sess), None).await);
+    sleep(Duration::from_millis(50)).await;
+    let out = server
+        .post("/api/v1/auth/accounts/logout-all")
+        .add_header("origin", "http://localhost:3000")
+        .add_header(
+            "cookie",
+            format!(
+                "eh_session={}; eh_session_group={}",
+                b_sess.secret,
+                group_token.expose()
+            ),
+        )
+        .add_header("x-csrf-token", b_sess.csrf_token.clone())
+        .await;
+    assert_eq!(out.status_code(), 200, "{}", out.text());
+    let next = b_stream.next_raw_frame(Duration::from_secs(2)).await;
+    assert!(
+        matches!(next, Ok(None)),
+        "Logout All Accounts must end the active stream, got {next:?}"
+    );
+    srv.abort();
+}

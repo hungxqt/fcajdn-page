@@ -61,3 +61,5 @@ pub mod sponsors;
 pub mod user_notifications;
 pub mod venue_maps;
 pub mod webhooks;
+
+pub mod accounts;

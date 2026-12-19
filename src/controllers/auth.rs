@@ -4,10 +4,14 @@
 use std::time::Instant;
 
 use axum::{
+    extract::Extension,
     http::{header, HeaderMap, HeaderValue, StatusCode},
     Json as AxumJson,
 };
-use loco_rs::{controller::middleware::remote_ip::RemoteIP, prelude::*};
+use loco_rs::{
+    controller::middleware::{remote_ip::RemoteIP, request_id::LocoRequestId},
+    prelude::*,
+};
 use serde::Deserialize;
 use validator::Validate;
 
@@ -23,6 +27,7 @@ use crate::{
         users::{RegisterParams, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     },
     services::{
+        account_sessions::{self, AuditContext, AuthIntent},
         auth_metrics::{
             self, BootstrapMetricOutcome, LoginMetricOutcome, RetryEndpointMetric,
             SessionRecoveryOutcome,
@@ -31,6 +36,7 @@ use crate::{
         csrf,
         http_rate_limit::{self, RateLimitScope},
         identity::{self, LoginOutcome},
+        moderation::extract_request_id,
         tokens, totp_mfa,
     },
     settings::AppSettings,
@@ -62,7 +68,7 @@ pub struct EmailParams {
     pub email: String,
 }
 
-/// No `Debug` derive: holds a password.
+/// No `Debug` derive: holds a password. Unknown fields stay accepted (today's contract, A14).
 #[derive(Deserialize, Validate)]
 pub struct LoginParams {
     #[serde(deserialize_with = "normalized_email")]
@@ -70,6 +76,13 @@ pub struct LoginParams {
     pub email: String,
     #[validate(length(min = 1, max = 128))]
     pub password: String,
+    /// `login` (default) or `add_account` (Multi-account Switch, ADR-multi-account 3.5.1).
+    #[serde(default)]
+    #[validate(length(min = 1, max = 32))]
+    pub intent: Option<String>,
+    /// Member to re-authenticate; only with `intent = add_account`.
+    #[serde(default)]
+    pub reauth_account_id: Option<Uuid>,
 }
 
 /// No `Debug` derive: holds an MFA login challenge token and second-factor secret.
@@ -197,10 +210,18 @@ fn resolve_or_issue_pre_auth_csrf(
     Ok((csrf_token, set_pre_cookie))
 }
 
-fn attach_no_store_vary_cookie(headers: &mut HeaderMap) {
+/// `Cache-Control: no-store`, `Pragma: no-cache` and `Vary: Cookie` (auth and account endpoints).
+pub(crate) fn attach_no_store_vary_cookie(headers: &mut HeaderMap) {
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
     headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+}
+
+fn record_bootstrap_error(started: Instant, recovery_attempt: bool) {
+    auth_metrics::record_bootstrap(started.elapsed(), BootstrapMetricOutcome::Error);
+    if recovery_attempt {
+        auth_metrics::record_session_recovery(SessionRecoveryOutcome::Error);
+    }
 }
 
 /// `GET /api/v1/auth/bootstrap`: single-flight startup endpoint consolidating session resolution
@@ -268,6 +289,54 @@ async fn bootstrap(
                                     None => None,
                                 };
                                 let csrf_token = csrf::issue_session_token(secret, session.pid);
+                                let multi_account = match account_sessions::bootstrap_view(
+                                    &ctx,
+                                    &headers,
+                                    Some(&session),
+                                )
+                                .await
+                                {
+                                    Ok(block) => block,
+                                    Err(err) => {
+                                        record_bootstrap_error(started, attempt_hash.is_some());
+                                        return Err(err.into());
+                                    }
+                                };
+                                let mfa_cookie_name =
+                                    settings.google_oauth.effective_mfa_pending_cookie_name(
+                                        settings.auth_session.cookie_secure,
+                                    );
+                                // With the flag on, a valid MFA-pending cookie belongs to an
+                                // Add Account flow in progress and is kept (ADR 3.7).
+                                let mut keep_mfa_pending = false;
+                                if multi_account.enabled {
+                                    if let Ok(Some(raw_mfa)) =
+                                        cookies::read_cookie(&headers, mfa_cookie_name)
+                                    {
+                                        if !raw_mfa.trim().is_empty() {
+                                            match totp_mfa::inspect_pending_mfa_cookie(
+                                                &ctx.db, &raw_mfa,
+                                            )
+                                            .await
+                                            {
+                                                Ok(valid) => keep_mfa_pending = valid,
+                                                Err(err) => {
+                                                    record_bootstrap_error(
+                                                        started,
+                                                        attempt_hash.is_some(),
+                                                    );
+                                                    return Err(err.into());
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                let session_expires_in = u64::try_from(
+                                    (session.expires_at - chrono::Utc::now().fixed_offset())
+                                        .num_seconds()
+                                        .max(0),
+                                )
+                                .unwrap_or(0);
                                 let attempt_matched = attempt_hash.as_deref().map(|ah| {
                                     let matched = session.login_attempt_hash.as_deref() == Some(ah);
                                     auth_metrics::record_session_recovery(if matched {
@@ -287,21 +356,21 @@ async fn bootstrap(
                                     csrf_token,
                                     google_oauth_enabled: settings.google_oauth.enabled,
                                     attempt_matched,
-                                    mfa_pending: None,
+                                    mfa_pending: keep_mfa_pending.then_some(true),
                                     kiosk_locked_event_id,
+                                    multi_account,
+                                    session_expires_in: Some(session_expires_in),
                                 })
                                 .into_response();
                                 attach_no_store_vary_cookie(response.headers_mut());
-                                let mfa_cookie_name =
-                                    settings.google_oauth.effective_mfa_pending_cookie_name(
-                                        settings.auth_session.cookie_secure,
-                                    );
-                                cookies::attach_clear_cookie_if_present(
-                                    &mut response,
-                                    &headers,
-                                    mfa_cookie_name,
-                                    &settings.auth_session,
-                                )?;
+                                if !keep_mfa_pending {
+                                    cookies::attach_clear_cookie_if_present(
+                                        &mut response,
+                                        &headers,
+                                        mfa_cookie_name,
+                                        &settings.auth_session,
+                                    )?;
+                                }
                                 return Ok(response);
                             }
                             Err(err) => {
@@ -374,6 +443,13 @@ async fn bootstrap(
         }
         Ok(None) => None,
     };
+    let multi_account = match account_sessions::bootstrap_view(&ctx, &headers, None).await {
+        Ok(block) => block,
+        Err(err) => {
+            auth_metrics::record_bootstrap(started.elapsed(), BootstrapMetricOutcome::Error);
+            return Err(err.into());
+        }
+    };
     auth_metrics::record_bootstrap(started.elapsed(), BootstrapMetricOutcome::Guest);
 
     let mut response = AxumJson(AuthBootstrapResponse {
@@ -384,6 +460,8 @@ async fn bootstrap(
         attempt_matched,
         mfa_pending,
         kiosk_locked_event_id: None,
+        multi_account,
+        session_expires_in: None,
     })
     .into_response();
     if should_clear_stale_session {
@@ -459,12 +537,14 @@ async fn get_csrf(
     Ok(response)
 }
 
-/// `POST /api/v1/auth/login` (#4). Issues HttpOnly session cookie (rotating any existing session).
+/// `POST /api/v1/auth/login` (#4). Issues HttpOnly session cookie (rotating any existing session,
+/// or joining the browser's account group: `intent`, `reauth_account_id`).
 #[debug_handler]
 async fn login(
     State(ctx): State<AppContext>,
     ip: RemoteIP,
     headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     ValidJson(params): ValidJson<LoginParams>,
 ) -> Result<Response> {
     let started = Instant::now();
@@ -480,11 +560,17 @@ async fn login(
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
-    let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
-        .ok()
-        .flatten()
-        .filter(|v| !v.is_empty())
-        .map(|raw| tokens::hash(&raw));
+    let intent = AuthIntent::parse(params.intent.as_deref())?;
+    let audit =
+        AuditContext::from_request(&settings, &headers, ip, extract_request_id(maybe_req_id));
+    let placement = account_sessions::resolve_placement(
+        &ctx,
+        &headers,
+        audit,
+        intent,
+        params.reauth_account_id,
+    )
+    .await?;
     let device_label = identity::parse_device_label(
         headers
             .get(header::USER_AGENT)
@@ -496,7 +582,7 @@ async fn login(
         &ctx,
         &params.email,
         &params.password,
-        replaced_hash.as_deref(),
+        &placement,
         device_label.as_deref(),
         attempt_hash.as_deref(),
     )
@@ -680,17 +766,30 @@ async fn reset_password(
     format::json(MessageResponse::new("password_reset"))
 }
 
-/// `POST /api/v1/auth/logout`: revokes current session on backend and clears session cookie.
+/// `POST /api/v1/auth/logout` (Logout Current): revokes the current session, removes it from the
+/// browser's account group, and clears the session cookie (the group cookie only after a
+/// verified group deletion).
 #[debug_handler]
-async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Response> {
+async fn logout(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
+) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
     let raw_session = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
         .ok()
         .flatten();
-    identity::logout(&ctx, raw_session.as_deref()).await?;
+    let audit =
+        AuditContext::from_request(&settings, &headers, ip, extract_request_id(maybe_req_id));
+    let deleted_group =
+        account_sessions::logout_current(&ctx, &headers, raw_session.as_deref(), &audit).await?;
 
     let mut response = StatusCode::NO_CONTENT.into_response();
     cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    if let Some(deleted) = &deleted_group {
+        cookies::attach_group_clear(&mut response, &settings.auth_session, deleted)?;
+    }
     let secure = settings.auth_session.cookie_secure;
     cookies::attach_clear_cookie_if_present(
         &mut response,
@@ -715,17 +814,31 @@ async fn logout(State(ctx): State<AppContext>, headers: HeaderMap) -> Result<Res
     Ok(response)
 }
 
-/// `POST /api/v1/auth/logout-all` (#7).
+/// `POST /api/v1/auth/logout-all` (#7, Logout All Devices).
 #[debug_handler]
 async fn logout_all(
     State(ctx): State<AppContext>,
+    ip: RemoteIP,
     headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     current: CurrentUser,
 ) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
-    identity::logout_all(&ctx, &current.actor).await?;
+    let audit =
+        AuditContext::from_request(&settings, &headers, ip, extract_request_id(maybe_req_id));
+    let deleted_group = account_sessions::logout_all_devices(
+        &ctx,
+        &headers,
+        &current.actor,
+        current.session.id,
+        &audit,
+    )
+    .await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
     cookies::attach_clear_session_cookie(&mut response, &settings.auth_session)?;
+    if let Some(deleted) = &deleted_group {
+        cookies::attach_group_clear(&mut response, &settings.auth_session, deleted)?;
+    }
     let secure = settings.auth_session.cookie_secure;
     cookies::attach_clear_cookie_if_present(
         &mut response,

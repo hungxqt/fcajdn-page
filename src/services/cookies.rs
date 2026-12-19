@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::{
     errors::AppError,
     models::account_session_groups::{DeletedGroup, GroupToken},
-    services::{identity::LoginResult, tokens},
+    services::{account_sessions::GroupCookieChange, identity::LoginResult, tokens},
     settings::{AuthSessionSettings, CookieSameSite},
 };
 
@@ -102,8 +102,9 @@ pub fn build_clear_cookie(
     cookie_header_value(&formatted)
 }
 
-/// Build an HTTP 200 JSON response with `Cache-Control: no-store` and the HttpOnly session
-/// `Set-Cookie` attached.
+/// Build an HTTP 200 JSON response with `Cache-Control: no-store`, the HttpOnly session
+/// `Set-Cookie`, and the result's group cookie change (set after a join, clear only after a
+/// verified group deletion, INV-12).
 ///
 /// # Errors
 /// Returns `AppError::Internal` if cookie header construction fails.
@@ -124,6 +125,11 @@ pub fn session_json_response<T: Serialize>(
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.append(header::SET_COOKIE, cookie);
+    match &result.group_cookie {
+        GroupCookieChange::None => {}
+        GroupCookieChange::Set(token) => attach_group_cookie(&mut response, settings, token)?,
+        GroupCookieChange::Clear(deleted) => attach_group_clear(&mut response, settings, deleted)?,
+    }
     Ok(response)
 }
 
