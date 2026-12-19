@@ -216,8 +216,8 @@ Two themes share every component, token name and layout. Light is the palette ab
 Theme-independent (no Ink value): `glass.dark-*` (they sit over photos and video), `shadow.focus-inverse`, `paper.qr-foreground` `#000000` and `paper.qr-background` `#ffffff`. Every new color token needs an Ink value or a reason to be theme-independent. Placeholders without their own color use `text.subtle` in Ink.
 
 **Paper and stage scopes.** Two classes pin the Light palette inside a subtree whatever the theme; the scope root sets its own background and text color.
-- `.theme-paper`: documents and scannable codes. QR frames (ticket, enlarged ticket QR, TOTP setup, certificate), the certificate sheet, badge previews and the email-preview demo QR. QR codes always draw `#000000` on `#ffffff` with a white quiet zone. Downloaded ticket images, share-card PNGs and badge exports read `PAPER` and `QR` from `palette.generated.ts`, never the screen colors.
-- `.theme-stage`: surfaces that are dark by design and stay identical in both themes. The presenter and kiosk frame, the lucky-draw and live-poll presenters, the check-in camera viewport, the featured-meeting media column, the hero video, the dark home bands (What we do, FAQ) and `CfpBand`, which gains a 1px `glass.dark-border` edge in Ink.
+- `.theme-paper`: documents and scannable codes. QR frames (ticket, enlarged ticket QR, TOTP setup, certificate, event feedback QR card), the certificate sheet, badge previews and the email-preview demo QR. QR codes always draw `#000000` on `#ffffff` with a white quiet zone. Downloaded ticket images, share-card PNGs, the feedback QR SVG and badge exports read `PAPER` and `QR` from `palette.generated.ts`, never the screen colors.
+- `.theme-stage`: surfaces that are dark by design and stay identical in both themes. The presenter and kiosk frame, the lucky-draw, live-poll and feedback-QR presenters, the check-in camera viewport, the featured-meeting media column, the hero video, the dark home bands (What we do, FAQ) and `CfpBand`, which gains a 1px `glass.dark-border` edge in Ink.
 
 **Print.** Print always uses Light: a generated `@media print` block resets the Ink variables, and the logo is not inverted in print.
 
@@ -228,7 +228,7 @@ Theme-independent (no Ink value): `glass.dark-*` (they sit over photos and video
 - Instant swap, no animation: no View Transition API or `@property` support, `prefers-reduced-motion: reduce`, a hidden page, or no change in the resolved theme. Never animated: first load, reload, back/forward restore, OS change in System mode, sync from another tab.
 
 **Where the controls are.**
-- Quick toggle: a 44px icon pill `Ink theme` (`aria-pressed`), first item of the header's right cluster, from 1024px up for every role. Below 1024px it is not rendered: the 768px guest header has 8px of free space and the 320px guest and staff headers have none.
+- Quick toggle: a 44px icon pill `Ink theme` (`aria-pressed`), first item of the header's right cluster, from 1024px up for every role. Below 1024px it is not rendered: the 768px guest header has 8px of free space and the 320px guest and staff headers have none. It flips the rendered theme. A flip to the OS's own scheme returns to `System` instead of pinning that scheme; a flip away from it is stored as `Light` or `Ink`. Whether the target matches the OS is checked only at the click: a stored choice that the OS later matches stays stored.
 - Account menu (signed in, 768px and up): `Theme` radio group `System` / `Light` / `Ink`.
 - Site menu sheet (below 768px, every role): the segmented selector `System` / `Light` / `Ink`.
 - Account settings: tab `Appearance` at `/me/profile/appearance`.
