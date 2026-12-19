@@ -88,6 +88,13 @@ describe('theme store (useSyncExternalStore)', () => {
     expect(() => setPreference('ink')).not.toThrow();
     expect(getSnapshot().resolvedTheme).toBe('ink');
     expectRendered('ink');
+
+    // Re-subscribing (back from a presenter) keeps the in-memory choice the storage cannot hold.
+    subscribe(() => undefined)();
+    const unsubscribe = subscribe(() => undefined);
+    expect(getSnapshot()).toEqual({ preference: 'ink', resolvedTheme: 'ink', inkEnabled: true });
+    expectRendered('ink');
+    unsubscribe();
   });
 
   it('persists a choice and applies it to <html> and the metas (no View Transition support)', () => {
@@ -170,7 +177,77 @@ describe('theme store (useSyncExternalStore)', () => {
       await flushMicrotasks(10);
       expect(getSnapshot()).toEqual({ preference: 'ink', resolvedTheme: 'ink', inkEnabled: true });
       expectRendered('ink');
+
+      // The sixth click goes back to the light OS scheme: System, not a pinned Light.
+      toggleInkTheme({ origin: { x: 1, y: 1 } });
+      expect(vt.start).toHaveBeenCalledTimes(6);
+      await flushMicrotasks(10);
+      expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+      expect(getSnapshot()).toEqual({ preference: 'system', resolvedTheme: 'light', inkEnabled: true });
+      expectRendered('light');
     });
+  });
+
+  it.each([
+    { os: 'light', away: 'ink', back: 'light' },
+    { os: 'dark', away: 'light', back: 'ink' },
+  ] as const)('the quick toggle pins the opposite of a $os OS and returns to System (dark-mode-toggle)', ({ os, away, back }) => {
+    media.setDark(os === 'dark');
+    toggleInkTheme();
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe(away);
+    expect(getSnapshot()).toEqual({ preference: away, resolvedTheme: away, inkEnabled: true });
+
+    toggleInkTheme();
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+    expect(getSnapshot()).toEqual({ preference: 'system', resolvedTheme: back, inkEnabled: true });
+    expectRendered(back);
+  });
+
+  it('keeps a quick-toggle choice that the OS later matches', () => {
+    const unsubscribe = subscribe(() => undefined);
+    toggleInkTheme();
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('ink');
+
+    // The OS turns dark at sunset: the stored Ink now equals it and stays stored.
+    media.setDark(true);
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('ink');
+    expect(getSnapshot()).toEqual({ preference: 'ink', resolvedTheme: 'ink', inkEnabled: true });
+
+    // Toggling now targets Light, which differs from the dark OS, so Light is pinned.
+    toggleInkTheme();
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(getSnapshot()).toEqual({ preference: 'light', resolvedTheme: 'light', inkEnabled: true });
+    unsubscribe();
+  });
+
+  it('applies OS and cross-tab changes missed while nothing was subscribed', () => {
+    const listener = vi.fn();
+    // A theme control is mounted, then a presenter or kiosk route unmounts every one of them.
+    let unsubscribe = subscribe(listener);
+    expect(getSnapshot()).toEqual({ preference: 'system', resolvedTheme: 'light', inkEnabled: true });
+    unsubscribe();
+    expect(media.darkListeners.size).toBe(0);
+
+    media.setDark(true);
+    expect(getSnapshot().resolvedTheme).toBe('light');
+    unsubscribe = subscribe(listener);
+    expect(getSnapshot()).toEqual({ preference: 'system', resolvedTheme: 'ink', inkEnabled: true });
+    expectRendered('ink');
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+
+    // Another tab stores Light while nothing listens for the storage event.
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'light');
+    unsubscribe = subscribe(listener);
+    expect(getSnapshot()).toEqual({ preference: 'light', resolvedTheme: 'light', inkEnabled: true });
+    expectRendered('light');
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    // Nothing was missed: a later subscriber changes nothing.
+    const other = subscribe(() => undefined);
+    expect(listener).toHaveBeenCalledTimes(2);
+    other();
+    unsubscribe();
   });
 
   it('follows the OS live only while the preference is System', () => {

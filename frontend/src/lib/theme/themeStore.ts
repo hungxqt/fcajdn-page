@@ -84,6 +84,20 @@ function resync(): void {
   applyThemeInstantly(applyLatest);
 }
 
+/**
+ * The window listeners exist only while something is subscribed, and presenter and kiosk routes
+ * mount no theme control. A change made meanwhile (OS scheme in System mode, another tab) is
+ * applied without animation when the listeners attach again. Unreadable storage keeps the
+ * in-memory choice instead of falling back to System.
+ */
+function resyncMissedChanges(): void {
+  if (!latest) return;
+  const fresh = computeState(readStoredPreference(latest.preference), latest.inkEnabled);
+  if (sameState(fresh, latest)) return;
+  latest = fresh;
+  applyThemeInstantly(applyLatest);
+}
+
 function attachListeners(): () => void {
   const media = systemDarkQuery();
   const onSystemChange = () => {
@@ -107,7 +121,10 @@ function attachListeners(): () => void {
 
 export function subscribe(listener: Listener): () => void {
   listeners.add(listener);
-  if (!detachListeners) detachListeners = attachListeners();
+  if (!detachListeners) {
+    detachListeners = attachListeners();
+    resyncMissedChanges();
+  }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0 && detachListeners) {
@@ -137,9 +154,16 @@ export function setPreference(next: ThemePreference, options: SetPreferenceOptio
   }
 }
 
-/** The quick toggle: the explicit opposite of the newest requested theme, so rapid clicks alternate. */
+/**
+ * The quick toggle: the opposite of the newest requested theme, so rapid clicks alternate. A
+ * target that matches the OS scheme means the user is undoing their adjustment, so the toggle
+ * returns to System instead of pinning the OS's own scheme; any other target is stored as an
+ * explicit choice. The match is checked only here, never again when the OS changes later.
+ */
 export function toggleInkTheme(options: SetPreferenceOptions = {}): void {
-  setPreference(getLatest().resolvedTheme === 'ink' ? 'light' : 'ink', options);
+  const target: ResolvedTheme = getLatest().resolvedTheme === 'ink' ? 'light' : 'ink';
+  const systemTheme: ResolvedTheme = systemPrefersDark() ? 'ink' : 'light';
+  setPreference(target === systemTheme ? 'system' : target, options);
 }
 
 /** Test-only: forget the cached state and detach the window listeners. */

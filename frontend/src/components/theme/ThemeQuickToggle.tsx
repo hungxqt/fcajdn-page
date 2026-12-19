@@ -4,9 +4,10 @@ import { cn } from '@/lib/utils';
 import { clickOrigin } from './themeOptions';
 
 /**
- * Header shortcut from 1024px up (plan D3): flips the rendered theme between Light and Ink as
- * an explicit choice. The full System / Light / Ink choice lives in the account menu, the Site
- * menu and Settings > Appearance.
+ * Header shortcut from 1024px up (plan D3): flips the rendered theme between Light and Ink. A
+ * flip to the OS's own scheme returns to System instead of pinning it; any other flip is stored
+ * as an explicit choice. The full System / Light / Ink choice lives in the account menu, the
+ * Site menu and Settings > Appearance.
  */
 export function ThemeQuickToggle() {
   const { resolvedTheme, inkEnabled, toggleInkTheme } = useTheme();

@@ -14,12 +14,12 @@ export function parseThemePreference(raw: unknown): ThemePreference {
   return raw === 'system' || raw === 'light' || raw === 'ink' ? raw : 'system';
 }
 
-/** The stored preference; `system` when nothing valid is stored or storage is unavailable. */
-export function readStoredPreference(): ThemePreference {
+/** The stored preference; `system` when nothing valid is stored, `fallback` when storage is unavailable. */
+export function readStoredPreference(fallback: ThemePreference = 'system'): ThemePreference {
   try {
     return parseThemePreference(window.localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
-    return 'system';
+    return fallback;
   }
 }
 

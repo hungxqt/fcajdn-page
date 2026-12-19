@@ -214,7 +214,7 @@ describe('ThemeQuickToggle', () => {
     window.localStorage.clear();
   });
 
-  it('is a 44px toggle from lg up that flips the rendered theme with explicit choices', async () => {
+  it('is a 44px toggle from lg up that flips the rendered theme and returns to System', async () => {
     const user = userEvent.setup();
     render(<ThemeQuickToggle />);
     const toggle = screen.getByRole('button', { name: 'Ink theme' });
@@ -226,14 +226,26 @@ describe('ThemeQuickToggle', () => {
     expect(window.localStorage.getItem('fcaj:theme')).toBe('ink');
     expect(root.getAttribute('data-theme')).toBe('ink');
 
+    // Back to the light OS scheme: the override is dropped, not replaced by a pinned Light.
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(window.localStorage.getItem('fcaj:theme')).toBe('system');
+    expect(root.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('starts pressed when System resolves to Ink, pins Light, then returns to System', async () => {
+    const user = userEvent.setup();
+    media.setDark(true);
+    render(<ThemeQuickToggle />);
+    const toggle = screen.getByRole('button', { name: 'Ink theme' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(window.localStorage.getItem('fcaj:theme')).toBe('light');
-  });
 
-  it('starts pressed when System resolves to Ink', () => {
-    media.setDark(true);
-    render(<ThemeQuickToggle />);
-    expect(screen.getByRole('button', { name: 'Ink theme' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(window.localStorage.getItem('fcaj:theme')).toBe('system');
   });
 });
