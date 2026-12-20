@@ -280,16 +280,6 @@ export async function syncOwnPendingCheckIns(options?: { eventId?: string }): Pr
   return { ownerPid, events };
 }
 
-/** Sync triggers of ADR 3.10.5: the `online` event (bootstraps and pages call the sync directly). */
-export function startOfflineSyncTriggers(): () => void {
-  if (typeof window === 'undefined') return () => undefined;
-  const onOnline = () => {
-    void syncOwnPendingCheckIns().catch(() => undefined);
-  };
-  window.addEventListener('online', onOnline);
-  return () => window.removeEventListener('online', onOnline);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Discard (R7, A6)
 // ---------------------------------------------------------------------------------------------
