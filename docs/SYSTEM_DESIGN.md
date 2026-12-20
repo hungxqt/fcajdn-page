@@ -10715,7 +10715,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | ADR-044 | Bộ máy Promote giao dịch hợp nhất & Cổng xác nhận vượt chỗ trống có trần tồn đọng trên `API-68` | **Retired (curated registration)** | Không áp dụng | Mở rộng `ADR-032` |
 | ADR-045 | Bảng phân bổ suất bổ sung đích danh `event_extra_slot_allocations` không xóa vật lý & Quy tắc giải phóng cô lập | **Retired (curated registration)** | Không áp dụng | Mở rộng `ADR-018`, `ADR-026`, `ADR-036`, `ADR-043` |
 | ADR-046 | Hết hạn dẫn xuất động `now() < events.starts_at` tương thích dời lịch, Mẫu đối soát hai giao dịch `tx1 → tx2` & Task `reconcile_waitlist` | **Retired (curated registration)** | Không áp dụng | Mở rộng `ADR-013`, `ADR-032` |
-| ADR-056 | Hệ thống điểm đóng góp cộng đồng: sổ cái chỉ ghi thêm, đối soát tự động từ hoạt động đã xác minh & Global Community Leaderboard | **Accepted (chủ sản phẩm, 2026-12-20)**; đang hiện thực trên `feat/community-leaderboard` (chưa merge, chưa deploy) | Pending | Thay thế phần loại trừ leaderboard và điểm bền vững trong kế hoạch `phase-02/01`, `phase-02/05`; mở rộng `ADR-017` (quyền theo capability), `ADR-021`/`ADR-022` (bằng chứng trong storage riêng tư), `ADR-036` (điểm danh bất biến là bằng chứng) |
+| ADR-056 | Hệ thống điểm đóng góp cộng đồng: sổ cái chỉ ghi thêm, đối soát tự động từ hoạt động đã xác minh & Global Community Leaderboard; công tắc runtime cho leaderboard và Ink theme | **Accepted (chủ sản phẩm, 2026-12-20; phụ lục 2026-12-20 (1))**; đang hiện thực trên `feat/community-leaderboard` (chưa merge, chưa deploy) | Pending | Thay thế phần loại trừ leaderboard và điểm bền vững trong kế hoạch `phase-02/01`, `phase-02/05`; mở rộng `ADR-017` (quyền theo capability), `ADR-021`/`ADR-022` (bằng chứng trong storage riêng tư), `ADR-036` (điểm danh bất biến là bằng chứng); chuyển cờ Ink theme (8.11.7) từ cấu hình sang công tắc runtime |
 
 ### ADR-001: Dùng Loco thay vì Axum thuần
 
@@ -11115,28 +11115,140 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 ### ADR-056: Hệ thống điểm đóng góp cộng đồng (sổ cái chỉ ghi thêm) & Global Community Leaderboard
 
-- **Trạng thái**: **Accepted** (quyết định của chủ sản phẩm, 2026-12-20, bản ghi yêu cầu Part C); **đang hiện thực** trên nhánh `feat/community-leaderboard`, chưa merge, chưa deploy; xác minh **Pending**. Đặc tả nghiệp vụ: `docs/improvements/community-leaderboard/business-spec.md`.
-- **Thay thế**: phần loại trừ trong hai kế hoạch community platform (chưa commit vào repo, trích theo đường dẫn và dòng): `docs/plans/community-platform/phase-02/01-live-polls-mini-quizzes.md` dòng 21 ("No … persistent points leaderboard") và `phase-02/05-discovery-referral-attribution.md` dòng 22 ("No … public leaderboards"). Phần "referral reward points" ở dòng 22 **vẫn giữ nguyên**: giới thiệu (referral) không sinh điểm.
-- **Context**: Trước tính năng này nền tảng không có điểm, sổ cái hay bảng xếp hạng. Chủ sản phẩm yêu cầu một bảng xếp hạng toàn cục phản ánh điểm đóng góp tích lũy qua sự kiện và hoạt động cộng đồng, admin cộng/trừ/sửa điểm có lý do và bằng chứng, và dữ liệu thật ngay khi ra mắt. Yêu cầu bắt buộc: lịch sử không bị ghi đè, không cộng trùng, an toàn khi retry/đồng thời/đồng bộ offline/chạy lại, chỉ cộng tự động cho hoạt động có xác minh đáng tin cậy, quyền quản trị tối thiểu, quyền riêng tư theo đồng ý, giữ monolith và không thêm hạ tầng.
+- **Trạng thái**:
+  - **Accepted** theo quyết định của chủ sản phẩm ngày 2026-12-20 (bản ghi yêu cầu Part C, cùng phụ lục 2026-12-20 (1) về công tắc runtime).
+  - **Đang hiện thực** trên nhánh `feat/community-leaderboard`, chưa merge, chưa deploy. Xác minh: **Pending**.
+  - Bản 2 cập nhật theo design review.
+  - Đặc tả nghiệp vụ: `docs/improvements/community-leaderboard/business-spec.md`.
+- **Thay thế**: phần loại trừ trong hai kế hoạch community platform. Hai file này chưa commit vào repo nên được trích theo đường dẫn và dòng:
+  - `docs/plans/community-platform/phase-02/01-live-polls-mini-quizzes.md` dòng 21 ("No … persistent points leaderboard");
+  - `phase-02/05-discovery-referral-attribution.md` dòng 22 ("No … public leaderboards").
+
+  Phần "referral reward points" ở dòng 22 **vẫn giữ nguyên**: giới thiệu (referral) không sinh điểm. ADR này cũng chuyển cờ Ink theme (`settings.theme.ink_theme_enabled`) từ cấu hình sang công tắc runtime (quyết định 13).
+- **Context**:
+  - Trước tính năng này, nền tảng không có điểm, sổ cái hay bảng xếp hạng.
+  - Chủ sản phẩm yêu cầu một bảng xếp hạng toàn cục phản ánh điểm đóng góp tích lũy qua sự kiện và hoạt động cộng đồng. Admin cộng, trừ và sửa điểm, có lý do và bằng chứng. Bảng phải có dữ liệu thật ngay khi ra mắt.
+  - Yêu cầu bắt buộc: lịch sử không bị ghi đè; không cộng trùng; an toàn khi retry, đồng thời, đồng bộ offline và chạy lại; chỉ cộng tự động cho hoạt động có xác minh đáng tin cậy; quyền quản trị tối thiểu; quyền riêng tư theo đồng ý; giữ monolith, không thêm hạ tầng.
+  - Phụ lục 2026-12-20 (1) yêu cầu admin bật/tắt trực tiếp `COMMUNITY_LEADERBOARD_ENABLED` và cờ chuyển đổi theme trong trang cài đặt chỉ admin truy cập.
 - **Decision**:
-  1. **Sổ cái chỉ ghi thêm** `contribution_entries` là nguồn sự thật duy nhất của điểm. Ba loại dòng: `award`, `adjustment`, `reversal` (đảo đúng một dòng trước, mang `contributed_at` của dòng gốc và `recorded_at` thật). `app_runtime` bị `REVOKE UPDATE, DELETE`. Sửa sai bằng đảo, điều chỉnh hoặc thay thế (đảo + dòng mới trong một thao tác). Không dùng framework event sourcing tổng quát.
-  2. **Bảng điểm cấu hình theo hiệu lực** `contribution_rules` (chỉ ghi thêm): điểm khởi đầu theo Part C §2, bật/tắt từng loại, `effective_from`. Điểm tự động dùng quy tắc có hiệu lực tại thời điểm đóng góp; đổi quy tắc không sửa lịch sử. Tính lại lịch sử chỉ qua thao tác "re-score" có preview, step-up và audit.
-  3. **Nguồn tự động** (chỉ khi người khác thành viên đã xác nhận, và với hoạt động gắn sự kiện chỉ khi sự kiện `completed`): check-in (`event_check_ins`) → tham dự 10; diễn giả chính `approved` không vắng mặt → 50; đồng diễn giả `approved` không vắng mặt → 30 (vắng mặt theo quy tắc no-show sẵn có: sự kiện có dùng check-in tại cửa, có vé, không có check-in; sự kiện không có check-in nào thì duyệt + hoàn thành là đủ, như chứng chỉ diễn giả); tình nguyện `completed` → 25; câu hỏi Q&A `answered` bởi admin khác tác giả, không ẩn danh → 2; đề xuất chủ đề được chuyển sang `accepted_for_cfp`/`scheduled` bởi admin khác tác giả (bằng chứng là dòng audit `topic_request.moderated`) → 5. Ban tổ chức (40) và đóng góp đặc biệt do admin ghi nhận (bulk theo sự kiện có preview). Chứng chỉ, huy hiệu, đăng ký, phân công không sinh điểm.
-  4. **Cộng dồn trong một sự kiện**: tối đa một mức "hiện diện" (diễn giả chính > đồng diễn giả > tham dự); tình nguyện và ban tổ chức cộng thêm; mỗi câu hỏi và mỗi chủ đề tính riêng.
-  5. **Một bộ đối soát (reconciler)** so trạng thái nguồn đã xác minh với sổ cái và ghi phần chênh lệch; dùng chung cho hook trực tiếp, backfill và task sửa lệch. Hook đặt cuối transaction của luồng hiện có (hoàn thành sự kiện, đồng bộ check-in offline trên sự kiện đã hoàn thành, hoàn thành tình nguyện, kiểm duyệt Q&A, kiểm duyệt chủ đề, xóa sự kiện) trong một savepoint: lỗi điểm không chặn luồng gốc, được ghi log `error` và task `contributions_reconcile` (30 phút/lần) sửa. Đảo của admin là "dính": hệ thống không tự tạo lại; admin có thể ghi có lại nguồn một cách tường minh.
-  6. **Khóa ghi và revision**: mọi transaction ghi sổ cái khóa dòng `contribution_ledger_state` (khóa lá, cuối cùng trong thứ tự khóa toàn cục), tăng `revision` một lần và gắn vào các dòng. Nhờ đó idempotency, kiểm tra tổng không âm và đồng thời đều không có race; đọc với `as_of = revision` cho snapshot nhất quán giữa các trang.
-  7. **Xếp hạng duy nhất và ổn định bằng SQL**: tổng giảm dần, rồi thời điểm đạt mức tổng hiện tại sớm hơn (đầu đoạn cuối cùng mà tổng chạy luôn ≥ tổng hiện tại, sắp theo `(contributed_at, id)`), rồi `users.id`. Chỉ thành viên đủ điều kiện công khai có tổng > 0 được xếp hạng. Kỳ: toàn thời gian, năm, tháng theo `Asia/Ho_Chi_Minh`. Không dùng bảng tổng hợp ở bản này.
-  8. **Tổng âm**: đảo do hệ thống luôn được ghi đủ; tổng có thể âm, thành viên rời bảng xếp hạng và hiện trong danh sách "số dư âm" của admin. Quy tắc không âm chỉ áp dụng cho thao tác thủ công làm giảm tổng (kiểm tra trên kết quả cả thao tác, `409 contribution_total_negative`).
-  9. **Quyền tối thiểu**: bảng `admin_capability_grants` với `contributions.view`, `contributions.manage`, `contributions.configure`; chỉ có hiệu lực với admin toàn cục đang hoạt động, email đã xác minh (và MFA theo `require_mfa_for_admins`); chỉ người vận hành cấp/thu hồi qua task CLI `contribution_access` (có lý do); hạ vai trò về `user` thu hồi ngay. Admin không thao tác điểm cho chính mình. Mọi thao tác ghi cần step-up (`admin_security_action`, mỗi thao tác một proof), lý do nội bộ, idempotency key và một dòng `admin_audit_logs`.
-  10. **Bằng chứng**: tối đa 3 mục/thao tác; file trong storage riêng tư (PDF, PNG, JPEG, WebP ≤ 10 MiB, kiểm tra magic bytes, ảnh được mã hóa lại để bỏ metadata; PDF không quét mã độc, cùng rủi ro đã ghi nhận ở `ADR-022`) hoặc URL https công khai không bao giờ được server truy cập. Chỉ endpoint admin có capability trả về bằng chứng, lý do nội bộ và người thực hiện.
-  11. **Quyền riêng tư**: đồng ý riêng "Hiện tôi trên bảng xếp hạng cộng đồng" (bảng `member_leaderboard_settings`, mặc định tắt); điều kiện công khai = tài khoản `active` + `public_profile_enabled` + đồng ý. Người không công khai vẫn được ghi điểm và xem dữ liệu của mình, không có hạng giả định. Lịch sử công khai chỉ gồm các dòng đang được tính.
-  12. **SSE**: dùng hub và module `realtime.community` sẵn có, payload không chứa dữ liệu; topic `community:leaderboard` (Public, throttle 5 s, chỉ khi thay đổi chạm tới thành viên công khai), `member:{pid}:contributions`, `me:contributions`, `admin:contributions`. Trang không tự sắp xếp lại; hiện `RemoteUpdateNotice`.
-  13. **Rollout**: công tắc cấu hình `settings.contributions.leaderboard_public_enabled` (`COMMUNITY_LEADERBOARD_ENABLED`), tắt ở production cho tới khi chạy backfill dry-run, backfill và kiểm tra nhất quán. Sổ cái và công cụ admin hoạt động cả khi tắt.
-  14. **Backfill**: task `contributions_backfill` dùng chính reconciler, dry-run mặc định, theo lô, lưu cursor trong cùng transaction (tiếp tục được), không sửa dữ liệu nguồn, chạy lại không sinh dòng mới.
-- **Alternatives**: (1) cột số dư có thể sửa trên `users`: mất lịch sử, sai khi đồng thời; (2) framework event sourcing tổng quát: quá mức cần; (3) bảng tổng hợp hoặc materialized view ngay từ đầu: thêm đường nhất quán phải bảo trì khi một câu SQL đã đủ nhanh ở quy mô cộng đồng; (4) cộng điểm ngay tại cửa check-in: sự kiện `published` vẫn có thể bị hủy và mức "hiện diện" chỉ biết sau sự kiện, gây nhiễu cộng rồi đảo; (5) bắt buộc check-in cho mọi bài nói: loại diễn giả online; (6) feature flag trong `system_feature_flags` và quản lý quyền trong ứng dụng: chồng lấn mã mà nhánh multi-account đang viết lại và mở đường tự nâng quyền; (7) khóa advisory theo thành viên: không cho revision theo thứ tự commit; (8) "thời điểm đạt tổng" = lần đổi cuối: phạt hai lần một lần điều chỉnh giảm.
-- **Rationale**: Sổ cái chỉ ghi thêm cộng một reconciler tất định cho cùng một kết quả ở hook, backfill và sửa lệch, nên retry và chạy lại tự nhiên idempotent. Chỉ ghi điểm khi sự kiện `completed` (trạng thái cuối, không hủy được) khớp với mọi tính năng sau sự kiện hiện có. Một khóa ghi duy nhất là chấp nhận được vì ghi sổ cái hiếm (không ghi khi quét vé tại cửa).
-- **Trade-offs**: Điểm tham dự xuất hiện sau khi sự kiện hoàn thành (task chạy 10 phút/lần), không ngay tại cửa. Mọi lần ghi sổ cái được tuần tự hóa. Tính điều kiện công khai không nằm trong snapshot (`as_of` chỉ cố định điểm). Hook lỗi dẫn tới nhất quán sau tối đa 30 phút thay vì ngay lập tức. Thêm 8 bảng và 8 hành động audit.
-- **Consequences**: Migration thuận (additive) mới; `deploy/postgres/harden.sql` thêm quyền cho các bảng mới; thêm thứ tự khóa lá `contribution_ledger_state` vào mục 5.6; `ck_admin_audit_logs_action` và `ck_admin_audit_logs_action_target_pair` được định nghĩa lại (PR merge sau, giữa nhánh này và `feat/multi-account-switch`, phải viết lại hợp của hai danh sách); quy trình phát hành thêm bước backfill dry-run → backfill → `contributions_reconcile mode:report` → bật công tắc; tài liệu sản phẩm, kiến trúc, API, database, phân quyền, quyền riêng tư và design system (ngoại lệ màu vàng/bạc/đồng, chỉ ở vòng avatar, số hạng và dấu vinh danh) được cập nhật khi hiện thực xong.
+  1. **Sổ cái chỉ ghi thêm.**
+     - `contribution_entries` là nguồn sự thật duy nhất của điểm.
+     - Có ba loại dòng: `award`, `adjustment`, `reversal`. Dòng `reversal` đảo đúng một dòng trước, mang `contributed_at` của dòng gốc và `recorded_at` thật.
+     - `app_runtime` bị `REVOKE UPDATE, DELETE`. Sửa sai bằng đảo, điều chỉnh hoặc thay thế (đảo + dòng mới trong một thao tác).
+     - Thay đổi duy nhất trên dòng đã ghi là `ON DELETE SET NULL` của `event_id` khi xóa cứng sự kiện. `event_pid` và tên sự kiện được giữ lại.
+     - Không dùng framework event sourcing tổng quát.
+  2. **Bảng điểm cấu hình theo hiệu lực.**
+     - `contribution_rules` chỉ ghi thêm: điểm khởi đầu theo Part C §2, bật/tắt từng loại, `effective_from`.
+     - Điểm tự động dùng quy tắc có hiệu lực tại thời điểm đóng góp. Đổi quy tắc không sửa lịch sử.
+     - Tính lại lịch sử chỉ qua thao tác "re-score", có preview, step-up và audit. Dòng mới là dòng hệ thống; nguồn do admin ghi có thì vẫn là dòng admin, ghi cho người re-score. Thao tác gồm cả các dòng thay thế ở tầng hiện diện. Admin không được re-score khi thao tác chạm dòng của chính mình.
+  3. **Nguồn tự động.** Chỉ tính khi một người khác thành viên đã xác nhận. Với hoạt động gắn sự kiện, chỉ tính khi sự kiện đã `completed`.
+     - Check-in (`event_check_ins`): tham dự, 10 điểm.
+     - Diễn giả chính `approved`, không vắng mặt: 50 điểm. Đồng diễn giả `approved`, không vắng mặt: 30 điểm.
+       - Vắng mặt theo SQL no-show sẵn có trong `services/participation_tracking.rs`: sự kiện có dùng check-in tại cửa, có vé, nhưng không có check-in.
+       - Sự kiện không có check-in nào: duyệt + hoàn thành là đủ.
+       - Chứng chỉ diễn giả theo quy tắc riêng (`can_issue_certificate` không xét check-in), nên diễn giả quên quét vé có thể có chứng chỉ mà không có điểm bài nói. Admin có thể ghi có nguồn cho bài nói đó.
+     - Tình nguyện `completed`: 25 điểm.
+     - Câu hỏi Q&A `answered` bởi admin khác tác giả, không ẩn danh: 2 điểm.
+     - Đề xuất chủ đề được chuyển sang `accepted_for_cfp` hoặc `scheduled` bởi admin khác tác giả: 5 điểm.
+       - Thời điểm và người duyệt lấy từ dòng audit `topic_request.moderated` duyệt đầu tiên sau lần mở lại (`open`) gần nhất.
+       - Điểm chủ đề không gắn sự kiện.
+     - Ban tổ chức (40 điểm) và đóng góp đặc biệt do admin ghi nhận, bulk theo sự kiện có preview.
+     - Chứng chỉ, huy hiệu, đăng ký và phân công không sinh điểm.
+  4. **Cộng dồn trong một sự kiện.**
+     - Tối đa một mức "hiện diện": diễn giả chính > đồng diễn giả > tham dự.
+     - Tình nguyện và ban tổ chức cộng thêm. Mỗi câu hỏi và mỗi chủ đề tính riêng.
+     - Mọi thao tác làm đổi mức hiện diện chạy lại cùng hàm `plan_member_event` trong cùng transaction: đảo, thay thế, ghi có nguồn, re-score.
+  5. **Một bộ đối soát (reconciler)** so trạng thái nguồn đã xác minh với sổ cái và ghi phần chênh lệch. Hook trực tiếp, backfill, thao tác admin và task sửa lệch dùng chung bộ này.
+     - **Vị trí hook.** Hook đặt cuối transaction của luồng hiện có: hoàn thành sự kiện; đồng bộ check-in offline trên sự kiện đã hoàn thành (dựa trên trạng thái sự kiện); hoàn thành tình nguyện; kiểm duyệt Q&A; kiểm duyệt chủ đề.
+     - **Khi hook lỗi.** Hook chạy trong một savepoint. Khi lỗi, hook rollback savepoint, ghi log `error` và ghi một dấu bền vào `contribution_reconcile_queue` trong transaction ngoài. Luồng gốc vẫn commit. Task `contributions_reconcile` (30 phút/lần) xử lý hàng đợi trước, bất kể sự kiện cũ đến đâu.
+     - **Xóa sự kiện.** Hook chạy **sau** `hard_delete_with_relations_in_tx`, nên khóa sổ cái vẫn là khóa cuối cùng. Hook đảo mọi award có nguồn của sự kiện, bất kể nguồn gốc (theo `event_pid`). Ban tổ chức, đóng góp đặc biệt và điều chỉnh được giữ. Lỗi của hook làm thao tác xóa thất bại (503, admin thử lại). Task sửa lệch quét thêm các award "mồ côi".
+     - **Đảo của admin.** Đảo do admin là "dính": hệ thống không tự tạo lại. Admin có thể ghi có lại nguồn một cách tường minh, nếu nguồn thỏa mọi điều kiện ở mục 3, trừ điều kiện quét vé tại cửa cho bài nói. Nếu không thỏa, trả `409 contribution_source_not_entitled`.
+  6. **Khóa ghi và revision.**
+     - Mọi transaction ghi sổ cái chạy ở READ COMMITTED (`lock_for_write` kiểm tra).
+     - Transaction khóa dòng `contribution_ledger_state`. Đây là khóa lá, cuối cùng trong thứ tự khóa toàn cục.
+     - Chỉ đọc trạng thái nguồn **sau** khi đã khóa, rồi tăng `revision` một lần và gắn vào các dòng.
+     - Nhờ đó idempotency, kiểm tra tổng không âm và các thao tác đồng thời đều không có race. Đọc với `as_of = revision` cho snapshot nhất quán giữa các trang.
+  7. **Xếp hạng duy nhất và ổn định bằng SQL.**
+     - Thứ tự: tổng giảm dần; rồi thời điểm đạt mức tổng hiện tại sớm hơn (đầu đoạn cuối cùng mà tổng chạy luôn ≥ tổng hiện tại, sắp theo `(contributed_at, id)`); rồi `users.id`.
+     - Một câu SQL dạng gom nhóm, không subquery tương quan. Chỉ thành viên đủ điều kiện công khai có tổng > 0 được xếp hạng.
+     - "My ranking" của người chưa đủ điều kiện vẫn có tổng điểm và lý do, theo thứ tự `profile_private`, `not_opted_in`, `no_points`.
+     - Kỳ xếp hạng: toàn thời gian, năm, tháng, theo `Asia/Ho_Chi_Minh`. Không dùng bảng tổng hợp ở bản này.
+  8. **Tổng âm.**
+     - Đảo do hệ thống luôn được ghi đủ. Tổng có thể âm; khi đó thành viên rời bảng xếp hạng và hiện trong danh sách "số dư âm" của admin.
+     - Quy tắc không âm chỉ áp dụng cho thao tác thủ công làm giảm tổng. Kiểm tra trên kết quả cả thao tác, gồm cả dòng thay đổi tầng hiện diện, và trả `409 contribution_total_negative`.
+  9. **Quyền tối thiểu.**
+     - Bảng `admin_capability_grants` với `contributions.view`, `contributions.manage`, `contributions.configure`.
+     - Chỉ có hiệu lực với admin toàn cục đang hoạt động, email đã xác minh, và MFA theo `require_mfa_for_admins`.
+     - Chỉ người vận hành cấp hoặc thu hồi, qua task CLI `contribution_access`, có lý do. Hạ vai trò về `user` thu hồi ngay.
+     - Admin không thao tác điểm cho chính mình.
+     - Mọi thao tác ghi cần step-up (`admin_security_action`, mỗi thao tác một proof), lý do nội bộ, idempotency key và một dòng `admin_audit_logs`.
+     - Gửi lại cùng key và cùng nội dung trả kết quả đã lưu mà không cần proof mới. Khác nội dung thì trả `409 idempotency_key_reused`.
+  10. **Bằng chứng.**
+      - Tối đa 3 mục cho mỗi thao tác.
+      - File lưu trong storage riêng tư: PDF, PNG, JPEG hoặc WebP, tối đa 10 MiB, kiểm tra magic bytes.
+        - Ảnh được giải mã theo giới hạn ảnh sự kiện (`ImageDecodeSpec::from_event_photos`) và mã hóa lại thành WebP, cạnh dài tối đa 1.920 px, bỏ metadata.
+        - Route upload ghi đè giới hạn body 1 MiB ở Loco và ở nginx (`location = /api/v1/admin/contributions/evidence`, `client_max_body_size 10551296`).
+        - PDF không quét mã độc, cùng rủi ro đã ghi nhận ở `ADR-022`.
+      - Hoặc URL https công khai, server không bao giờ truy cập.
+      - Chỉ endpoint admin có capability mới trả bằng chứng, lý do nội bộ và người thực hiện.
+  11. **Quyền riêng tư.**
+      - Đồng ý riêng "Hiện tôi trên bảng xếp hạng cộng đồng", lưu ở bảng `member_leaderboard_settings`, mặc định tắt. Lựa chọn này được giữ nguyên khi hồ sơ chuyển về riêng tư.
+      - Điều kiện công khai: tài khoản `active` + `public_profile_enabled` + đồng ý.
+      - Người không công khai vẫn được ghi điểm và xem dữ liệu của mình, không có hạng giả định.
+      - Lịch sử công khai chỉ gồm các dòng đang được tính.
+      - Danh hiệu là huy hiệu sẵn có (huy hiệu mới nhất, khi thành viên hiện huy hiệu).
+      - Endpoint công khai dùng rate limit IP sẵn có (`PublicMemberProfileIp`, `PublicImpactIp`) và `Cache-Control: no-store` + `Vary: Cookie`.
+  12. **SSE.**
+      - Dùng hub và module `realtime.community` sẵn có, payload không chứa dữ liệu.
+      - Các topic: `community:leaderboard` (Public, throttle 5 s, chỉ khi thay đổi chạm tới thành viên công khai), `member:{pid}:contributions`, `me:contributions`, `admin:contributions`.
+      - Trang không tự sắp xếp lại mà hiện `RemoteUpdateNotice`. Khi realtime tắt (mặc định), thông báo dựa trên `latest_revision` lúc tải trang tiếp theo.
+  13. **Rollout và công tắc runtime (phụ lục 2026-12-20 (1)).** Có hai công tắc trên `/admin/settings`: "Community leaderboard" (`community_leaderboard_enabled`) và "Ink theme" (`ink_theme_enabled`).
+      - **Lưu trữ.** Cả hai là dòng `system_feature_flags`. Snapshot dùng chung trong `ctx.shared_store` theo mẫu `RealtimeFeatureConfig`, thay ngay sau khi commit, và tự làm mới sau 30 s ở các process khác. Không cần deploy lại hay khởi động lại.
+      - **Hành vi khi tắt giữ nguyên.** Leaderboard: API công khai trả 404 và ẩn lối vào; sổ cái và công cụ admin vẫn chạy. Ink: `/theme-init.js` trả cờ `disabled`, lần tải trang đầy đủ tiếp theo là Light và ẩn điều khiển; không động tới lựa chọn đã lưu.
+      - **Quyền đổi công tắc.** Ink: mọi admin qua `RequireAdmin`, không step-up. Leaderboard: cần `contributions.configure` + step-up.
+      - **Điều kiện bật leaderboard.** Chỉ bật được khi đã có một lần backfill `apply` hoàn tất và sau đó một lần `contributions_reconcile mode:report scope:all` không có sai lệch. Nếu chưa đủ, trả `409 leaderboard_rollout_incomplete`.
+      - **Audit.** Mỗi lần đổi ghi một dòng `policy.feature_switch_updated`.
+      - **Biến môi trường.** `COMMUNITY_LEADERBOARD_ENABLED` (mặc định bật ở development/test, tắt ở production) và `INK_THEME_ENABLED` (mặc định bật) chỉ là giá trị khởi tạo khi dòng chưa tồn tại lúc boot. Sau đó dòng trong DB là nguồn duy nhất; biến môi trường khác giá trị chỉ sinh cảnh báo.
+      - **Tab đang mở.** Tab đang mở nhận thay đổi ở lần tải trang đầy đủ tiếp theo (`/theme-init.js` là `no-cache` và không bị nginx cache).
+  14. **Backfill.**
+      - Task `contributions_backfill` dùng chính reconciler, mặc định dry-run, chạy theo lô 50.
+      - Cursor lưu cùng transaction với các dòng. Lần chạy mới tiếp tục từ cursor của lần `interrupted` hoặc `failed` gần nhất; lần chạy có heartbeat cũ hơn 10 phút được coi là gián đoạn.
+      - Không sửa dữ liệu nguồn. Chạy lại không sinh dòng mới.
+- **Alternatives**:
+  1. Cột số dư có thể sửa trên `users`: mất lịch sử, sai khi đồng thời.
+  2. Framework event sourcing tổng quát: quá mức cần.
+  3. Bảng tổng hợp hoặc materialized view ngay từ đầu: thêm một đường nhất quán phải bảo trì, trong khi một câu SQL đã đủ nhanh ở quy mô cộng đồng.
+  4. Cộng điểm ngay tại cửa check-in: sự kiện `published` vẫn có thể bị hủy, và mức "hiện diện" chỉ biết sau sự kiện, gây nhiễu cộng rồi đảo.
+  5. Bắt buộc check-in cho mọi bài nói: loại diễn giả online.
+  6. Quản lý quyền trong ứng dụng: mở đường tự nâng quyền.
+  7. Khóa advisory theo thành viên: không cho revision theo thứ tự commit.
+  8. "Thời điểm đạt tổng" là lần đổi cuối: phạt hai lần cho một lần điều chỉnh giảm.
+  9. Nuốt lỗi hook mà không có hàng đợi bền: lỗi ngoài cửa sổ 30 ngày không bao giờ được sửa.
+  10. Đọc công tắc từ DB ở mỗi request: `/theme-init.js` phụ thuộc DB ở mọi lần tải trang mà không có lợi ích với một process api.
+  11. Biến môi trường ghi đè DB: hai nguồn sự thật, và công tắc admin có thể không có tác dụng.
+- **Rationale**:
+  - Sổ cái chỉ ghi thêm cộng một reconciler tất định cho cùng một kết quả ở hook, backfill và sửa lệch, nên retry và chạy lại tự nhiên idempotent.
+  - Chỉ ghi điểm khi sự kiện `completed`, trạng thái cuối không hủy được, khớp với mọi tính năng sau sự kiện hiện có.
+  - Một khóa ghi duy nhất là chấp nhận được vì ghi sổ cái hiếm: không ghi khi quét vé tại cửa.
+  - Công tắc runtime dùng lại bảng, mẫu snapshot và audit sẵn có. Điều kiện bật biến quy trình phát hành thành ràng buộc trong code.
+- **Trade-offs**:
+  - Điểm tham dự xuất hiện sau khi sự kiện hoàn thành (task chạy 10 phút/lần), không ngay tại cửa.
+  - Mọi lần ghi sổ cái được tuần tự hóa.
+  - Điều kiện công khai không nằm trong snapshot: `as_of` chỉ cố định điểm.
+  - Hook lỗi dẫn tới nhất quán sau, ở lần chạy sửa lệch kế tiếp, thay vì ngay lập tức. Xóa sự kiện có thể trả 503 khi khóa sổ cái bận.
+  - Tab đang mở chỉ nhận công tắc mới khi tải lại trang.
+  - Thêm 9 bảng và 9 hành động audit.
+- **Consequences**:
+  - **Database.** Migration thuận (additive) mới. `deploy/postgres/harden.sql` thêm quyền cho các bảng mới. `src/app.rs::truncate` xóa các bảng mới theo thứ tự con trước cha.
+  - **Thứ tự khóa.** Thêm khóa lá `contribution_ledger_state` vào thứ tự khóa toàn cục ở mục 5.6.
+  - **Audit CHECK.** `ck_admin_audit_logs_action` và `ck_admin_audit_logs_action_target_pair` được định nghĩa lại. PR merge sau, giữa nhánh này và `feat/multi-account-switch`, phải viết lại hợp của hai danh sách, gồm `policy.feature_switch_updated` và `policy.multi_account_updated`.
+  - **nginx.** `deploy/nginx/nginx.conf.template` thêm location upload bằng chứng.
+  - **Trang cài đặt.** `/admin/settings` có thêm mục "Feature switches". `GET /theme-init.js` đọc công tắc thay cho cấu hình.
+  - **Quy trình phát hành.** Thêm các bước: backfill dry-run → backfill → `contributions_reconcile mode:report scope:all` → bật công tắc trong Admin settings (runbook `docs/runbooks/community-leaderboard-rollout.md`).
+  - **Tài liệu.** Khi hiện thực xong, cập nhật tài liệu sản phẩm, kiến trúc, API, database, phân quyền, quyền riêng tư và design system:
+    - ngoại lệ màu vàng/bạc/đồng, chỉ ở vòng avatar, số hạng và dấu vinh danh;
+    - ba chuyển động có token `motion.stagger`/`motion.counter`;
+    - cờ Ink giờ là công tắc runtime.
 
 ## 18. Assumptions & Open Questions
 
