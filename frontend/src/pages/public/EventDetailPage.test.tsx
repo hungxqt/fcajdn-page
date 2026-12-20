@@ -269,6 +269,7 @@ describe('EventDetailPage characterization suite', () => {
   });
 
   it('renders hero banner + SafeMarkdown overview, hides online_url for non-confirmed viewers, switches tabs, and triggers .ics download', async () => {
+    vi.setSystemTime(FIXTURE_NOW);
     setCsrfToken('csrf-user');
     const ev = makeEvent();
 
@@ -595,6 +596,8 @@ describe('EventDetailPage characterization suite', () => {
   });
 
   it.each(['application_expired', 'pending'] as const)('shows an expired application in the mobile bar (API status: %s)', async (effectiveStatus) => {
+    // Started a minute ago, before the fixture's fixed end (2026-12-20T09:00Z).
+    vi.setSystemTime(FIXTURE_NOW);
     setCsrfToken('csrf-user');
     const initialEvent = makeEvent();
     const event = makeEvent({
