@@ -11118,7 +11118,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 - **Trạng thái**:
   - **Accepted** theo quyết định của chủ sản phẩm ngày 2026-12-20 (bản ghi yêu cầu Part C, cùng phụ lục 2026-12-20 (1) về công tắc runtime).
   - **Đang hiện thực** trên nhánh `feat/community-leaderboard`, chưa merge, chưa deploy. Xác minh: **Pending**.
-  - Bản 2 cập nhật theo design review.
+  - Bản 3 cập nhật theo design review lần hai (bản 2 theo lần một).
   - Đặc tả nghiệp vụ: `docs/improvements/community-leaderboard/business-spec.md`.
 - **Thay thế**: phần loại trừ trong hai kế hoạch community platform. Hai file này chưa commit vào repo nên được trích theo đường dẫn và dòng:
   - `docs/plans/community-platform/phase-02/01-live-polls-mini-quizzes.md` dòng 21 ("No … persistent points leaderboard");
@@ -11148,7 +11148,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
        - Sự kiện không có check-in nào: duyệt + hoàn thành là đủ.
        - Chứng chỉ diễn giả theo quy tắc riêng (`can_issue_certificate` không xét check-in), nên diễn giả quên quét vé có thể có chứng chỉ mà không có điểm bài nói. Admin có thể ghi có nguồn cho bài nói đó.
      - Tình nguyện `completed`: 25 điểm.
-     - Câu hỏi Q&A `answered` bởi admin khác tác giả, không ẩn danh: 2 điểm.
+     - Câu hỏi Q&A `answered`, không ẩn danh, và admin đánh dấu trả lời gần nhất (`answered_by`) không phải tác giả: 2 điểm. Hook chạy khi trạng thái hoặc `answered_by` thay đổi, vì trả lời lại một câu đã `answered` cũng ghi lại `answered_by`.
      - Đề xuất chủ đề được chuyển sang `accepted_for_cfp` hoặc `scheduled` bởi admin khác tác giả: 5 điểm.
        - Thời điểm và người duyệt lấy từ dòng audit `topic_request.moderated` duyệt đầu tiên sau lần mở lại (`open`) gần nhất.
        - Điểm chủ đề không gắn sự kiện.
@@ -11159,14 +11159,18 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
      - Tình nguyện và ban tổ chức cộng thêm. Mỗi câu hỏi và mỗi chủ đề tính riêng.
      - Mọi thao tác làm đổi mức hiện diện chạy lại cùng hàm `plan_member_event` trong cùng transaction: đảo, thay thế, ghi có nguồn, re-score.
   5. **Một bộ đối soát (reconciler)** so trạng thái nguồn đã xác minh với sổ cái và ghi phần chênh lệch. Hook trực tiếp, backfill, thao tác admin và task sửa lệch dùng chung bộ này.
-     - **Vị trí hook.** Hook đặt cuối transaction của luồng hiện có: hoàn thành sự kiện; đồng bộ check-in offline trên sự kiện đã hoàn thành (dựa trên trạng thái sự kiện); hoàn thành tình nguyện; kiểm duyệt Q&A; kiểm duyệt chủ đề.
+     - **Vị trí hook.** Hook đặt cuối transaction của luồng hiện có: hoàn thành sự kiện; đồng bộ check-in offline trên sự kiện đã hoàn thành (dựa trên trạng thái sự kiện); hoàn thành tình nguyện; kiểm duyệt Q&A; kiểm duyệt chủ đề. Khi check-in được đồng bộ là check-in đầu tiên của sự kiện, sự kiện bắt đầu được coi là "có dùng check-in tại cửa", nên hook lập lại kế hoạch cho cả sự kiện: diễn giả chưa quét vé trở thành vắng mặt.
      - **Khi hook lỗi.** Hook chạy trong một savepoint. Khi lỗi, hook rollback savepoint, ghi log `error` và ghi một dấu bền vào `contribution_reconcile_queue` trong transaction ngoài. Luồng gốc vẫn commit. Task `contributions_reconcile` (30 phút/lần) xử lý hàng đợi trước, bất kể sự kiện cũ đến đâu.
      - **Xóa sự kiện.** Hook chạy **sau** `hard_delete_with_relations_in_tx`, nên khóa sổ cái vẫn là khóa cuối cùng. Hook đảo mọi award có nguồn của sự kiện, bất kể nguồn gốc (theo `event_pid`). Ban tổ chức, đóng góp đặc biệt và điều chỉnh được giữ. Lỗi của hook làm thao tác xóa thất bại (503, admin thử lại). Task sửa lệch quét thêm các award "mồ côi".
      - **Đảo của admin.** Đảo do admin là "dính": hệ thống không tự tạo lại. Admin có thể ghi có lại nguồn một cách tường minh, nếu nguồn thỏa mọi điều kiện ở mục 3, trừ điều kiện quét vé tại cửa cho bài nói. Nếu không thỏa, trả `409 contribution_source_not_entitled`.
   6. **Khóa ghi và revision.**
      - Mọi transaction ghi sổ cái chạy ở READ COMMITTED (`lock_for_write` kiểm tra).
-     - Transaction khóa dòng `contribution_ledger_state`. Đây là khóa lá, cuối cùng trong thứ tự khóa toàn cục.
-     - Chỉ đọc trạng thái nguồn **sau** khi đã khóa, rồi tăng `revision` một lần và gắn vào các dòng.
+     - Trước khi khóa sổ cái, transaction giữ khóa trên mọi sự kiện mà nó sẽ ghi dòng. Các luồng có hook đã giữ sự kiện `FOR UPDATE`. Các luồng khác (lô backfill và sửa lệch, thao tác admin, re-score) khóa `SELECT id FROM events WHERE id = ANY($1) ORDER BY id FOR KEY SHARE`.
+       - Lý do: kiểm tra khóa ngoại khi chèn dòng có `event_id` lấy `FOR KEY SHARE` trên sự kiện. Nếu khóa này đến sau khóa sổ cái, nó có thể chờ một transaction đang giữ sự kiện `FOR UPDATE` và cũng đang chờ khóa sổ cái (ví dụ xóa sự kiện), gây deadlock `40P01`.
+       - Sự kiện đã bị xóa thì lô bỏ qua sự kiện đó; ghi nhận thủ công, bulk và ghi có nguồn trả 404; đảo và thay thế vẫn chạy với `event_id = NULL`. Re-score khóa thêm sự kiện bằng `NOWAIT` và trả 503 nếu không được.
+       - Không luồng ghi sổ cái nào khóa `users` `FOR UPDATE` trước khóa sổ cái, nên kiểm tra khóa ngoại tới `users` có thể chờ nhưng không tạo vòng.
+     - Sau đó transaction khóa dòng `contribution_ledger_state`. Sau khóa này, transaction không xin thêm khóa dòng nào ngoài các kiểm tra khóa ngoại kể trên.
+     - Chỉ đọc trạng thái nguồn **sau** khi đã khóa, rồi tăng `revision` một lần và gắn vào các dòng. `public_revision` chỉ tăng khi transaction chạm tới thành viên đủ điều kiện công khai.
      - Nhờ đó idempotency, kiểm tra tổng không âm và các thao tác đồng thời đều không có race. Đọc với `as_of = revision` cho snapshot nhất quán giữa các trang.
   7. **Xếp hạng duy nhất và ổn định bằng SQL.**
      - Thứ tự: tổng giảm dần; rồi thời điểm đạt mức tổng hiện tại sớm hơn (đầu đoạn cuối cùng mà tổng chạy luôn ≥ tổng hiện tại, sắp theo `(contributed_at, id)`); rồi `users.id`.
@@ -11187,28 +11191,39 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
       - Tối đa 3 mục cho mỗi thao tác.
       - File lưu trong storage riêng tư: PDF, PNG, JPEG hoặc WebP, tối đa 10 MiB, kiểm tra magic bytes.
         - Ảnh được giải mã theo giới hạn ảnh sự kiện (`ImageDecodeSpec::from_event_photos`) và mã hóa lại thành WebP, cạnh dài tối đa 1.920 px, bỏ metadata.
-        - Route upload ghi đè giới hạn body 1 MiB ở Loco và ở nginx (`location = /api/v1/admin/contributions/evidence`, `client_max_body_size 10551296`).
+        - Route upload ghi đè giới hạn body 1 MiB ở Loco và ở nginx (`location = /api/v1/admin/contributions/evidence`, `client_max_body_size 10551296`). Vượt giới hạn trả `413 contribution_evidence_payload_too_large`.
         - PDF không quét mã độc, cùng rủi ro đã ghi nhận ở `ADR-022`.
+        - File nằm dưới tiền tố `contribution-evidence/`. Tiền tố này được thêm vào policy minio-init ở cả hai file compose, vào danh sách IAM của `go-live-checklist.md` và vào `db-restore.md`, vì quyền storage của ứng dụng chỉ cấp theo từng tiền tố.
+        - File chưa gắn vào thao tác nào bị xóa sau 60 phút. Task `contribution_evidence_cleanup mode:inventory` chạy hằng ngày, xóa object không có dòng tương ứng khi đã quá 24 giờ.
       - Hoặc URL https công khai, server không bao giờ truy cập.
       - Chỉ endpoint admin có capability mới trả bằng chứng, lý do nội bộ và người thực hiện.
   11. **Quyền riêng tư.**
       - Đồng ý riêng "Hiện tôi trên bảng xếp hạng cộng đồng", lưu ở bảng `member_leaderboard_settings`, mặc định tắt. Lựa chọn này được giữ nguyên khi hồ sơ chuyển về riêng tư.
       - Điều kiện công khai: tài khoản `active` + `public_profile_enabled` + đồng ý.
       - Người không công khai vẫn được ghi điểm và xem dữ liệu của mình, không có hạng giả định.
-      - Lịch sử công khai chỉ gồm các dòng đang được tính.
+      - Lịch sử công khai chỉ gồm các dòng đang được tính, và không cho biết dòng nào thay thế dòng trước (`replaces_earlier_entry` chỉ tính cho chủ tài khoản).
+      - `as_of` chỉ được chấp nhận khi revision đó còn là hiện tại hoặc mới hết hiện tại dưới 30 phút; quá hạn thì trả revision hiện tại kèm `snapshot_expired: true`. Trang chi tiết đóng góp không nhận `as_of`. Nhờ vậy không ai so được tổng điểm cũ của một thành viên để tìm các lần thu hồi.
       - Danh hiệu là huy hiệu sẵn có (huy hiệu mới nhất, khi thành viên hiện huy hiệu).
-      - Endpoint công khai dùng rate limit IP sẵn có (`PublicMemberProfileIp`, `PublicImpactIp`) và `Cache-Control: no-store` + `Vary: Cookie`.
+      - Endpoint công khai dùng rate limit IP sẵn có (`PublicMemberProfileIp`, `PublicImpactIp`) và `Cache-Control: no-store` + `Vary: Cookie`. Ảnh đại diện công khai của thành viên có location nginx riêng để giữ `public, max-age=86400, immutable` của ứng dụng, như ảnh diễn giả.
   12. **SSE.**
       - Dùng hub và module `realtime.community` sẵn có, payload không chứa dữ liệu.
-      - Các topic: `community:leaderboard` (Public, throttle 5 s, chỉ khi thay đổi chạm tới thành viên công khai), `member:{pid}:contributions`, `me:contributions`, `admin:contributions`.
+      - Hub nằm trong từng process, còn Loco chạy mỗi job của scheduler thành một process `task` riêng. Thông báo phát từ đó (hoàn thành sự kiện, backfill, sửa lệch) không tới trình duyệt nào.
+      - Vì vậy process api chạy `ContributionNoticeWatcher`, khởi động từ `Hooks::after_routes`. Cứ mỗi `notice_watch_interval_seconds` (15 s ở production, 3 s ở development), khi realtime đang bật, nó đọc `revision` và `public_revision`:
+        - `public_revision` tăng thì phát `community:leaderboard` (Public, throttle 5 s);
+        - `revision` tăng thì phát `admin:contributions` (AdminOnly).
+      - `member:{pid}:contributions` và `me:contributions` do process ghi phát sau commit, nên chỉ tới trình duyệt khi lần ghi diễn ra trong process api.
+      - Các topic có sẵn mà `complete_past_events` phát cũng bị mất theo cách này. ADR này chỉ sửa tài liệu cho chúng (`docs/realtime-architecture.md` dòng 97), không đổi hành vi.
       - Trang không tự sắp xếp lại mà hiện `RemoteUpdateNotice`. Khi realtime tắt (mặc định), thông báo dựa trên `latest_revision` lúc tải trang tiếp theo.
   13. **Rollout và công tắc runtime (phụ lục 2026-12-20 (1)).** Có hai công tắc trên `/admin/settings`: "Community leaderboard" (`community_leaderboard_enabled`) và "Ink theme" (`ink_theme_enabled`).
-      - **Lưu trữ.** Cả hai là dòng `system_feature_flags`. Snapshot dùng chung trong `ctx.shared_store` theo mẫu `RealtimeFeatureConfig`, thay ngay sau khi commit, và tự làm mới sau 30 s ở các process khác. Không cần deploy lại hay khởi động lại.
+      - **Lưu trữ.** Cả hai là dòng `system_feature_flags`. Snapshot dùng chung trong `ctx.shared_store` theo mẫu `RealtimeFeatureConfig`, và tự làm mới sau 30 s ở các process khác. Mọi lần thay snapshot đều diễn ra dưới một mutex, từ dữ liệu đọc khi đang giữ mutex; PATCH đọc lại như vậy ngay sau commit. Hai admin đổi hai công tắc cùng lúc vẫn để lại snapshot khớp với DB. Không cần deploy lại hay khởi động lại.
+      - **Dòng bị thiếu.** Dòng không tồn tại (chỉ xảy ra sau khi test truncate) được đọc là giá trị khởi tạo từ cấu hình, ở lúc boot, lúc làm mới và trong PATCH.
       - **Hành vi khi tắt giữ nguyên.** Leaderboard: API công khai trả 404 và ẩn lối vào; sổ cái và công cụ admin vẫn chạy. Ink: `/theme-init.js` trả cờ `disabled`, lần tải trang đầy đủ tiếp theo là Light và ẩn điều khiển; không động tới lựa chọn đã lưu.
       - **Quyền đổi công tắc.** Ink: mọi admin qua `RequireAdmin`, không step-up. Leaderboard: cần `contributions.configure` + step-up.
       - **Điều kiện bật leaderboard.** Chỉ bật được khi đã có một lần backfill `apply` hoàn tất và sau đó một lần `contributions_reconcile mode:report scope:all` không có sai lệch. Nếu chưa đủ, trả `409 leaderboard_rollout_incomplete`.
-      - **Audit.** Mỗi lần đổi ghi một dòng `policy.feature_switch_updated`.
-      - **Biến môi trường.** `COMMUNITY_LEADERBOARD_ENABLED` (mặc định bật ở development/test, tắt ở production) và `INK_THEME_ENABLED` (mặc định bật) chỉ là giá trị khởi tạo khi dòng chưa tồn tại lúc boot. Sau đó dòng trong DB là nguồn duy nhất; biến môi trường khác giá trị chỉ sinh cảnh báo.
+      - **Audit.** Mỗi lần đổi ghi một dòng `policy.feature_switch_updated`, target pid `FEATURE_SWITCHES_TARGET_PID = Uuid::from_u128(4)` (develop dùng 1 và 2, nhánh multi-account dùng 3).
+      - **Biến môi trường.** `COMMUNITY_LEADERBOARD_ENABLED` (mặc định bật ở development/test, tắt ở production) và `INK_THEME_ENABLED` (mặc định bật) chỉ là giá trị khởi tạo khi dòng chưa tồn tại lúc boot. Sau đó dòng trong DB là nguồn duy nhất.
+        - Khi biến môi trường khác giá trị đã lưu, web server ghi một cảnh báo mỗi lần khởi động. Việc kiểm tra nằm trong `Hooks::after_routes`, vì `after_context` chạy cho mọi lệnh CLI, kể cả khoảng 8.000 process `task` mỗi ngày của scheduler.
+        - `x-app-env` trong compose production chuyển thêm `COMMUNITY_LEADERBOARD_ENABLED`.
       - **Tab đang mở.** Tab đang mở nhận thay đổi ở lần tải trang đầy đủ tiếp theo (`/theme-init.js` là `no-cache` và không bị nginx cache).
   14. **Backfill.**
       - Task `contributions_backfill` dùng chính reconciler, mặc định dry-run, chạy theo lô 50.
@@ -11226,23 +11241,31 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
   9. Nuốt lỗi hook mà không có hàng đợi bền: lỗi ngoài cửa sổ 30 ngày không bao giờ được sửa.
   10. Đọc công tắc từ DB ở mỗi request: `/theme-init.js` phụ thuộc DB ở mọi lần tải trang mà không có lợi ích với một process api.
   11. Biến môi trường ghi đè DB: hai nguồn sự thật, và công tắc admin có thể không có tác dụng.
+  12. Chỉ phát SSE từ process ghi: mất phần lớn thông báo, vì hoàn thành sự kiện, backfill và sửa lệch chạy trong process `task` có hub riêng.
+  13. `LISTEN/NOTIFY` giữa các process: cần một kết nối riêng ngoài pool và xử lý kết nối lại, trong khi độ trễ 15 s là đủ cho một thông báo.
+  14. Cho đọc mọi revision cũ bằng `as_of`: ai cũng dựng lại được dòng thời gian điểm của mọi thành viên công khai, gồm cả các lần thu hồi mà lịch sử công khai đã ẩn.
 - **Rationale**:
   - Sổ cái chỉ ghi thêm cộng một reconciler tất định cho cùng một kết quả ở hook, backfill và sửa lệch, nên retry và chạy lại tự nhiên idempotent.
   - Chỉ ghi điểm khi sự kiện `completed`, trạng thái cuối không hủy được, khớp với mọi tính năng sau sự kiện hiện có.
   - Một khóa ghi duy nhất là chấp nhận được vì ghi sổ cái hiếm: không ghi khi quét vé tại cửa.
   - Công tắc runtime dùng lại bảng, mẫu snapshot và audit sẵn có. Điều kiện bật biến quy trình phát hành thành ràng buộc trong code.
+  - `public_revision` được tăng trong cùng transaction với các dòng sổ cái, nên watcher ở process api không bỏ sót thay đổi nào, dù process nào đã ghi.
 - **Trade-offs**:
   - Điểm tham dự xuất hiện sau khi sự kiện hoàn thành (task chạy 10 phút/lần), không ngay tại cửa.
   - Mọi lần ghi sổ cái được tuần tự hóa.
   - Điều kiện công khai không nằm trong snapshot: `as_of` chỉ cố định điểm.
   - Hook lỗi dẫn tới nhất quán sau, ở lần chạy sửa lệch kế tiếp, thay vì ngay lập tức. Xóa sự kiện có thể trả 503 khi khóa sổ cái bận.
   - Tab đang mở chỉ nhận công tắc mới khi tải lại trang.
+  - Thông báo bảng xếp hạng đến chậm tối đa một chu kỳ watcher (15 s) cộng throttle 5 s. Topic riêng của từng thành viên chỉ có cho lần ghi trong process api.
+  - Snapshot phân trang chỉ giữ được 30 phút sau khi có kết quả mới.
   - Thêm 9 bảng và 9 hành động audit.
 - **Consequences**:
   - **Database.** Migration thuận (additive) mới. `deploy/postgres/harden.sql` thêm quyền cho các bảng mới. `src/app.rs::truncate` xóa các bảng mới theo thứ tự con trước cha.
-  - **Thứ tự khóa.** Thêm khóa lá `contribution_ledger_state` vào thứ tự khóa toàn cục ở mục 5.6.
+  - **Thứ tự khóa.** Thêm vào mục 5.6: các sự kiện được ghi dòng bị khóa (`FOR UPDATE` hoặc `FOR KEY SHARE`) trước khóa lá `contribution_ledger_state`; sau khóa lá chỉ còn các kiểm tra khóa ngoại không tạo vòng; không luồng ghi sổ cái nào khóa `users` `FOR UPDATE`.
   - **Audit CHECK.** `ck_admin_audit_logs_action` và `ck_admin_audit_logs_action_target_pair` được định nghĩa lại. PR merge sau, giữa nhánh này và `feat/multi-account-switch`, phải viết lại hợp của hai danh sách, gồm `policy.feature_switch_updated` và `policy.multi_account_updated`.
-  - **nginx.** `deploy/nginx/nginx.conf.template` thêm location upload bằng chứng.
+  - **nginx.** `deploy/nginx/nginx.conf.template` thêm location upload bằng chứng và location ảnh đại diện công khai của thành viên (không có `api-headers.conf`).
+  - **Storage.** Tiền tố `contribution-evidence/` được thêm vào policy minio-init của `deploy/docker-compose.prod.yml` và `deploy/docker-compose.dev.yml`, vào `docs/runbooks/go-live-checklist.md` và `docs/runbooks/db-restore.md`. Hệ thống đang chạy phải chạy lại `minio-init` hoặc mở rộng IAM policy trước lần upload bằng chứng đầu tiên.
+  - **Process api.** `Hooks::after_routes` khởi động watcher thông báo và kiểm tra biến môi trường của công tắc; process `task`, `scheduler`, worker và `db` không chạy hai việc này.
   - **Trang cài đặt.** `/admin/settings` có thêm mục "Feature switches". `GET /theme-init.js` đọc công tắc thay cho cấu hình.
   - **Quy trình phát hành.** Thêm các bước: backfill dry-run → backfill → `contributions_reconcile mode:report scope:all` → bật công tắc trong Admin settings (runbook `docs/runbooks/community-leaderboard-rollout.md`).
   - **Tài liệu.** Khi hiện thực xong, cập nhật tài liệu sản phẩm, kiến trúc, API, database, phân quyền, quyền riêng tư và design system:

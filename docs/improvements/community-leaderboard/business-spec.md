@@ -2,7 +2,7 @@
 
 > **Status (2026-12-20):**
 >
-> - **Approval.** The owner approved this specification (request record Parts A-C; Part C is binding). Revision 2 follows the design review and adds the owner's addendum of 2026-12-20 on runtime switches (section 12).
+> - **Approval.** The owner approved this specification (request record Parts A-C; Part C is binding). Revision 2 followed the first design review and added the owner's addendum of 2026-12-20 on runtime switches (section 12). Revision 3 follows the second design review: rules 28, 41, 43 and 49, and the Q&A row in section 3.
 > - **Implementation.** Work is in progress on `feat/community-leaderboard`. Nothing is merged or deployed.
 > - **Related documents.** The architecture decision is ADR-056 in `docs/SYSTEM_DESIGN.md` section 17. This document states the business rules. The technical reference (`technical-reference.md`, next to this file) and the rollout runbook (`docs/runbooks/community-leaderboard-rollout.md`) land with the implementation.
 
@@ -71,7 +71,7 @@ An activity earns automatic points only when someone other than the member confi
 | Main speaker talk | the speaker participation is approved, the event is completed, and the speaker is not a no-show. A no-show is defined by the existing tracking rule: the event used door check-in, and the speaker had a ticket and no check-in. Online events, which have no door check-in, need approval and completion only | the event start |
 | Co-speaker talk | the co-speaker participation is approved (it exists only while an accepted invitation sits on an approved talk), the event is completed, and the co-speaker is not a no-show (same rule) | the event start |
 | Volunteer task | an organizer marked the assignment completed (volunteers cannot complete their own), and the event is completed | the event start |
-| Q&A question | an admin other than the author marked it answered, it is not anonymous, and the event is completed | when the question was asked |
+| Q&A question | the admin who last marked it answered is not its author, it is not anonymous, and the event is completed | when the question was asked |
 | Topic proposal | an admin other than the author moved it to "accepted for CFP" or "scheduled" | the first approval after the topic was last reopened. Later moves to "scheduled" or "archived" don't change it. A topic award is not linked to an event |
 
 7. Nothing else earns automatic points: registrations, staff assignments, certificates, badges, feedback, polls, reactions, recaps, resources, referrals and check-in staffing do not.
@@ -132,7 +132,8 @@ An activity earns automatic points only when someone other than the member confi
 28. Files go to the existing private storage:
     - PDF, PNG, JPEG or WebP, at most 10 MiB, with content checks;
     - images are re-encoded to at most 1,920 pixels on the longest side, which removes embedded metadata;
-    - only admins with a contribution capability can download them.
+    - only admins with a contribution capability can download them;
+    - a file that no operation uses within an hour is deleted.
 29. Links must be https to a public host. The platform never opens or downloads them.
 30. Evidence, internal reasons, who made an adjustment, and audit data are visible only to admins with a contribution capability. Public pages and the member's own view show the public description only.
 
@@ -160,8 +161,10 @@ An activity earns automatic points only when someone other than the member confi
     - +10 in January, -10 in February and +10 in March gives 10, reached in March.
 40. Periods are all time (the default), a calendar year, or a calendar month, with boundaries in Asia/Ho_Chi_Minh time, counted by contribution time. A reversal counts in the period of the row it cancels and keeps its own recording time for audit.
 41. The board does not reorder while someone reads it.
-    - When results change, a notice offers a refresh, and the page shows when its data was last updated. With live updates switched off, the notice appears on the next page load that sees newer data.
-    - Pages of one view read the same snapshot, so ranks do not shift between pages.
+    - When results change, a notice offers a refresh, and the page shows when its data was last updated.
+    - With live updates switched on, the notice appears within about 15 seconds of a change, including changes recorded by scheduled jobs such as event completion. With live updates switched off, it appears on the next page load that sees newer data.
+    - Pages of one view read the same snapshot, so ranks do not shift between pages. A snapshot stays readable for 30 minutes after newer results arrive. After that, the next page shows the latest results for the whole board and says so.
+    - Nobody can read older states of the board, so a member's past totals can't be compared to find removed points.
 
 ### 10. Leaderboard and contribution pages
 
@@ -176,7 +179,7 @@ An activity earns automatic points only when someone other than the member confi
     - **Overview:** the total, "All-time rank N of M" and events contributed.
     - **Breakdown by kind:** shares over counted positive points, with adjustments listed separately.
     - **Trend:** monthly, over 12 or 24 months.
-    - **History:** paginated. Public visitors see the rows that count, which add up to the total. The member also sees reversed rows, struck through and labelled.
+    - **History:** paginated. Public visitors see the rows that count, which add up to the total, and can't see whether a row replaced an earlier one. The member also sees reversed rows, struck through and labelled.
 44. Gold, silver and bronze are a documented design-system exception.
     - They are limited to avatar rings, rank numerals and a small honor mark, with contrast-checked Light and Ink values.
     - No glow, metallic gradients, shimmer, decorative shadows, glass, hover elevation, confetti or gaming effects.
@@ -202,7 +205,7 @@ An activity earns automatic points only when someone other than the member confi
     - **Ink theme off.** Everyone gets the Light theme and the theme controls disappear. Each visitor's saved choice is kept and comes back when the switch is turned on again. Any admin may change this switch.
     - **Community leaderboard.** Only admins with the configure capability may change it, and each change needs a fresh identity check. Turning it off hides the board and the contribution pages at once.
     - **Audit.** Every change is written to the admin audit log with the old and new value.
-49. `INK_THEME_ENABLED` and `COMMUNITY_LEADERBOARD_ENABLED` only set each switch's first value. After that, the setting saved by the admins wins, and the server only logs a warning when the environment says otherwise.
+49. `INK_THEME_ENABLED` and `COMMUNITY_LEADERBOARD_ENABLED` only set each switch's first value. After that, the setting saved by the admins wins. When the environment says otherwise, the web server logs one warning each time it starts, and nothing else changes.
 
 ### 13. Out of scope
 
