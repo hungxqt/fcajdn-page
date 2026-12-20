@@ -138,6 +138,10 @@ describe('ManageAccountsPage', () => {
 
     expect(await screen.findByText('Your account list on this browser is out of sync')).toBeInTheDocument();
     expect(screen.getByText(/A new list keeps you signed in as Nguyễn Văn An/)).toBeInTheDocument();
+    // The notice is the only message: no error alert, and no claim that nobody is signed in.
+    expect(screen.queryByText('That did not work')).toBeNull();
+    expect(screen.queryByText('No accounts are signed in on this browser.')).toBeNull();
+    expect(screen.getByText('The accounts on this browser could not be listed.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Start a new account list on this browser' }));
     await waitFor(() => expect(screen.queryByText('Your account list on this browser is out of sync')).toBeNull());
     expect(browser.calls('POST', '/api/v1/auth/accounts/regroup')).toHaveLength(1);

@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { useAuth } from '../../context/AuthContext';
+import { isAccountGroupChanged } from '../../lib/accountsApi';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { readNextParam, withNextParam } from '../../lib/redirect';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
@@ -45,7 +46,8 @@ export function AccountChooserPage() {
         await refreshAccounts();
         if (active) setLoadError(null);
       } catch (err) {
-        if (active) setLoadError(getFriendlyErrorMessage(err));
+        // A list that answered 409 twice is out of sync: the notice says so.
+        if (active && !isAccountGroupChanged(err)) setLoadError(getFriendlyErrorMessage(err));
       } finally {
         if (active) setLoading(false);
       }
@@ -89,7 +91,9 @@ export function AccountChooserPage() {
               {loadError}
             </Alert>
           ) : members.length === 0 ? (
-            <p className="ui-m-0 text-sm text-text-muted">No other accounts are signed in on this browser.</p>
+            accountsOutOfSync ? null : (
+              <p className="ui-m-0 text-sm text-text-muted">No other accounts are signed in on this browser.</p>
+            )
           ) : (
             <ul aria-label="Accounts on this browser" className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-2 p-0">
               {members.map((member) => {

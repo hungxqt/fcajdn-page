@@ -143,8 +143,15 @@ function MemberSummary({ member, busy }: { member: AccountMemberView; busy: bool
       <span className="min-w-0 flex-1">
         <span className="block truncate">{member.user.name}</span>
         <span className="block truncate text-xs font-normal text-text-muted">{member.user.email}</span>
+        {state ? (
+          // Under the email: the name stays readable in the narrow dropdown.
+          <span className="mt-1 ui-flex">
+            <Badge tone={member.state === 'unavailable' ? 'neutral' : 'outline'} className="whitespace-nowrap">
+              {state}
+            </Badge>
+          </span>
+        ) : null}
       </span>
-      {state ? <Badge tone={member.state === 'unavailable' ? 'neutral' : 'outline'}>{state}</Badge> : null}
       {busy ? <span className="sr-only">Switching…</span> : null}
     </>
   );

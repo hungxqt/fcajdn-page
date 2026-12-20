@@ -10,7 +10,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { LoadingState } from '../../components/ui/Feedback';
 import { toast } from '../../components/ui/shadcn/toast';
 import { useAuth } from '../../context/AuthContext';
-import { isSwitchBlockedByLimit, memberReauthLabel } from '../../lib/accountsApi';
+import { isAccountGroupChanged, isSwitchBlockedByLimit, memberReauthLabel } from '../../lib/accountsApi';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AccountMemberView } from '../../types/api';
@@ -47,7 +47,8 @@ export function ManageAccountsPage() {
       try {
         await refreshAccounts();
       } catch (err) {
-        if (active) setError(getFriendlyErrorMessage(err));
+        // A list that answered 409 twice is out of sync: the notice says so and offers Regroup.
+        if (active && !isAccountGroupChanged(err)) setError(getFriendlyErrorMessage(err));
       } finally {
         if (active) setLoading(false);
       }
@@ -72,7 +73,8 @@ export function ManageAccountsPage() {
       if (result) toast.success(`${target.user.name} was removed from this browser.`);
     } catch (err) {
       setRemoveTarget(null);
-      setError(getFriendlyErrorMessage(err));
+      // Out of sync after a second 409: the notice explains it and offers a new list.
+      if (!isAccountGroupChanged(err)) setError(getFriendlyErrorMessage(err));
     } finally {
       setRemoving(false);
     }
@@ -124,7 +126,12 @@ export function ManageAccountsPage() {
           {loading && list.length === 0 ? (
             <LoadingState label="Loading accounts…" />
           ) : list.length === 0 ? (
-            <p className="ui-m-0 text-sm text-text-muted">No accounts are signed in on this browser.</p>
+            // A signed-in list always holds the active account: empty means it did not load.
+            <p className="ui-m-0 text-sm text-text-muted">
+              {accountsOutOfSync || error
+                ? 'The accounts on this browser could not be listed.'
+                : 'No accounts are signed in on this browser.'}
+            </p>
           ) : (
             <ul aria-label="Accounts on this browser" className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-3 p-0">
               {list.map((member) => (
