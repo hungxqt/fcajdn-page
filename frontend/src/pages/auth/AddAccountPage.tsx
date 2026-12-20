@@ -132,7 +132,7 @@ export function AddAccountPage() {
     landing.oauthError && !HANDLED_OAUTH_ERRORS.has(landing.oauthError)
       ? getOAuthErrorMessage(landing.oauthError)
       : null;
-  const members = (accounts?.accounts ?? []).filter((account) => account.id !== null);
+  const members = (accounts?.accounts ?? []).filter((account) => account.id !== null && !account.active);
 
   return (
     <div className="auth-container">
@@ -179,15 +179,17 @@ export function AddAccountPage() {
                   className="ui-flex ui-flex-wrap ui-items-center ui-gap-3 rounded-md border border-solid border-border-hairline p-3"
                 >
                   <AccountIdentity member={member} />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    aria-label={`Sign in again as ${member.user.name}`}
-                    onClick={() => requestAccountVerification(member, { fromPath })}
-                  >
-                    Sign in again
-                  </Button>
+                  {member.state === 'unavailable' ? null : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Sign in again as ${member.user.name}`}
+                      onClick={() => requestAccountVerification(member, { fromPath })}
+                    >
+                      Sign in again
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
