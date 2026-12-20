@@ -189,7 +189,12 @@ export function AccountMenuDropdown({ inAdminArea }: AccountMenuProps) {
           />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-(--layout-sidebar-width)">
+      {/* Bounded by the space Radix measured, so every item stays reachable on a short screen. */}
+      <DropdownMenuContent
+        align="end"
+        collisionPadding={8}
+        className="w-(--layout-sidebar-width) max-h-(--radix-dropdown-menu-content-available-height)"
+      >
         {multiAccountEnabled ? (
           <>
             <DropdownMenuLabel className="normal-case tracking-normal">
