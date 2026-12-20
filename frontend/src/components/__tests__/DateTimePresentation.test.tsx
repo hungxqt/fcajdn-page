@@ -39,6 +39,7 @@ const FIXTURE_NOW = new Date('2026-12-15T00:00:00Z');
 
 describe('shared date/time rendering', () => {
   it('shows a Vietnam-time range in an event card and preserves meaningful badges', () => {
+    vi.setSystemTime(FIXTURE_NOW);
     const { container } = render(<MemoryRouter><ul><EventRowCard event={event} /></ul></MemoryRouter>);
     expect(screen.getByText('09:00 AM')).toBeInTheDocument();
     expect(screen.getByText('11:00 AM')).toBeInTheDocument();

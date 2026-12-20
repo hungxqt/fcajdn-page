@@ -1,5 +1,6 @@
 import {
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -12,7 +13,6 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { AccountTransitionOverlay } from '../components/auth/AccountTransitionOverlay';
-import { VerifyAccountDialog } from '../components/auth/VerifyAccountDialog';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { toast } from '../components/ui/shadcn/toast';
@@ -62,6 +62,7 @@ import {
 import { getFriendlyErrorMessage, type StepUpAllowedMethod } from '../lib/errors';
 import { eventStreamManager } from '../lib/eventStream';
 import { isAbortError } from '../lib/httpRetry';
+import { lazyNamed } from '../lib/lazyRoute';
 import { clearRememberedAuthReturnPath } from '../lib/redirect';
 import {
   clearAllRegistrationDrafts,
@@ -168,6 +169,11 @@ interface SwitchProgress {
 }
 
 const AUTH_CHANNEL_NAME = 'eventhub-auth';
+// The sign-in form behind "Verify it's you" loads on demand, as the sign-in page does.
+const VerifyAccountDialog = lazyNamed(
+  () => import('../components/auth/VerifyAccountDialog'),
+  'VerifyAccountDialog',
+);
 const LOGIN_OPERATION_TIMEOUT_MS = 30_000;
 /** A switch waits this long for the tab's in-flight mutations ("Finishing your last change"). */
 const MUTATION_DRAIN_TIMEOUT_MS = 10_000;
@@ -1777,11 +1783,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         />
       ) : null}
       {verifyRequest ? (
-        <VerifyAccountDialog
-          key={verifyRequest.member.id ?? verifyRequest.member.user.id}
-          request={verifyRequest}
-          onClose={() => setVerifyRequest(null)}
-        />
+        <Suspense fallback={null}>
+          <VerifyAccountDialog
+            key={verifyRequest.member.id ?? verifyRequest.member.user.id}
+            request={verifyRequest}
+            onClose={() => setVerifyRequest(null)}
+          />
+        </Suspense>
       ) : null}
     </AuthContext.Provider>
   );
