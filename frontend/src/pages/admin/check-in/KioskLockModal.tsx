@@ -193,7 +193,7 @@ export function KioskLockModal({
             onChange={(e) => setClearCache(e.target.checked)}
             className="size-4 shrink-0"
           />
-          <span>Clear offline encrypted verification pack on unlock</span>
+          <span>Clear offline attendee list on unlock</span>
         </label>
 
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 border-x-0 border-b-0 border-t border-solid border-border-hairline pt-3">
@@ -226,7 +226,7 @@ export function KioskLockModal({
             }}
           >
             <LogOut className="size-4" aria-hidden="true" />
-            Clear cache & sign out
+            Clear attendee list & sign out
           </Button>
         </div>
       </div>

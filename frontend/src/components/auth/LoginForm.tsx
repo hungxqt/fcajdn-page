@@ -360,7 +360,8 @@ export function LoginForm({
    * fresh bootstrap that must still show multi-account on for this tab's identity (A14).
    */
   const prepareAddSubmit = async (): Promise<boolean> => {
-    if (isLogin) return true;
+    // A plain sign-in also runs the guards first (the legacy offline move, ADR 3.10.6).
+    if (isLogin) return beforeAccountOperation({ operation: 'sign_in' });
     const proceed = await beforeAccountOperation({
       operation: reauthAccount ? 'reauth' : 'add',
       accountId: reauthAccount?.id ?? null,

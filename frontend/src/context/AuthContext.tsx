@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { AccountTransitionOverlay } from '../components/auth/AccountTransitionOverlay';
+import { OfflineCheckInGuardHost } from '../components/auth/OfflineCheckInGuardHost';
 import { Button } from '../components/ui/Button';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { toast } from '../components/ui/shadcn/toast';
@@ -63,6 +64,13 @@ import { getFriendlyErrorMessage, type StepUpAllowedMethod } from '../lib/errors
 import { eventStreamManager } from '../lib/eventStream';
 import { isAbortError } from '../lib/httpRetry';
 import { lazyNamed } from '../lib/lazyRoute';
+import {
+  afterOfflineBootstrap,
+  offlineAccountOperationGuard,
+  purgeRostersNotOwnedBy,
+  startOfflineLifecycle,
+} from '../lib/offlineBridge';
+import { noteOwnerSessionExpiry, setOfflineSessionConfirmer } from '../lib/offlineSession';
 import { clearRememberedAuthReturnPath } from '../lib/redirect';
 import {
   clearAllRegistrationDrafts,
@@ -74,6 +82,7 @@ import {
   abortInFlightGets,
   beforeAccountOperation,
   getPendingTransition,
+  registerBeforeAccountOperation,
   requestTransition,
   runSessionEndHandlers,
   setTransitionHandler,
@@ -111,11 +120,13 @@ export type AuthPhase =
  * `signed_out`: the server confirmed the sign-out and local state was cleared.
  * `superseded`: the browser holds another identity; the transition handler took over and local
  * state was kept (ADR-multi-account 3.9.4).
+ * `cancelled`: a guard before the operation stopped it (the offline check-in guard's Cancel) and
+ * nothing was sent.
  */
-export type SignOutResult = 'signed_out' | 'superseded';
+export type SignOutResult = 'signed_out' | 'superseded' | 'cancelled';
 
 /** `cancelled`: a guard before the operation stopped it and nothing was sent. */
-export type SignOutAllAccountsResult = SignOutResult | 'cancelled';
+export type SignOutAllAccountsResult = SignOutResult;
 
 /**
  * `switched`: the tab is reloading as the target account. `returned`: the tab is back on the
@@ -332,6 +343,37 @@ function pruneDraftsAfterBootstrap(boot: BootstrapAuthResult, activeUserId: stri
   pruneRegistrationDrafts(activeUserId ? [activeUserId] : []);
 }
 
+/** The account a bootstrap shows as this browser's active one; `null`: nobody may hold a roster. */
+function rosterOwnerOf(boot: BootstrapAuthResult): string | null {
+  if (!boot.authenticated || !boot.user) return null;
+  if (boot.user.status === 'suspended' || boot.user.status === 'deactivated') return null;
+  return boot.user.id;
+}
+
+/** A stuck IndexedDB never holds the page longer than this. */
+const ROSTER_PURGE_WAIT_MS = 2_000;
+
+/**
+ * ADR-multi-account 3.10.4: attendee rosters of an owner whose session ended, or who is no
+ * longer the browser's active account, are purged. When this tab is leaving the account it
+ * shows, the new state waits for the purge (bounded), so that account's roster is gone before
+ * the new state renders; otherwise the purge runs alongside (other owners' rosters are
+ * unreadable to this tab anyway) and `null` is returned. Pending check-ins are never touched.
+ */
+function purgeRostersBeforeApplying(boot: BootstrapAuthResult): Promise<void> | null {
+  const owner = rosterOwnerOf(boot);
+  const purge = purgeRostersNotOwnedBy(owner).catch(() => undefined);
+  const shown = getCurrentAccountContext();
+  if (shown === null || shown === ANONYMOUS_ACCOUNT_CONTEXT || shown === owner) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    purge,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ROSTER_PURGE_WAIT_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 interface AuthContextValue {
   user: UserView | null;
   status: AuthStatus;
@@ -454,6 +496,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const confirmRequestRef = useRef<ConfirmRequest | null>(null);
   /** Switches, adds and re-auths whose answer may change this browser's account (ADR 3.9.4). */
   const accountEntriesRef = useRef(0);
+  /** The first applied bootstrap of this page load runs the legacy offline move (ADR 3.10.6). */
+  const firstBootstrapAppliedRef = useRef(false);
 
   // A new page lifecycle: mutations wait for this provider's first bootstrap (ADR 3.9.1, 3.9.2).
   useLayoutEffect(() => {
@@ -705,6 +749,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pruneDraftsAfterBootstrap(boot, me.id);
       updateSessionError(null);
       applyUserState(me);
+      noteOwnerSessionExpiry(me.id, boot.session_expires_in);
       setKioskLockedEventId(boot.kiosk_locked_event_id ?? null);
       setSuspendedReason(null);
       setDeactivatedReason(null);
@@ -761,6 +806,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applySignedOutState, updateSessionError],
   );
 
+  /**
+   * After a bootstrap was applied: the first one of a page load runs the legacy v1 move (ADR
+   * 3.10.6); every one that shows a signed-in owner online syncs that owner's pending
+   * check-ins (3.10.5). A page about to reload as another account does neither.
+   */
+  const afterBootstrapApplied = useCallback((boot: BootstrapAuthResult, result: SyncResult) => {
+    if (result.outcome !== 'in_place') return;
+    const firstOfPage = !firstBootstrapAppliedRef.current;
+    firstBootstrapAppliedRef.current = true;
+    afterOfflineBootstrap(boot, { firstOfPage, signedIn: result.user !== null });
+  }, []);
+
   /** One bootstrap, applied through the identity table; a newer run supersedes it. */
   const runBootstrapSync = useCallback(
     (options?: { forceRefresh?: boolean }): Promise<SyncResult> => {
@@ -778,7 +835,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
             return SUPERSEDED;
           }
-          return applyBootstrapResult(boot);
+          const purging = purgeRostersBeforeApplying(boot);
+          if (purging) {
+            await purging;
+            if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
+              return SUPERSEDED;
+            }
+          }
+          const result = applyBootstrapResult(boot);
+          afterBootstrapApplied(boot, result);
+          return result;
         } catch (err) {
           if (
             isAbortError(err) ||
@@ -797,7 +863,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       latestSyncRef.current = flight;
       return flight;
     },
-    [applyBootstrapError, applyBootstrapResult],
+    [afterBootstrapApplied, applyBootstrapError, applyBootstrapResult],
   );
 
   const refreshUser = useCallback(
@@ -838,6 +904,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setTransitionHandler(null);
     };
   }, [handleAccountTransition]);
+
+  // Offline check-in v2 (ADR-multi-account 3.10): the guard before account operations, the
+  // retention and roster checks at start and every minute, and the `online` sync trigger. All of
+  // it loads on demand, only where offline data may exist.
+  useEffect(() => {
+    const unregisterGuard = registerBeforeAccountOperation(offlineAccountOperationGuard);
+    setOfflineSessionConfirmer(async () => {
+      await requestTransition('focus');
+    });
+    const stopLifecycle = startOfflineLifecycle();
+    return () => {
+      unregisterGuard();
+      setOfflineSessionConfirmer(null);
+      stopLifecycle();
+    };
+  }, []);
 
   useEffect(() => {
     setAdminMfaRequiredHandler(() => {
@@ -923,6 +1005,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (boot.authenticated && boot.user && boot.attempt_matched === true) {
           setMultiAccount(boot.multi_account ?? null);
           adoptSignedInUser(boot.user, boot.csrf_token);
+          noteOwnerSessionExpiry(boot.user.id, boot.session_expires_in);
           postAuthBroadcast({ type: 'login', userId: boot.user.id });
           return boot.user;
         }
@@ -1175,6 +1258,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           };
         }
         adoptSignedInUser(data.user, data.csrf_token);
+        noteOwnerSessionExpiry(data.user.id, data.expires_in);
         postAuthBroadcast({ type: 'login', userId: data.user.id });
         return { status: 'authenticated', user: data.user };
       } catch (err) {
@@ -1225,6 +1309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           skipAuthRedirect: true,
         });
         adoptSignedInUser(data.user, data.csrf_token);
+        noteOwnerSessionExpiry(data.user.id, data.expires_in);
         postAuthBroadcast({ type: 'login', userId: data.user.id });
         return data.user;
       } catch (err) {
@@ -1244,6 +1329,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setDeactivatedReason(null);
       updateSessionError(null);
       adoptSignedInUser(data.user, data.csrf_token);
+      noteOwnerSessionExpiry(data.user.id, data.expires_in);
       postAuthBroadcast({ type: 'login', userId: data.user.id });
       return data.user;
     },
@@ -1341,22 +1427,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(
     async (options?: unknown): Promise<SignOutResult> => {
-      const localOnly =
+      const flag = (name: 'localOnly' | 'skipOfflineGuard') =>
         typeof options === 'object' &&
         options !== null &&
-        'localOnly' in options &&
-        (options as { localOnly?: unknown }).localOnly === true;
-      if (localOnly) {
+        name in options &&
+        (options as Record<string, unknown>)[name] === true;
+      if (flag('localOnly')) {
         // The caller's own server call already ended the session (account deactivation).
         finishConfirmedSignOut(userRef.current?.id ?? null);
         return 'signed_out';
+      }
+      // Logout Current, flag on or off: the offline check-in guard first (ADR 3.10.5). The kiosk
+      // handles its own pending check-ins (3.10.8) and skips it.
+      if (!flag('skipOfflineGuard') && !(await beforeAccountOperation({ operation: 'sign_out' }))) {
+        return 'cancelled';
       }
       return signOutVia('/api/v1/auth/logout');
     },
     [finishConfirmedSignOut, signOutVia],
   );
 
-  const logoutAll = useCallback(() => signOutVia('/api/v1/auth/logout-all'), [signOutVia]);
+  const logoutAll = useCallback(async (): Promise<SignOutResult> => {
+    if (!(await beforeAccountOperation({ operation: 'sign_out_all_devices' }))) return 'cancelled';
+    return signOutVia('/api/v1/auth/logout-all');
+  }, [signOutVia]);
 
   /** A confirm dialog of this provider; resolves `true` on the confirming action. */
   const askConfirm = useCallback(
@@ -1547,7 +1641,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (member: AccountMemberView): Promise<{ signedOut: boolean; remaining: number } | null> => {
       const accountId = member.id;
       if (!accountId) return null;
-      if (!(await beforeAccountOperation({ operation: 'remove', accountId }))) return null;
+      if (!(await beforeAccountOperation({ operation: 'remove', accountId, activeAccount: member.active }))) {
+        return null;
+      }
       const response = await postRemoveAccount(accountId);
       if (response.signed_out) {
         // The active account was removed: this tab is signed out of it.
@@ -1791,6 +1887,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           />
         </Suspense>
       ) : null}
+      <OfflineCheckInGuardHost />
     </AuthContext.Provider>
   );
 }

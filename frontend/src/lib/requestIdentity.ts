@@ -396,16 +396,26 @@ export function runSessionEndHandlers(info: SessionEndInfo): Promise<void> {
   ).then(() => undefined);
 }
 
-// Guards before account operations (ADR 3.10.5, 3.10.6): phase 7 registers the offline check-in
-// guard and the legacy move here. Switch, add, re-auth, remove and "Sign out of all accounts on
-// this browser" await them before they send anything.
+// Guards before account operations (ADR 3.10.5, 3.10.6): the offline check-in guard and the legacy
+// move register here. Sign-in, switch, add, re-auth, remove and every sign-out await them before
+// they send anything.
 
-export type AccountOperation = 'switch' | 'add' | 'reauth' | 'remove' | 'sign_out_all_accounts';
+export type AccountOperation =
+  | 'sign_in'
+  | 'switch'
+  | 'add'
+  | 'reauth'
+  | 'remove'
+  | 'sign_out'
+  | 'sign_out_all_accounts'
+  | 'sign_out_all_devices';
 
 export interface AccountOperationInfo {
   operation: AccountOperation;
   /** The member the operation targets, when it has one. */
   accountId?: string | null;
+  /** Remove: the member is the active account, so this tab signs out. */
+  activeAccount?: boolean;
 }
 
 /** Resolves `false` to cancel the operation (nothing is sent). */

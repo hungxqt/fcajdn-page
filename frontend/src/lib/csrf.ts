@@ -8,6 +8,7 @@ import {
   parseRetryAfterSeconds,
   type SafeRetryOptions,
 } from './httpRetry';
+import { noteServerDate } from './offlineClock';
 
 export interface BootstrapAuthResult {
   authenticated: boolean;
@@ -348,6 +349,8 @@ async function fetchBootstrapInternal(
       throw await responseToApiError(response);
     }
 
+    // The first answer of each page also gives the offline check-in clock the server time (A3).
+    noteServerDate(response.headers.get('date'));
     const data = (await response.json()) as Partial<BootstrapAuthResult>;
     if (typeof data?.authenticated !== 'boolean' || typeof data?.csrf_token !== 'string') {
       throw new ApiError({

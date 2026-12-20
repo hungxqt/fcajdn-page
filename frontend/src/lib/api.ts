@@ -17,6 +17,7 @@ import {
   parseRetryAfterSeconds as parseHttpRetryAfterSeconds,
   sleepWithAbort,
 } from './httpRetry';
+import { noteServerDate } from './offlineClock';
 import {
   AccountContextBlockedError,
   confirmPreBootstrapResponse,
@@ -208,6 +209,12 @@ export interface ApiRequestOptions {
    * the browser's current identity instead of failing with `AccountContextBlockedError`.
    */
   accountOverlay?: boolean;
+  /**
+   * The identity this request must be sent for (offline check-in sync and discard: the records'
+   * owner, ADR-multi-account 3.10.5). When the tab's identity differs, nothing is sent and the
+   * call rejects with `AccountContextBlockedError`.
+   */
+  expectAccountContext?: string;
 }
 
 function isNonRetryableMutation(method: string, path: string): boolean {
@@ -434,6 +441,12 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     });
     const identity: AccountContextRequest =
       pendingIdentity instanceof Promise ? await pendingIdentity : pendingIdentity;
+    if (
+      options.expectAccountContext !== undefined &&
+      identity.sentContext !== options.expectAccountContext
+    ) {
+      throw new AccountContextBlockedError();
+    }
     const headers = identity.headers;
     const requestEpoch = getCsrfEpoch();
 
@@ -554,6 +567,8 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     }
 
     if (res.ok) {
+      // The offline check-in clock learns the server time from successful answers (A3).
+      noteServerDate(res.headers.get('date'));
       if (!text) {
         return undefined as T;
       }
@@ -1966,6 +1981,7 @@ export function getEventCheckInPack(
 export function syncEventCheckIns(
   eventId: string,
   payload: SyncCheckInsPayload,
+  options?: { accountContext?: string },
 ): Promise<SyncCheckInsResponse> {
   return apiFetch<SyncCheckInsResponse>(
     `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-ins/sync`,
@@ -1973,8 +1989,27 @@ export function syncEventCheckIns(
       method: 'POST',
       body: payload,
       retryOnTransient: false,
+      expectAccountContext: options?.accountContext,
     },
   );
+}
+
+/**
+ * `POST /api/v1/me/offline-check-ins/discards`: audits the owner's deliberate discard of the
+ * check-ins one event left unsynced on this device (ADR-multi-account 3.10.5). Answers 204; the
+ * device deletes the records only after it.
+ */
+export function discardOfflineCheckIns(
+  eventId: string,
+  count: number,
+  options?: { accountContext?: string },
+): Promise<void> {
+  return apiFetch<void>('/api/v1/me/offline-check-ins/discards', {
+    method: 'POST',
+    body: { event_id: eventId, count },
+    retryOnTransient: false,
+    expectAccountContext: options?.accountContext,
+  });
 }
 
 // ============================================================================

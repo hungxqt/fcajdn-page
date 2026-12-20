@@ -81,7 +81,9 @@ export function AccountSecuritySettings() {
     try {
       const result = await logoutAll();
       // `superseded`: this browser holds another account; the transition overlay takes over.
-      if (result !== 'superseded') navigate('/login');
+      // `cancelled`: the offline check-in guard's Cancel; nothing was sent.
+      if (result === 'signed_out') navigate('/login');
+      else if (result === 'cancelled') setLoggingOutAll(false);
     } catch (err) {
       setLogoutAllError(getFriendlyErrorMessage(err));
       setLoggingOutAll(false);

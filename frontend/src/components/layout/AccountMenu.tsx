@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { pendingCheckInsNotice, useOwnPendingCheckIns } from '@/hooks/useOwnPendingCheckIns';
 import { isSwitchBlockedByLimit, memberStateLabel } from '@/lib/accountsApi';
 import { getFriendlyErrorMessage } from '@/lib/errors';
 import { ACCOUNT_PATHS, authReturnPathFor, isAccountPath, withNextParam } from '@/lib/redirect';
@@ -62,7 +63,8 @@ function useAccountMenu() {
     auth.signOutCurrent().then(
       ({ result, chooser }) => {
         // `superseded`: this browser holds another account; the transition overlay takes over.
-        if (result === 'superseded') return;
+        // `cancelled`: the offline check-in guard's Cancel; the account stays signed in.
+        if (result !== 'signed_out') return;
         navigate(chooser ? withNextParam('/accounts/choose', returnPath) : '/events');
       },
       (err: unknown) => {
@@ -127,6 +129,22 @@ function CurrentAccountSummary({ privileged }: { privileged: boolean }) {
         </span>
       </div>
     </div>
+  );
+}
+
+/**
+ * The active account's own check-ins waiting to sync (ADR-multi-account 3.10.5): only the owner
+ * sees them, and never another account's count.
+ */
+function PendingCheckInsNotice({ inSheet = false }: { inSheet?: boolean }) {
+  const summary = useOwnPendingCheckIns();
+  if (!summary || summary.count === 0) return null;
+  const text = pendingCheckInsNotice(summary.count, summary.syncClosesAt);
+  if (inSheet) {
+    return <p className="ui-m-0 px-4 py-2 ui-text-xs text-text-muted">{text}</p>;
+  }
+  return (
+    <DropdownMenuLabel className="normal-case tracking-normal font-normal text-text-muted">{text}</DropdownMenuLabel>
   );
 }
 
@@ -200,6 +218,7 @@ export function AccountMenuDropdown({ inAdminArea }: AccountMenuProps) {
             <DropdownMenuLabel className="normal-case tracking-normal">
               <CurrentAccountSummary privileged={menu.activeEntry?.privileged === true} />
             </DropdownMenuLabel>
+            <PendingCheckInsNotice />
             {menu.others.length > 0 ? (
               <>
                 <DropdownMenuSeparator />
@@ -248,6 +267,7 @@ export function AccountMenuDropdown({ inAdminArea }: AccountMenuProps) {
               <span className="block truncate text-text-strong">{user.name}</span>
               <span className="block truncate font-normal text-text-muted">{user.email}</span>
             </DropdownMenuLabel>
+            <PendingCheckInsNotice />
             <DropdownMenuSeparator />
             <DropdownMenuItem asChild>
               <Link to={ACCOUNT_PATHS.profile}>
@@ -317,6 +337,7 @@ export function AccountMenuSheetItems({ inAdminArea }: AccountMenuProps) {
           <div className="px-4 py-2 ui-text-sm">
             <CurrentAccountSummary privileged={menu.activeEntry?.privileged === true} />
           </div>
+          <PendingCheckInsNotice inSheet />
           {menu.others.map((member) => (
             <SheetClose asChild key={member.id}>
               <button
@@ -352,7 +373,9 @@ export function AccountMenuSheetItems({ inAdminArea }: AccountMenuProps) {
             </Link>
           </SheetClose>
         </section>
-      ) : null}
+      ) : (
+        <PendingCheckInsNotice inSheet />
+      )}
       <SheetClose asChild>
         <Link
           to="/me"
