@@ -142,7 +142,7 @@ describe('account menu with multi-account off (D7)', () => {
 });
 
 describe('account menu with multi-account on (spec 3.7, ADR 3.9.5)', () => {
-  it('shows the current account, the other accounts with their state, and the menu entries', async () => {
+  it('MA-T4-08: shows the current account, the other accounts with their state (initials only), and the menu entries', async () => {
     const browser = installFakeBrowser();
     signedInGroup(browser, memberA, memberB, memberC, memberD);
     const user = userEvent.setup();
