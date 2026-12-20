@@ -51,7 +51,10 @@ function openDialog(onDiscarded = vi.fn(), onClose = vi.fn()) {
 
 async function continueToCount() {
   const first = await screen.findByRole('dialog', { name: 'Discard check-ins recorded offline?' });
-  fireEvent.click(within(first).getByRole('button', { name: 'Continue' }));
+  const button = within(first).getByRole('button', { name: 'Continue' });
+  // A pointer press focuses the button first, as in a browser.
+  button.focus();
+  fireEvent.click(button);
 }
 
 beforeEach(async () => {

@@ -82,6 +82,12 @@ function OfflineDiscardDialogBody({
     };
   }, [eventId, step]);
 
+  // The second confirmation reuses this dialog, so the button just pressed would keep the focus
+  // and now delete: the focus moves to the safe action.
+  useEffect(() => {
+    if (step === 'count') cancelRef.current?.focus();
+  }, [step]);
+
   const confirm = async () => {
     if (count === null || busy) return;
     setBusy(true);

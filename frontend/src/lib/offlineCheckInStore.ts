@@ -31,6 +31,7 @@ import {
   isServerConfirmed,
   offlineNow,
 } from './offlineClock';
+import { warmOfflineCheckInGuard } from './offlineGuardPresenter';
 import {
   getOfflineSessionConfirmer,
   getRosterValidUntil,
@@ -971,6 +972,8 @@ export async function saveOfflinePack(pack: CheckInPackResponse): Promise<Offlin
     });
   }
   notify();
+  // A roster downloads online and allows offline scans: load the guard's code while online.
+  warmOfflineCheckInGuard();
   return summaryFor(eventId, envelope, await countOwnPending(eventId));
 }
 

@@ -1,11 +1,13 @@
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { lazyNamed } from '@/lib/lazyRoute';
-import { setOfflineCheckInGuardPresenter, type OfflineGuardRequest } from '@/lib/offlineGuardPresenter';
+import {
+  setOfflineCheckInGuardDialogLoader,
+  setOfflineCheckInGuardPresenter,
+  type OfflineGuardRequest,
+} from '@/lib/offlineGuardPresenter';
 
-const OfflineCheckInGuardDialog = lazyNamed(
-  () => import('./OfflineCheckInGuardDialog'),
-  'OfflineCheckInGuardDialog',
-);
+const loadOfflineCheckInGuardDialog = () => import('./OfflineCheckInGuardDialog');
+const OfflineCheckInGuardDialog = lazyNamed(loadOfflineCheckInGuardDialog, 'OfflineCheckInGuardDialog');
 
 interface PendingGuard {
   request: OfflineGuardRequest;
@@ -18,6 +20,7 @@ export function OfflineCheckInGuardHost() {
   const pendingRef = useRef<PendingGuard | null>(null);
 
   useEffect(() => {
+    const unregisterLoader = setOfflineCheckInGuardDialogLoader(loadOfflineCheckInGuardDialog);
     const unregister = setOfflineCheckInGuardPresenter(
       (request) =>
         new Promise<boolean>((resolve) => {
@@ -30,6 +33,7 @@ export function OfflineCheckInGuardHost() {
     );
     return () => {
       unregister();
+      unregisterLoader();
       pendingRef.current?.resolve(false);
       pendingRef.current = null;
     };

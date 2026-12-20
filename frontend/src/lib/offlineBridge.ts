@@ -4,6 +4,7 @@
  * the store), so pages of visitors without offline data carry none of that code.
  */
 import type { BootstrapAuthResult } from './csrf';
+import { warmOfflineCheckInGuard } from './offlineGuardPresenter';
 import { offlineDataMayExist } from './offlineStoreProbe';
 import { registerSessionEndHandler, type AccountOperationInfo } from './requestIdentity';
 
@@ -15,6 +16,8 @@ let storeLoaded = false;
 export function loadOfflineStore(): Promise<StoreModule> {
   return import('./offlineCheckInStore').then((module) => {
     storeLoaded = true;
+    // This device may hold offline data: the guard must still open after the connection drops.
+    warmOfflineCheckInGuard();
     return module;
   });
 }
