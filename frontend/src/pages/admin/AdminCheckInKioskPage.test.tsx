@@ -121,6 +121,20 @@ describe('AdminCheckInKioskPage', () => {
       setUserDirectly: vi.fn(),
       clearSuspendedFlag: vi.fn(),
       clearDeactivatedFlag: vi.fn(),
+      multiAccountEnabled: false,
+      accountChooserState: false,
+      accounts: null,
+      accountsOutOfSync: false,
+      switchingAccountId: null,
+      refreshAccounts: vi.fn(),
+      switchAccount: vi.fn(),
+      requestAccountVerification: vi.fn(),
+      removeAccount: vi.fn(),
+      logoutAllAccounts: vi.fn(),
+      signOutCurrent: vi.fn(),
+      regroupAccounts: vi.fn(),
+      checkAddAccountAvailable: vi.fn(),
+      finishPasskeyAccountEntry: vi.fn(),
     });
 
     vi.spyOn(kioskApi, 'getKioskConfig').mockImplementation(mocks.getKioskConfig);

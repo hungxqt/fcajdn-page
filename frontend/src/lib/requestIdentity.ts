@@ -396,6 +396,38 @@ export function runSessionEndHandlers(info: SessionEndInfo): Promise<void> {
   ).then(() => undefined);
 }
 
+// Guards before account operations (ADR 3.10.5, 3.10.6): phase 7 registers the offline check-in
+// guard and the legacy move here. Switch, add, re-auth, remove and "Sign out of all accounts on
+// this browser" await them before they send anything.
+
+export type AccountOperation = 'switch' | 'add' | 'reauth' | 'remove' | 'sign_out_all_accounts';
+
+export interface AccountOperationInfo {
+  operation: AccountOperation;
+  /** The member the operation targets, when it has one. */
+  accountId?: string | null;
+}
+
+/** Resolves `false` to cancel the operation (nothing is sent). */
+type BeforeAccountOperationHandler = (info: AccountOperationInfo) => boolean | Promise<boolean>;
+
+const beforeAccountOperationHandlers = new Set<BeforeAccountOperationHandler>();
+
+export function registerBeforeAccountOperation(handler: BeforeAccountOperationHandler): () => void {
+  beforeAccountOperationHandlers.add(handler);
+  return () => {
+    beforeAccountOperationHandlers.delete(handler);
+  };
+}
+
+/** Runs the handlers in registration order; the first `false` cancels the operation. */
+export async function beforeAccountOperation(info: AccountOperationInfo): Promise<boolean> {
+  for (const handler of Array.from(beforeAccountOperationHandlers)) {
+    if (!(await handler(info))) return false;
+  }
+  return true;
+}
+
 /** Test helper: forget in-flight requests and transitions (a fresh page instance). */
 export function resetRequestIdentityForTests(): void {
   inFlightReads.clear();

@@ -2048,28 +2048,55 @@ export function deletePasskey(
   });
 }
 
-export function beginPasskeyLogin(): Promise<PasskeyAuthenticationOptionsResponse> {
+/**
+ * Add Account and re-authentication of a member (ADR-multi-account 3.5.1). Only these sign-ins
+ * send `intent` and `reauth_account_id`; a plain sign-in keeps today's request shape (3.9.7).
+ */
+export interface AddAccountRequestOptions {
+  /** The member pid to re-authenticate (`reauth_account_id`). */
+  reauthAccountId?: string | null;
+  /** Sent from the transition overlay (see `ApiRequestOptions.accountOverlay`). */
+  accountOverlay?: boolean;
+}
+
+/** The body fields of an add-mode sign-in; none for a plain sign-in. */
+export function addAccountFields(
+  add?: AddAccountRequestOptions | null,
+): { intent?: 'add_account'; reauth_account_id?: string } {
+  if (!add) return {};
+  return add.reauthAccountId
+    ? { intent: 'add_account', reauth_account_id: add.reauthAccountId }
+    : { intent: 'add_account' };
+}
+
+/** Passkey options; a re-authentication sends `{ reauth_account_id }`, anything else no body. */
+export function beginPasskeyLogin(
+  add?: AddAccountRequestOptions | null,
+): Promise<PasskeyAuthenticationOptionsResponse> {
   return apiFetch<PasskeyAuthenticationOptionsResponse>('/api/v1/auth/passkeys/login/options', {
     method: 'POST',
+    ...(add?.reauthAccountId ? { body: { reauth_account_id: add.reauthAccountId } } : {}),
     skipAuthRedirect: true,
     retryOnTransient: false,
+    accountOverlay: add?.accountOverlay,
   });
 }
 
 export function finishPasskeyLogin(
   payload: FinishPasskeyAuthenticationPayload,
-  options?: { attemptId?: string; timeoutMs?: number },
+  options?: { attemptId?: string; timeoutMs?: number; add?: AddAccountRequestOptions | null },
 ): Promise<LoginResponse> {
   const headers: Record<string, string> | undefined = options?.attemptId
     ? { 'X-Login-Attempt-Id': options.attemptId }
     : undefined;
   return apiFetch<LoginResponse>('/api/v1/auth/passkeys/login/finish', {
     method: 'POST',
-    body: payload,
+    body: options?.add ? { ...payload, ...addAccountFields(options.add) } : payload,
     headers,
     timeoutMs: options?.timeoutMs ?? 30_000,
     skipAuthRedirect: true,
     retryOnTransient: false,
+    accountOverlay: options?.add?.accountOverlay,
   });
 }
 
@@ -2675,15 +2702,23 @@ export interface StepUpCredentialPayload {
   step_up_token?: string | null;
 }
 
-export function startGoogleOAuth(payload?: {
-  intent?: 'login' | 'register';
-  redirect_after?: string | null;
-}): Promise<{ authorize_url: string }> {
+export function startGoogleOAuth(
+  payload?: {
+    intent?: 'login' | 'register' | 'add_account';
+    redirect_after?: string | null;
+    /** Re-authentication of a member; only with `intent: 'add_account'`. */
+    reauth_account_id?: string | null;
+  },
+  options?: { accountOverlay?: boolean },
+): Promise<{ authorize_url: string }> {
+  const body: Record<string, unknown> = { ...(payload ?? {}) };
+  if (!body.reauth_account_id) delete body.reauth_account_id;
   return apiFetch<{ authorize_url: string }>('/api/v1/auth/oauth/google/start', {
     method: 'POST',
-    body: payload ?? {},
+    body,
     skipAuthRedirect: true,
     retryOnTransient: false,
+    accountOverlay: options?.accountOverlay,
   });
 }
 

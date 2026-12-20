@@ -7,21 +7,45 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
 import { AccountTransitionOverlay } from '../components/auth/AccountTransitionOverlay';
-import { hasActiveUnsavedChanges } from '../hooks/useUnsavedChangesGuard';
+import { VerifyAccountDialog } from '../components/auth/VerifyAccountDialog';
+import { Button } from '../components/ui/Button';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { toast } from '../components/ui/shadcn/toast';
+import { bypassAllUnsavedChanges, hasActiveUnsavedChanges } from '../hooks/useUnsavedChangesGuard';
 import {
   ANONYMOUS_ACCOUNT_CONTEXT,
   applyBootstrapIdentity,
   beginAccountIdentityLifecycle,
   currentDocumentPath,
+  getBlockingAccountContext,
   getCurrentAccountContext,
+  getFirstRenderedUserPid,
   hardNavigate,
   releaseAccountIdentityWaiters,
 } from '../lib/accountContext';
-import { apiFetch, ApiError, setAdminMfaRequiredHandler } from '../lib/api';
+import {
+  isAccountGroupOutOfSync,
+  isMultiAccountEnabled,
+  listAccounts,
+  logoutAllAccounts as postLogoutAllAccounts,
+  noteBootstrapAccountGroupState,
+  regroupAccounts as postRegroupAccounts,
+  removeAccount as postRemoveAccount,
+  subscribeAccountGroupSync,
+  switchAccount as postSwitchAccount,
+} from '../lib/accountsApi';
+import {
+  addAccountFields,
+  apiFetch,
+  ApiError,
+  finishPasskeyLogin,
+  setAdminMfaRequiredHandler,
+} from '../lib/api';
 import {
   clearAvatarCache,
   clearPendingAvatarAttempt,
@@ -35,23 +59,34 @@ import {
   invalidateCsrfEpoch,
   type BootstrapAuthResult,
 } from '../lib/csrf';
-import { getFriendlyErrorMessage } from '../lib/errors';
+import { getFriendlyErrorMessage, type StepUpAllowedMethod } from '../lib/errors';
 import { eventStreamManager } from '../lib/eventStream';
 import { isAbortError } from '../lib/httpRetry';
-import { clearRegistrationDraftsForUser, pruneRegistrationDrafts } from '../lib/registrationDraft';
+import { clearRememberedAuthReturnPath } from '../lib/redirect';
+import {
+  clearAllRegistrationDrafts,
+  clearRegistrationDraftsForUser,
+  pruneRegistrationDrafts,
+} from '../lib/registrationDraft';
 import {
   AccountContextBlockedError,
   abortInFlightGets,
+  beforeAccountOperation,
   getPendingTransition,
   requestTransition,
   runSessionEndHandlers,
   setTransitionHandler,
+  waitForInFlightMutations,
   type AccountTransitionOutcome,
   type AccountTransitionReason,
   type SessionEndReason,
 } from '../lib/requestIdentity';
+import { landingAfterSwitch } from '../lib/routeAccess';
 import { purgeLegacyAuthStorage } from '../lib/storage';
 import type {
+  AccountListResponse,
+  AccountMemberView,
+  FinishPasskeyAuthenticationPayload,
   LoginFlowOutcome,
   LoginOutcomeResponse,
   LoginResponse,
@@ -78,8 +113,81 @@ export type AuthPhase =
  */
 export type SignOutResult = 'signed_out' | 'superseded';
 
+/** `cancelled`: a guard before the operation stopped it and nothing was sent. */
+export type SignOutAllAccountsResult = SignOutResult | 'cancelled';
+
+/**
+ * `switched`: the tab is reloading as the target account. `returned`: the tab is back on the
+ * account it was built for and unblocked in place (the overlay's "Switch back"). `reauth_required`:
+ * the "Verify it's you" dialog opened. `busy`: another switch of this tab is still running.
+ */
+export type AccountSwitchOutcome =
+  | 'switched'
+  | 'returned'
+  | 'cancelled'
+  | 'busy'
+  | 'reauth_required'
+  | 'failed';
+
+/** Add Account and member re-authentication (ADR-multi-account 3.5.1, 3.9.4). */
+export interface AddAccountSignIn {
+  /** The member pid to re-authenticate (`reauth_account_id`); absent when adding an account. */
+  reauthAccountId?: string | null;
+  /** The page the flow started from; the landing is derived from it and the new account. */
+  fromPath?: string | null;
+  /** The member being re-authenticated (its `privileged` flag keeps event-staff pages). */
+  account?: AccountMemberView | null;
+  /** Started from the transition overlay: returning to the page's first account unblocks it. */
+  fromOverlay?: boolean;
+}
+
+/** "Verify it's you" / "Sign in again" for one member of this browser's list. */
+export interface AccountVerificationRequest {
+  member: AccountMemberView;
+  /** Sign-in methods the account has (`allowed_methods` of `account_reauth_required`). */
+  allowedMethods: StepUpAllowedMethod[] | null;
+  fromPath?: string | null;
+  fromOverlay?: boolean;
+}
+
+/** Outcome of "Check whether adding an account is possible" before add-mode credentials go out. */
+export type AddAccountAvailability = 'available' | 'disabled' | 'identity_changed' | 'unreachable';
+
+interface ConfirmRequest {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  resolve: (confirmed: boolean) => void;
+}
+
+interface SwitchProgress {
+  accountId: string;
+  name: string;
+  phase: 'finishing' | 'switching';
+}
+
 const AUTH_CHANNEL_NAME = 'eventhub-auth';
 const LOGIN_OPERATION_TIMEOUT_MS = 30_000;
+/** A switch waits this long for the tab's in-flight mutations ("Finishing your last change"). */
+const MUTATION_DRAIN_TIMEOUT_MS = 10_000;
+const RECONCILE_RETRY_OPTIONS = {
+  maxAttempts: 2,
+  initialBackoffMs: 400,
+  backoffMultiplier: 2,
+  jitterMaxMs: 200,
+  attemptTimeoutMs: 5_000,
+  overallDeadlineMs: 10_000,
+};
+
+function uncertainAddOutcome(originalErr: unknown): ApiError {
+  return new ApiError({
+    status: originalErr instanceof ApiError ? originalErr.status : 408,
+    code: 'auth_outcome_uncertain',
+    description:
+      'Your connection was interrupted while signing in and we could not confirm whether the account was added. Check sign-in status before trying again.',
+  });
+}
 
 /**
  * Messages on `BroadcastChannel('eventhub-auth')`. The legacy `login` and `logout` are still posted
@@ -113,6 +221,10 @@ interface TransitionBlock {
   name: string | null;
   /** No unsaved changes: the tab reloads on its own and its content is unmounted. */
   reloading: boolean;
+  /** `paused`: another tab changed the account. `switching`: this tab switched on purpose. */
+  kind: 'paused' | 'switching';
+  /** The account this page was built for ("Switch back to <A>"); `null` when leaving on purpose. */
+  returnToUserId: string | null;
 }
 
 interface SyncResult {
@@ -121,6 +233,39 @@ interface SyncResult {
 }
 
 const SUPERSEDED: SyncResult = { outcome: 'superseded', user: null };
+
+/** Waits for an in-flight account entry (switch, add, re-auth) while counting it. */
+async function trackAccountEntry<T>(counter: { current: number }, run: () => Promise<T>): Promise<T> {
+  counter.current += 1;
+  try {
+    return await run();
+  } finally {
+    counter.current -= 1;
+  }
+}
+
+/** Serializes switches across this browser's tabs with the Web Lock, where the browser has it. */
+function withAccountSwitchLock<T>(run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks || typeof locks.request !== 'function') return run();
+  return locks.request('fcaj-account-switch', run) as Promise<T>;
+}
+
+function readAllowedMethods(err: ApiError): StepUpAllowedMethod[] | null {
+  const raw = err.errors?.allowed_methods;
+  if (!Array.isArray(raw)) return null;
+  const methods = raw.filter(
+    (m): m is StepUpAllowedMethod => m === 'password' || m === 'passkey' || m === 'google_oauth',
+  );
+  return methods.length > 0 ? methods : null;
+}
+
+function switchErrorMessage(err: unknown, name: string): string {
+  if (err instanceof ApiError && err.status === 409 && err.code === 'account_limit_reached') {
+    return 'Remove an account to switch. This browser already holds the most accounts it can.';
+  }
+  return `Could not switch to ${name}. ${getFriendlyErrorMessage(err)}`;
+}
 
 function createMemoryAttemptId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -171,15 +316,13 @@ function signOutFailedError(cause: unknown): ApiError {
 }
 
 /**
- * Removes registration drafts of users no longer signed in on this browser (ADR 3.9.6). While
- * other accounts may still be signed in here, nothing is removed: their ids come with the
- * account list (phase 6).
+ * Removes registration drafts of users no longer signed in on this browser (ADR 3.9.6). With an
+ * account group the account list names every member, so it prunes instead (`refreshAccounts`).
  */
 function pruneDraftsAfterBootstrap(boot: BootstrapAuthResult, activeUserId: string | null): void {
   const block = boot.multi_account;
   if (block?.out_of_sync) return;
-  const count = block?.account_count ?? 0;
-  if (count > 1 || (count === 1 && !activeUserId)) return;
+  if (isMultiAccountEnabled(block) && (block?.account_count ?? 0) > 0) return;
   pruneRegistrationDrafts(activeUserId ? [activeUserId] : []);
 }
 
@@ -198,17 +341,56 @@ interface AuthContextValue {
   multiAccount?: MultiAccountBootstrapView | null;
   /** Seconds until the current session expires, from the last bootstrap. */
   sessionExpiresIn?: number | null;
+  /** Multi-account is on and the API supports it; every multi-account entry point checks this. */
+  multiAccountEnabled: boolean;
+  /** No active account, but this browser still lists other accounts (the chooser applies). */
+  accountChooserState: boolean;
+  /** This browser's account list (memory only); `null` until loaded or without a group. */
+  accounts: AccountListResponse | null;
+  /** The account list lost its group token: offer "Start a new account list on this browser". */
+  accountsOutOfSync: boolean;
+  /** The member a switch of this tab is running for (items are disabled meanwhile). */
+  switchingAccountId: string | null;
+  refreshAccounts: (options?: { overlay?: boolean }) => Promise<AccountListResponse | null>;
+  switchAccount: (
+    member: AccountMemberView,
+    options?: { fromPath?: string | null; fromOverlay?: boolean },
+  ) => Promise<AccountSwitchOutcome>;
+  requestAccountVerification: (
+    member: AccountMemberView,
+    options?: Omit<AccountVerificationRequest, 'member' | 'allowedMethods'> & {
+      allowedMethods?: StepUpAllowedMethod[] | null;
+    },
+  ) => void;
+  /** Rejects with the server error; `null` when a guard cancelled it. */
+  removeAccount: (member: AccountMemberView) => Promise<{ signedOut: boolean; remaining: number } | null>;
+  /** "Sign out of all accounts on this browser"; same failure rules as `logout`. */
+  logoutAllAccounts: () => Promise<SignOutAllAccountsResult>;
+  /** Logout Current, then whether the chooser applies (other accounts remain). */
+  signOutCurrent: () => Promise<{ result: SignOutResult; chooser: boolean }>;
+  /** "Start a new account list on this browser" (Regroup). */
+  regroupAccounts: () => Promise<void>;
+  /** A14: a fresh bootstrap before add-mode credentials are sent. */
+  checkAddAccountAvailable: () => Promise<AddAccountAvailability>;
+  /** Passkey finish of an add or re-auth, then the landing (the ceremony runs in the form). */
+  finishPasskeyAccountEntry: (
+    payload: FinishPasskeyAuthenticationPayload,
+    attemptId: string,
+    add: AddAccountSignIn,
+  ) => Promise<UserView>;
   kioskLockedEventId: string | null;
   setKioskLockedEventId: (eventId: string | null) => void;
   isAdmin: boolean;
-  login: (email: string, password: string) => Promise<LoginFlowOutcome>;
+  /** With `add`, the sign-in adds (or re-authenticates) an account of this browser. */
+  login: (email: string, password: string, add?: AddAccountSignIn) => Promise<LoginFlowOutcome>;
   completeMfaLogin: (params: {
     mfaChallengeToken?: string;
     code?: string;
     recoveryCode?: string;
+    add?: AddAccountSignIn;
   }) => Promise<UserView>;
   completePasskeyLogin: (response: LoginResponse) => UserView;
-  reconcilePasskeyLogin: (attemptId: string, err: unknown) => Promise<UserView>;
+  reconcilePasskeyLogin: (attemptId: string, err: unknown, add?: AddAccountSignIn) => Promise<UserView>;
   register: (params: {
     email: string;
     password: string;
@@ -241,6 +423,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [multiAccount, setMultiAccount] = useState<MultiAccountBootstrapView | null>(null);
   const [sessionExpiresIn, setSessionExpiresIn] = useState<number | null>(null);
   const [transitionBlock, setTransitionBlock] = useState<TransitionBlock | null>(null);
+  const [accounts, setAccounts] = useState<AccountListResponse | null>(null);
+  const [accountsUnsupported, setAccountsUnsupported] = useState(false);
+  const [switchProgress, setSwitchProgress] = useState<SwitchProgress | null>(null);
+  const [verifyRequest, setVerifyRequest] = useState<AccountVerificationRequest | null>(null);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const accountsOutOfSync = useSyncExternalStore(
+    subscribeAccountGroupSync,
+    isAccountGroupOutOfSync,
+    isAccountGroupOutOfSync,
+  );
 
   const userRef = useRef<UserView | null>(null);
   const sessionErrorRef = useRef<string | null>(null);
@@ -249,6 +441,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const authChannelRef = useRef<BroadcastChannel | null>(null);
   const latestSyncRef = useRef<Promise<SyncResult> | null>(null);
   const transitionBlockRef = useRef<TransitionBlock | null>(null);
+  const accountsSeqRef = useRef(0);
+  const accountsKeyRef = useRef<string | null>(null);
+  const accountsUnsupportedRef = useRef(false);
+  const switchInFlightRef = useRef(false);
+  const confirmRequestRef = useRef<ConfirmRequest | null>(null);
+  /** Switches, adds and re-auths whose answer may change this browser's account (ADR 3.9.4). */
+  const accountEntriesRef = useRef(0);
 
   // A new page lifecycle: mutations wait for this provider's first bootstrap (ADR 3.9.1, 3.9.2).
   useLayoutEffect(() => {
@@ -314,11 +513,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * stop its traffic and reload, unless a form has unsaved changes (ADR-multi-account 3.9.3).
    */
   const enterBlockedReload = useCallback((serverUser: UserView) => {
-    const keepContent = hasActiveUnsavedChanges();
+    // This tab is already leaving for the account it switched to on purpose.
+    if (transitionBlockRef.current?.kind === 'switching') return;
+    // A switch, add or re-auth of this tab still waits for its answer, which decides where the
+    // tab goes; no reload starts here ("Reload as …" stays the way out).
+    const keepContent = hasActiveUnsavedChanges() || accountEntriesRef.current > 0;
     const block: TransitionBlock = {
       userId: serverUser.id,
       name: serverUser.name ?? null,
       reloading: !keepContent,
+      kind: 'paused',
+      returnToUserId: getFirstRenderedUserPid(),
     };
     transitionBlockRef.current = block;
     flushSync(() => {
@@ -333,7 +538,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /** The browser is back on an identity this page may render: unblock in place. */
   const leaveBlockedState = useCallback(() => {
-    if (!transitionBlockRef.current) return;
+    const block = transitionBlockRef.current;
+    // A tab leaving on purpose stays covered until the new page replaces it.
+    if (!block || block.kind === 'switching') return;
     transitionBlockRef.current = null;
     setTransitionBlock(null);
     eventStreamManager.resume();
@@ -390,12 +597,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applyUserState, cancelPendingMeFetch, enterBlockedReload, updateSessionError],
   );
 
+  /**
+   * Loads this browser's account list (memory only). A 404 means an API without multi-account,
+   * which hides every entry point for this page (ADR 3.9.7). The list names every signed-in
+   * account, so it also prunes the registration drafts of accounts no longer listed (3.9.6).
+   */
+  const refreshAccounts = useCallback(
+    async (options?: { overlay?: boolean }): Promise<AccountListResponse | null> => {
+      if (accountsUnsupportedRef.current) return null;
+      const seq = ++accountsSeqRef.current;
+      try {
+        const list = await listAccounts({ accountOverlay: options?.overlay });
+        if (seq !== accountsSeqRef.current) return list;
+        if (!list) {
+          accountsUnsupportedRef.current = true;
+          setAccountsUnsupported(true);
+          setAccounts(null);
+          return null;
+        }
+        setAccounts(list);
+        pruneRegistrationDrafts(list.accounts.map((account) => account.user.id));
+        return list;
+      } catch (err) {
+        if (seq === accountsSeqRef.current && err instanceof ApiError) {
+          if (err.status === 403 && err.code === 'multi_account_disabled') {
+            setMultiAccount((prev) => (prev ? { enabled: false } : prev));
+            setAccounts(null);
+          } else if (err.status === 401) {
+            setAccounts(null);
+          }
+        }
+        throw err;
+      }
+    },
+    [],
+  );
+
+  /** After a bootstrap: load the list when this browser's group changed (count or identity). */
+  const syncAccountsAfterBootstrap = useCallback(
+    (boot: BootstrapAuthResult, identity: string) => {
+      const block = boot.multi_account;
+      const count =
+        isMultiAccountEnabled(block) && !block?.out_of_sync ? (block?.account_count ?? 0) : 0;
+      if (count === 0 || accountsUnsupportedRef.current) {
+        accountsKeyRef.current = null;
+        accountsSeqRef.current += 1;
+        setAccounts(null);
+        return;
+      }
+      const key = `${identity}:${count}`;
+      if (accountsKeyRef.current === key) return;
+      accountsKeyRef.current = key;
+      void refreshAccounts().catch(() => undefined);
+    },
+    [refreshAccounts],
+  );
+
   const applyBootstrapResult = useCallback(
     (boot: BootstrapAuthResult): SyncResult => {
       if (typeof boot.google_oauth_enabled === 'boolean') {
         setGoogleOAuthEnabled(boot.google_oauth_enabled);
       }
       setMultiAccount(boot.multi_account ?? null);
+      noteBootstrapAccountGroupState(boot.multi_account);
       if (!boot.authenticated || !boot.user) {
         applyBootstrapIdentity(ANONYMOUS_ACCOUNT_CONTEXT);
         leaveBlockedState();
@@ -408,6 +672,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           setMfaPendingFromBootstrap(false);
         }
+        syncAccountsAfterBootstrap(boot, ANONYMOUS_ACCOUNT_CONTEXT);
         return { outcome: 'in_place', user: null };
       }
       const me = boot.user;
@@ -437,9 +702,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setKioskLockedEventId(boot.kiosk_locked_event_id ?? null);
       setSuspendedReason(null);
       setDeactivatedReason(null);
+      syncAccountsAfterBootstrap(boot, me.id);
       return { outcome: 'in_place', user: me };
     },
-    [applySignedOutState, applyUserState, enterBlockedReload, leaveBlockedState, updateSessionError],
+    [
+      applySignedOutState,
+      applyUserState,
+      enterBlockedReload,
+      leaveBlockedState,
+      syncAccountsAfterBootstrap,
+      updateSessionError,
+    ],
   );
 
   const applyBootstrapError = useCallback(
@@ -696,8 +969,184 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [adoptSignedInUser, postAuthBroadcast],
   );
 
+  /**
+   * The browser now uses `nextUser` because this tab switched to, added or re-authenticated an
+   * account (ADR-multi-account 3.9.4): tell the other tabs, cover the page and reload at the
+   * landing the server's answer allows. Back on the account this page was built for (the
+   * overlay's "Switch back"), the page unblocks in place with its form intact.
+   */
+  const enterAccount = useCallback(
+    (nextUser: UserView, csrfToken: string | null, add: AddAccountSignIn): 'in_place' | 'reloading' => {
+      cancelPendingMeFetch();
+      clearAvatarCache();
+      if (csrfToken) {
+        advanceSessionCsrfEpoch(csrfToken);
+      }
+      clearRememberedAuthReturnPath();
+      postAuthBroadcast({ type: 'account_switched', userId: nextUser.id });
+      postAuthBroadcast({ type: 'login', userId: nextUser.id });
+      if (add.fromOverlay && nextUser.id === getFirstRenderedUserPid()) {
+        applyBootstrapIdentity(nextUser.id);
+        setSwitchProgress(null);
+        setVerifyRequest(null);
+        leaveBlockedState();
+        applyUserState(nextUser);
+        accountsKeyRef.current = null;
+        void refreshAccounts().catch(() => undefined);
+        return 'in_place';
+      }
+      const landing = landingAfterSwitch(
+        add.fromPath ?? currentDocumentPath(),
+        nextUser,
+        add.account ?? null,
+      );
+      applyBootstrapIdentity(nextUser.id);
+      const block: TransitionBlock = {
+        userId: nextUser.id,
+        name: nextUser.name ?? null,
+        reloading: true,
+        kind: 'switching',
+        returnToUserId: null,
+      };
+      transitionBlockRef.current = block;
+      flushSync(() => {
+        setSwitchProgress(null);
+        setVerifyRequest(null);
+        setTransitionBlock(block);
+      });
+      eventStreamManager.suspend();
+      abortInFlightGets();
+      bypassAllUnsavedChanges();
+      hardNavigate(landing);
+      return 'reloading';
+    },
+    [applyUserState, cancelPendingMeFetch, leaveBlockedState, postAuthBroadcast, refreshAccounts],
+  );
+
+  /** An add-mode answer was lost in transit: the attempt id tells whether the account was added. */
+  const reconcileAddAttempt = useCallback(
+    async (attemptId: string, originalErr: unknown, add: AddAccountSignIn): Promise<UserView> => {
+      let boot: BootstrapAuthResult;
+      try {
+        boot = await bootstrapAuth({
+          forceRefresh: true,
+          attemptId,
+          retryOptions: RECONCILE_RETRY_OPTIONS,
+        });
+      } catch {
+        throw uncertainAddOutcome(originalErr);
+      }
+      if (boot.authenticated && boot.user && boot.attempt_matched === true) {
+        setMultiAccount(boot.multi_account ?? null);
+        enterAccount(boot.user, boot.csrf_token, add);
+        return boot.user;
+      }
+      throw uncertainAddOutcome(originalErr);
+    },
+    [enterAccount],
+  );
+
+  /** Password step of Add Account or of a member's re-authentication. */
+  const addAccountWithPassword = useCallback(
+    (email: string, password: string, add: AddAccountSignIn): Promise<LoginFlowOutcome> => {
+      const attemptId = createMemoryAttemptId();
+      return trackAccountEntry(accountEntriesRef, async (): Promise<LoginFlowOutcome> => {
+        try {
+          const data = await apiFetch<LoginOutcomeResponse>('/api/v1/auth/login', {
+            method: 'POST',
+            body: { email: email.trim(), password, ...addAccountFields(add) },
+            headers: { 'X-Login-Attempt-Id': attemptId },
+            timeoutMs: LOGIN_OPERATION_TIMEOUT_MS,
+            skipAuthRedirect: true,
+            accountOverlay: add.fromOverlay,
+          });
+          if ('status' in data && data.status === 'mfa_required') {
+            return {
+              status: 'mfa_required',
+              mfaChallengeToken: data.mfa_challenge_token,
+              expiresIn: data.expires_in,
+            };
+          }
+          enterAccount(data.user, data.csrf_token, add);
+          return { status: 'authenticated', user: data.user };
+        } catch (err) {
+          if (isAmbiguousTransportError(err)) {
+            return { status: 'authenticated', user: await reconcileAddAttempt(attemptId, err, add) };
+          }
+          throw err;
+        }
+      });
+    },
+    [enterAccount, reconcileAddAttempt],
+  );
+
+  /** TOTP or recovery-code step of Add Account or re-authentication (also after Google). */
+  const addAccountWithMfa = useCallback(
+    (
+      params: { mfaChallengeToken?: string; code?: string; recoveryCode?: string },
+      add: AddAccountSignIn,
+    ): Promise<UserView> => {
+      const attemptId = createMemoryAttemptId();
+      return trackAccountEntry(accountEntriesRef, async () => {
+        try {
+          const body: Record<string, string | null> = {
+            code: params.code ?? null,
+            recovery_code: params.recoveryCode ?? null,
+            ...addAccountFields(add),
+          };
+          if (params.mfaChallengeToken) {
+            body.mfa_challenge_token = params.mfaChallengeToken;
+          }
+          const data = await apiFetch<LoginResponse>('/api/v1/auth/login/mfa', {
+            method: 'POST',
+            body,
+            headers: { 'X-Login-Attempt-Id': attemptId },
+            timeoutMs: LOGIN_OPERATION_TIMEOUT_MS,
+            skipAuthRedirect: true,
+            accountOverlay: add.fromOverlay,
+          });
+          enterAccount(data.user, data.csrf_token, add);
+          return data.user;
+        } catch (err) {
+          if (isAmbiguousTransportError(err)) {
+            return reconcileAddAttempt(attemptId, err, add);
+          }
+          throw err;
+        }
+      });
+    },
+    [enterAccount, reconcileAddAttempt],
+  );
+
+  const finishPasskeyAccountEntry = useCallback(
+    (
+      payload: FinishPasskeyAuthenticationPayload,
+      attemptId: string,
+      add: AddAccountSignIn,
+    ): Promise<UserView> =>
+      trackAccountEntry(accountEntriesRef, async () => {
+        try {
+          const data = await finishPasskeyLogin(payload, {
+            attemptId,
+            add: { reauthAccountId: add.reauthAccountId, accountOverlay: add.fromOverlay },
+          });
+          enterAccount(data.user, data.csrf_token, add);
+          return data.user;
+        } catch (err) {
+          if (isAmbiguousTransportError(err)) {
+            return reconcileAddAttempt(attemptId, err, add);
+          }
+          throw err;
+        }
+      }),
+    [enterAccount, reconcileAddAttempt],
+  );
+
   const login = useCallback(
-    async (email: string, password: string): Promise<LoginFlowOutcome> => {
+    async (email: string, password: string, add?: AddAccountSignIn): Promise<LoginFlowOutcome> => {
+      if (add) {
+        return addAccountWithPassword(email, password, add);
+      }
       setSuspendedReason(null);
       setDeactivatedReason(null);
       updateSessionError(null);
@@ -731,7 +1180,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [adoptSignedInUser, postAuthBroadcast, reconcileAttemptSession, updateSessionError],
+    [
+      addAccountWithPassword,
+      adoptSignedInUser,
+      postAuthBroadcast,
+      reconcileAttemptSession,
+      updateSessionError,
+    ],
   );
 
   const completeMfaLogin = useCallback(
@@ -739,7 +1194,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mfaChallengeToken?: string;
       code?: string;
       recoveryCode?: string;
+      add?: AddAccountSignIn;
     }): Promise<UserView> => {
+      if (params.add) {
+        return addAccountWithMfa(params, params.add);
+      }
       setSuspendedReason(null);
       setDeactivatedReason(null);
       setAuthPhase('verifying_mfa');
@@ -770,7 +1229,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [adoptSignedInUser, postAuthBroadcast, reconcileAttemptSession],
+    [addAccountWithMfa, adoptSignedInUser, postAuthBroadcast, reconcileAttemptSession],
   );
 
   const completePasskeyLogin = useCallback(
@@ -786,13 +1245,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const reconcilePasskeyLogin = useCallback(
-    async (attemptId: string, err: unknown): Promise<UserView> => {
+    async (attemptId: string, err: unknown, add?: AddAccountSignIn): Promise<UserView> => {
       if (isAmbiguousTransportError(err)) {
-        return await reconcileAttemptSession(attemptId, err);
+        return add
+          ? await reconcileAddAttempt(attemptId, err, add)
+          : await reconcileAttemptSession(attemptId, err);
       }
       throw err;
     },
-    [reconcileAttemptSession],
+    [reconcileAddAttempt, reconcileAttemptSession],
   );
 
   const register = useCallback(
@@ -891,6 +1352,271 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logoutAll = useCallback(() => signOutVia('/api/v1/auth/logout-all'), [signOutVia]);
 
+  /** A confirm dialog of this provider; resolves `true` on the confirming action. */
+  const askConfirm = useCallback(
+    (request: Omit<ConfirmRequest, 'resolve'>): Promise<boolean> =>
+      new Promise<boolean>((resolve) => {
+        const pending: ConfirmRequest = { ...request, resolve };
+        confirmRequestRef.current = pending;
+        setConfirmRequest(pending);
+      }),
+    [],
+  );
+
+  const settleConfirm = useCallback((confirmed: boolean) => {
+    const pending = confirmRequestRef.current;
+    confirmRequestRef.current = null;
+    setConfirmRequest(null);
+    pending?.resolve(confirmed);
+  }, []);
+
+  const requestAccountVerification = useCallback(
+    (
+      member: AccountMemberView,
+      options?: Omit<AccountVerificationRequest, 'member' | 'allowedMethods'> & {
+        allowedMethods?: StepUpAllowedMethod[] | null;
+      },
+    ) => {
+      setVerifyRequest({
+        member,
+        allowedMethods: options?.allowedMethods ?? null,
+        fromPath: options?.fromPath ?? null,
+        fromOverlay: options?.fromOverlay === true,
+      });
+    },
+    [],
+  );
+
+  /**
+   * Switch in the menu, the chooser, Manage accounts or the overlay (ADR-multi-account 3.9.4):
+   * unsaved-changes confirm, the guards before account operations, this tab's in-flight mutations,
+   * then one request under the Web Lock `fcaj-account-switch`, a broadcast, the overlay and the
+   * reload at the landing. A member that needs a sign-in opens "Verify it's you"; any other
+   * failure keeps the current account after a confirming bootstrap.
+   */
+  const switchAccount = useCallback(
+    async (
+      member: AccountMemberView,
+      options?: { fromPath?: string | null; fromOverlay?: boolean },
+    ): Promise<AccountSwitchOutcome> => {
+      const accountId = member.id;
+      if (!accountId) return 'failed';
+      if (switchInFlightRef.current) return 'busy';
+      switchInFlightRef.current = true;
+      const fromOverlay = options?.fromOverlay === true;
+      const name = member.user.name;
+      try {
+        if (!fromOverlay && hasActiveUnsavedChanges()) {
+          const proceed = await askConfirm({
+            title: 'Switch account without saving?',
+            description: `You have unsaved changes on this page. Switching to ${name} reloads the page and discards them.`,
+            confirmLabel: 'Switch account',
+            cancelLabel: 'Stay on page',
+          });
+          if (!proceed) return 'cancelled';
+        }
+        if (!(await beforeAccountOperation({ operation: 'switch', accountId }))) return 'cancelled';
+        setSwitchProgress({ accountId, name, phase: 'finishing' });
+        await waitForInFlightMutations(MUTATION_DRAIN_TIMEOUT_MS);
+        setSwitchProgress({ accountId, name, phase: 'switching' });
+        return await withAccountSwitchLock(() =>
+          trackAccountEntry(accountEntriesRef, async (): Promise<AccountSwitchOutcome> => {
+            try {
+              const response = await postSwitchAccount(accountId, { accountOverlay: fromOverlay });
+              const entered = enterAccount(response.user, response.csrf_token, {
+                fromPath: options?.fromPath ?? null,
+                account: response.account,
+                fromOverlay,
+              });
+              return entered === 'in_place' ? 'returned' : 'switched';
+            } catch (err) {
+              setSwitchProgress(null);
+              // Blocked meanwhile, or the browser holds another identity: the transition handler
+              // and its overlay take over.
+              if (err instanceof AccountContextBlockedError) return 'failed';
+              if (err instanceof ApiError && err.code === 'account_context_mismatch') return 'failed';
+              if (err instanceof ApiError && err.status === 403 && err.code === 'account_reauth_required') {
+                requestAccountVerification(member, {
+                  allowedMethods: readAllowedMethods(err),
+                  fromPath: options?.fromPath ?? null,
+                  fromOverlay,
+                });
+                return 'reauth_required';
+              }
+              toast.error(switchErrorMessage(err, name));
+              void refreshUser({ forceRefresh: true })
+                .then(() => refreshAccounts({ overlay: fromOverlay }))
+                .catch(() => undefined);
+              return 'failed';
+            }
+          }),
+        );
+      } finally {
+        switchInFlightRef.current = false;
+      }
+    },
+    [askConfirm, enterAccount, refreshAccounts, refreshUser, requestAccountVerification],
+  );
+
+  /** After this tab signed out: does the browser still list other accounts (chooser state)? */
+  const refreshChooserState = useCallback(async (): Promise<boolean> => {
+    accountsKeyRef.current = null;
+    accountsSeqRef.current += 1;
+    setAccounts(null);
+    try {
+      const boot = await bootstrapAuth({ forceRefresh: true });
+      if (boot.authenticated) {
+        // Someone signed in meanwhile; the transition handler applies it.
+        void requestTransition('broadcast');
+        return false;
+      }
+      setMultiAccount(boot.multi_account ?? null);
+      noteBootstrapAccountGroupState(boot.multi_account);
+      return isMultiAccountEnabled(boot.multi_account) && (boot.multi_account?.account_count ?? 0) > 0;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  /**
+   * Logout Current from the account menu. When other accounts may remain on this browser, a
+   * bootstrap decides whether the chooser applies (ADR 3.5.3, MA-T4-09); otherwise the flow and
+   * its destination are today's.
+   */
+  const signOutCurrent = useCallback(async (): Promise<{ result: SignOutResult; chooser: boolean }> => {
+    const othersMayRemain =
+      isMultiAccountEnabled(multiAccount) && (multiAccount?.account_count ?? 0) > 1;
+    const result = await logout();
+    if (result !== 'signed_out' || !othersMayRemain) return { result, chooser: false };
+    return { result, chooser: await refreshChooserState() };
+  }, [logout, multiAccount, refreshChooserState]);
+
+  /**
+   * "Sign out of all accounts on this browser" (ADR 3.5.3): the server first, then every draft and
+   * this tab's state, then the broadcast. When the group could not be verified (`remaining: null`)
+   * and a bootstrap still reports accounts, the call is repeated once (MA-T8-13).
+   */
+  const logoutAllAccounts = useCallback(async (): Promise<SignOutAllAccountsResult> => {
+    if (!(await beforeAccountOperation({ operation: 'sign_out_all_accounts' }))) return 'cancelled';
+    const userId = userRef.current?.id ?? null;
+    let response;
+    try {
+      response = await postLogoutAllAccounts();
+    } catch (err) {
+      if (!isIdentityRefusal(err)) {
+        throw signOutFailedError(err);
+      }
+      const outcome = await (getPendingTransition() ?? requestTransition('sign_out_refused'));
+      const current = getCurrentAccountContext();
+      if (
+        outcome === 'reload' ||
+        (outcome === 'in_place' && current !== null && current !== ANONYMOUS_ACCOUNT_CONTEXT && current !== userId)
+      ) {
+        return 'superseded';
+      }
+      throw signOutFailedError(err);
+    }
+    if (response.remaining === null) {
+      try {
+        const boot = await bootstrapAuth({ forceRefresh: true });
+        if ((boot.multi_account?.account_count ?? 0) > 0) {
+          await postLogoutAllAccounts();
+        }
+      } catch {
+        // This tab is signed out already; the other accounts stay listed until the next attempt.
+      }
+    }
+    finishConfirmedSignOut(userId);
+    clearAllRegistrationDrafts();
+    accountsKeyRef.current = null;
+    accountsSeqRef.current += 1;
+    setAccounts(null);
+    setMultiAccount((prev) => (prev ? { enabled: prev.enabled } : prev));
+    postAuthBroadcast({ type: 'accounts_changed' });
+    return 'signed_out';
+  }, [finishConfirmedSignOut, postAuthBroadcast]);
+
+  /** Remove one account from this browser (Manage accounts). */
+  const removeAccount = useCallback(
+    async (member: AccountMemberView): Promise<{ signedOut: boolean; remaining: number } | null> => {
+      const accountId = member.id;
+      if (!accountId) return null;
+      if (!(await beforeAccountOperation({ operation: 'remove', accountId }))) return null;
+      const response = await postRemoveAccount(accountId);
+      if (response.signed_out) {
+        // The active account was removed: this tab is signed out of it.
+        finishConfirmedSignOut(userRef.current?.id ?? null);
+        await refreshChooserState();
+      } else {
+        clearRegistrationDraftsForUser(member.user.id);
+        setMultiAccount((prev) =>
+          prev && prev.account_count !== undefined ? { ...prev, account_count: response.remaining } : prev,
+        );
+        accountsKeyRef.current = null;
+        void refreshAccounts().catch(() => undefined);
+      }
+      postAuthBroadcast({ type: 'accounts_changed' });
+      return { signedOut: response.signed_out, remaining: response.remaining };
+    },
+    [finishConfirmedSignOut, postAuthBroadcast, refreshAccounts, refreshChooserState],
+  );
+
+  /**
+   * "Start a new account list on this browser" (Regroup, ADR 3.5.3). A 409
+   * `account_group_in_sync` means the list was fine after all; either way the list reloads.
+   */
+  const regroupAccounts = useCallback(async (): Promise<void> => {
+    try {
+      await postRegroupAccounts();
+    } catch (err) {
+      if (!(err instanceof ApiError && err.code === 'account_group_in_sync')) throw err;
+    }
+    accountsKeyRef.current = null;
+    await refreshUser({ forceRefresh: true });
+    await refreshAccounts().catch(() => undefined);
+    postAuthBroadcast({ type: 'accounts_changed' });
+  }, [postAuthBroadcast, refreshAccounts, refreshUser]);
+
+  /**
+   * A14: a fresh bootstrap right before add-mode credentials go out. Refuses when the API has no
+   * `multi_account` block or it is off, and when the browser changed account meanwhile.
+   */
+  const checkAddAccountAvailable = useCallback(async (): Promise<AddAccountAvailability> => {
+    const expected = getBlockingAccountContext() ?? getCurrentAccountContext();
+    let boot: BootstrapAuthResult;
+    try {
+      boot = await bootstrapAuth({ forceRefresh: true });
+    } catch {
+      return 'unreachable';
+    }
+    const identity = boot.authenticated && boot.user ? boot.user.id : ANONYMOUS_ACCOUNT_CONTEXT;
+    if (expected !== null && identity !== expected) {
+      void requestTransition('account_context_mismatch');
+      return 'identity_changed';
+    }
+    setMultiAccount(boot.multi_account ?? null);
+    noteBootstrapAccountGroupState(boot.multi_account);
+    return isMultiAccountEnabled(boot.multi_account) && !accountsUnsupportedRef.current
+      ? 'available'
+      : 'disabled';
+  }, []);
+
+  // While another tab's switch pauses this one, the list tells whether "Switch back" is possible.
+  const pausedForSwitchBack = Boolean(
+    transitionBlock && transitionBlock.kind === 'paused' && !transitionBlock.reloading,
+  );
+  const multiAccountEnabled = isMultiAccountEnabled(multiAccount) && !accountsUnsupported;
+  useEffect(() => {
+    if (!pausedForSwitchBack || !multiAccountEnabled) return undefined;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void refreshAccounts({ overlay: true }).catch(() => undefined);
+    });
+    return () => {
+      active = false;
+    };
+  }, [multiAccountEnabled, pausedForSwitchBack, refreshAccounts]);
+
   const clearSuspendedFlag = useCallback(() => {
     setSuspendedReason(null);
   }, []);
@@ -898,6 +1624,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearDeactivatedFlag = useCallback(() => {
     setDeactivatedReason(null);
   }, []);
+
+  const accountChooserState =
+    !user && multiAccountEnabled && (multiAccount?.account_count ?? 0) > 0;
+  const switchingAccountId = switchProgress?.accountId ?? null;
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -913,6 +1643,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mfaPending: mfaPendingFromBootstrap || authPhase === 'verifying_mfa',
       multiAccount,
       sessionExpiresIn,
+      multiAccountEnabled,
+      accountChooserState,
+      accounts,
+      accountsOutOfSync,
+      switchingAccountId,
+      refreshAccounts,
+      switchAccount,
+      requestAccountVerification,
+      removeAccount,
+      logoutAllAccounts,
+      signOutCurrent,
+      regroupAccounts,
+      checkAddAccountAvailable,
+      finishPasskeyAccountEntry,
       kioskLockedEventId,
       setKioskLockedEventId,
       isAdmin: user?.role === 'admin',
@@ -940,6 +1684,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       mfaPendingFromBootstrap,
       multiAccount,
       sessionExpiresIn,
+      multiAccountEnabled,
+      accountChooserState,
+      accounts,
+      accountsOutOfSync,
+      switchingAccountId,
+      refreshAccounts,
+      switchAccount,
+      requestAccountVerification,
+      removeAccount,
+      logoutAllAccounts,
+      signOutCurrent,
+      regroupAccounts,
+      checkAddAccountAvailable,
+      finishPasskeyAccountEntry,
       kioskLockedEventId,
       login,
       completeMfaLogin,
@@ -955,14 +1713,74 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  // "Switch back to <A>" while another tab's switch pauses this one (ADR 3.9.3, MA-T3-17).
+  const switchBackMember =
+    pausedForSwitchBack && transitionBlock?.returnToUserId && accounts
+      ? (accounts.accounts.find(
+          (account) =>
+            account.id !== null &&
+            !account.active &&
+            account.state !== 'unavailable' &&
+            account.user.id === transitionBlock.returnToUserId,
+        ) ?? null)
+      : null;
+  const switchBackAction = switchBackMember ? (
+    <Button
+      type="button"
+      variant="secondary"
+      loading={switchingAccountId === switchBackMember.id}
+      disabled={switchingAccountId !== null}
+      onClick={() => {
+        if (switchBackMember.state === 'ready') {
+          void switchAccount(switchBackMember, { fromOverlay: true });
+        } else {
+          requestAccountVerification(switchBackMember, { fromOverlay: true });
+        }
+      }}
+    >
+      {`Switch back to ${switchBackMember.user.name}`}
+    </Button>
+  ) : undefined;
+
   return (
     <AuthContext.Provider value={value}>
       {/* A tab about to reload as another account keeps none of the previous account's page. */}
       {transitionBlock?.reloading ? null : children}
       {transitionBlock ? (
         <AccountTransitionOverlay
+          variant={transitionBlock.kind}
           accountName={transitionBlock.name}
           reloading={transitionBlock.reloading}
+          secondaryAction={switchBackAction}
+        />
+      ) : switchProgress ? (
+        <AccountTransitionOverlay
+          variant="switching"
+          accountName={switchProgress.name}
+          status={
+            switchProgress.phase === 'finishing'
+              ? 'Finishing your last change…'
+              : `Switching to ${switchProgress.name}…`
+          }
+        />
+      ) : null}
+      {confirmRequest ? (
+        <ConfirmDialog
+          open
+          destructive
+          title={confirmRequest.title}
+          description={confirmRequest.description}
+          confirmLabel={confirmRequest.confirmLabel}
+          cancelLabel={confirmRequest.cancelLabel}
+          onConfirm={() => settleConfirm(true)}
+          onCancel={() => settleConfirm(false)}
+        />
+      ) : null}
+      {verifyRequest ? (
+        <VerifyAccountDialog
+          key={verifyRequest.member.id ?? verifyRequest.member.user.id}
+          request={verifyRequest}
+          onClose={() => setVerifyRequest(null)}
         />
       ) : null}
     </AuthContext.Provider>

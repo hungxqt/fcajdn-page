@@ -1,21 +1,9 @@
-import { ACCOUNT_PATHS, isAccountPath } from '@/lib/redirect';
-import { Award, LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Menu, QrCode } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { getFriendlyErrorMessage } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import { authReturnPathFor, withNextParam } from '@/lib/redirect';
-import { Button, buttonVariants } from '@/components/ui/Button';
-import { toast } from '@/components/ui/shadcn/toast';
-import { UserAvatar } from '@/components/ui/UserAvatar';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/shadcn/dropdown-menu';
+import { buttonVariants } from '@/components/ui/Button';
 import {
   Sheet,
   SheetClose,
@@ -25,14 +13,11 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/shadcn/sheet';
-import { ThemeMenuRadioGroup } from '@/components/theme/ThemeMenuRadioGroup';
 import { ThemeQuickToggle } from '@/components/theme/ThemeQuickToggle';
 import { ThemeSelector } from '@/components/theme/ThemeSelector';
+import { AccountMenuDropdown, AccountMenuSheetItems, mobileLinkClass } from './AccountMenu';
 import { BrandLogo } from './BrandLogo';
 import { NotificationBell } from './NotificationBell';
-
-const mobileLinkClass =
-  'ui-inline-flex min-h-ext-48 w-full ui-items-center ui-gap-3 rounded-md px-4 py-3 ui-text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:bg-surface-muted aria-[current=page]:font-semibold aria-[current=page]:text-text-strong';
 
 function currentFor(pathname: string, search: string, target: string) {
   if (target === '/events?tab=cfp') {
@@ -49,26 +34,13 @@ function currentFor(pathname: string, search: string, target: string) {
 }
 
 export function TopNav() {
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
   const inAdminArea = isAdmin && (location.pathname === '/admin' || location.pathname.startsWith('/admin/'));
   // Guests come back to the page they were on after signing in or creating an account.
   const guestReturnPath = authReturnPathFor(location.pathname, location.search);
   const signInTo = withNextParam('/login', guestReturnPath);
   const registerTo = withNextParam('/register', guestReturnPath);
-
-  const handleLogout = () => {
-    logout().then(
-      (result) => {
-        // `superseded`: this browser holds another account; the transition overlay takes over.
-        if (result !== 'superseded') navigate('/events');
-      },
-      (err: unknown) => {
-        toast.error(getFriendlyErrorMessage(err));
-      },
-    );
-  };
 
   const mainLinks = [
     { to: '/events', label: 'Events' },
@@ -109,69 +81,7 @@ export function TopNav() {
             <>
               <ThemeQuickToggle />
               <NotificationBell />
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    data-slot="account-menu-trigger"
-                    aria-label="Open account menu"
-                    className="ui-m-0 ui-inline-flex h-control-lg w-control-lg ui-items-center ui-justify-center rounded-lg border-0 bg-transparent p-0 outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
-                  >
-                    <UserAvatar
-                      avatar={user.avatar ?? null}
-                      name={user.name}
-                      userId={user.id}
-                      size={32}
-                      decorative
-                    />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-(--layout-sidebar-width)">
-                  <DropdownMenuLabel className="normal-case tracking-normal">
-                    <span className="block truncate text-text-strong">{user.name}</span>
-                    <span className="block truncate font-normal text-text-muted">{user.email}</span>
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem asChild>
-                    <Link to={ACCOUNT_PATHS.profile}>
-                      <UserRound aria-hidden="true" className="size-ext-16" />
-                      Profile
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link to="/me">
-                      <Ticket aria-hidden="true" className="size-ext-16" />
-                      My events
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link to="/me/engagement">
-                      <Award aria-hidden="true" className="size-ext-16" />
-                      Community hub
-                    </Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link to="/me/staff-events">
-                      <QrCode aria-hidden="true" className="size-ext-16" />
-                      Staff events
-                    </Link>
-                  </DropdownMenuItem>
-                  {isAdmin && !inAdminArea ? (
-                    <DropdownMenuItem asChild>
-                      <Link to="/admin/events">
-                        <Shield aria-hidden="true" className="size-ext-16" />
-                        Admin
-                      </Link>
-                    </DropdownMenuItem>
-                  ) : null}
-                  <ThemeMenuRadioGroup />
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={handleLogout}>
-                    <LogOut aria-hidden="true" className="size-ext-16" />
-                    Sign out
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <AccountMenuDropdown inAdminArea={inAdminArea} />
             </>
           ) : (
             <>
@@ -230,67 +140,7 @@ export function TopNav() {
                   </SheetClose>
                 ))}
                 {user ? (
-                  <>
-                    <SheetClose asChild>
-                      <Link
-                        to="/me"
-                        className={mobileLinkClass}
-                        aria-current={location.pathname === '/me' || location.pathname.startsWith('/me/events/') ? 'page' : undefined}
-                      >
-                        My events
-                      </Link>
-                    </SheetClose>
-                    <SheetClose asChild>
-                      <Link
-                        to="/me/engagement"
-                        className={mobileLinkClass}
-                        aria-current={location.pathname === '/me/engagement' ? 'page' : undefined}
-                      >
-                        Community hub
-                      </Link>
-                    </SheetClose>
-                    <SheetClose asChild>
-                      <Link
-                        to="/me/staff-events"
-                        className={mobileLinkClass}
-                        aria-current={location.pathname === '/me/staff-events' ? 'page' : undefined}
-                      >
-                        Staff events
-                      </Link>
-                    </SheetClose>
-                    <SheetClose asChild>
-                      <Link
-                        to="/me/notifications"
-                        className={mobileLinkClass}
-                        aria-current={location.pathname === '/me/notifications' ? 'page' : undefined}
-                      >
-                        Notifications
-                      </Link>
-                    </SheetClose>
-                    <SheetClose asChild>
-                      <Link
-                        to={ACCOUNT_PATHS.profile}
-                        className={mobileLinkClass}
-                        aria-current={isAccountPath(location.pathname) ? 'page' : undefined}
-                      >
-                        Profile
-                      </Link>
-                    </SheetClose>
-                    {isAdmin && !inAdminArea ? (
-                      <SheetClose asChild>
-                        <Link to="/admin/events" className={mobileLinkClass}>
-                          Admin
-                        </Link>
-                      </SheetClose>
-                    ) : null}
-                    <ThemeSelector label="Theme" fullWidth className="mt-4" />
-                    <SheetClose asChild>
-                      <Button variant="secondary" className="mt-4 w-full" onClick={handleLogout}>
-                        <LogOut aria-hidden="true" className="size-5" />
-                        Sign out
-                      </Button>
-                    </SheetClose>
-                  </>
+                  <AccountMenuSheetItems inAdminArea={inAdminArea} />
                 ) : (
                   <div className="mt-4 flex flex-col gap-2 border-0 border-t border-solid border-border-hairline pt-4">
                     <ThemeSelector label="Theme" fullWidth />
