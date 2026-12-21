@@ -3,7 +3,7 @@
 //! 1. The nine tables exist with their CHECKs, the eight seed rules and the ledger state row.
 //! 2. The audit CHECKs accept the contribution actions with their target types and
 //!    `policy.feature_switch_updated` with `policy`, and still reject wrong pairs.
-//! 3. `down(1)` drops the new objects and restores the `m20262105_000001` CHECKs exactly;
+//! 3. `down(1)` drops the new objects and restores the three audit CHECKs exactly;
 //!    `up(1)` applies again.
 
 use migration::{Migrator, MigratorTrait};
@@ -52,7 +52,8 @@ async fn audit_check_defs(db: &DatabaseConnection) -> Vec<String> {
         "SELECT c.conname || ':' || pg_get_constraintdef(c.oid) AS def
            FROM pg_constraint c
           WHERE c.conrelid = 'admin_audit_logs'::regclass
-            AND c.conname IN ('ck_admin_audit_logs_action', 'ck_admin_audit_logs_action_target_pair')
+            AND c.conname IN ('ck_admin_audit_logs_action', 'ck_admin_audit_logs_action_target_pair',
+                              'ck_admin_audit_logs_target_type')
           ORDER BY c.conname",
     )
     .await
@@ -95,7 +96,7 @@ async fn tc_contributions_schema_seed_audit_checks_and_round_trip() {
         .expect("migrate up to just before the contributions migration");
     assert_eq!(table_count(&db).await, 0);
     let checks_before = audit_check_defs(&db).await;
-    assert_eq!(checks_before.len(), 2);
+    assert_eq!(checks_before.len(), 3);
 
     db.execute_unprepared(
         "INSERT INTO users (id, pid, email, password, name, role, status, email_verified_at, api_key)
@@ -247,7 +248,7 @@ async fn tc_contributions_schema_seed_audit_checks_and_round_trip() {
     assert_eq!(
         audit_check_defs(&db).await,
         checks_before,
-        "down restores the m20262105 CHECKs"
+        "down restores the previous audit CHECKs"
     );
     assert_eq!(
         query_scalar_i64(

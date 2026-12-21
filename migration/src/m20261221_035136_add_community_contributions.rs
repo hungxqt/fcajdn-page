@@ -3,9 +3,10 @@
 //! Adds the effective-dated scoring rules (seeded with SPEC Part C section 2), the insert-only
 //! ledger and its writer-lock/revision row, admin operations, backfill and reconcile runs, the
 //! repair queue, evidence, the leaderboard opt-in and per-admin capability grants. Redefines the
-//! `admin_audit_logs` CHECKs with the full `m20262105_000001` lists plus the contribution actions
-//! and `policy.feature_switch_updated`. `down` drops the new objects and restores the
-//! `m20262105_000001` CHECKs.
+//! `admin_audit_logs` action and action/target pair CHECKs with the full `m20262105_000001` lists
+//! plus the contribution actions and `policy.feature_switch_updated`, and the target type CHECK
+//! with the `m20261206_060300` list plus `contribution_member` and `contribution_rule`. `down` drops
+//! the new objects and restores those three CHECKs.
 
 use sea_orm_migration::prelude::*;
 
@@ -433,6 +434,13 @@ ALTER TABLE admin_audit_logs
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action;
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action_target_pair;
+
+ALTER TABLE admin_audit_logs DROP CONSTRAINT ck_admin_audit_logs_target_type;
+ALTER TABLE admin_audit_logs
+  ADD CONSTRAINT ck_admin_audit_logs_target_type CHECK (
+    target_type IN ('user', 'event', 'registration', 'speaker_submission', 'policy', 'event_series', 'topic_request', 'event_photo', 'lucky_draw', 'event_poll', 'lab_checklist_template', 'referral_code', 'prep_template', 'sponsor', 'chatops_endpoint', 'volunteer_role', 'volunteer_assignment', 'community_resource', 'contribution_member', 'contribution_rule')
+  ) NOT VALID;
+ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_target_type;
 ";
 
 const DOWN_SQL: &str = r"
@@ -579,6 +587,13 @@ ALTER TABLE admin_audit_logs
 
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action;
 ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_action_target_pair;
+
+ALTER TABLE admin_audit_logs DROP CONSTRAINT ck_admin_audit_logs_target_type;
+ALTER TABLE admin_audit_logs
+  ADD CONSTRAINT ck_admin_audit_logs_target_type CHECK (
+    target_type IN ('user', 'event', 'registration', 'speaker_submission', 'policy', 'event_series', 'topic_request', 'event_photo', 'lucky_draw', 'event_poll', 'lab_checklist_template', 'referral_code', 'prep_template', 'sponsor', 'chatops_endpoint', 'volunteer_role', 'volunteer_assignment', 'community_resource')
+  ) NOT VALID;
+ALTER TABLE admin_audit_logs VALIDATE CONSTRAINT ck_admin_audit_logs_target_type;
 ";
 
 #[async_trait::async_trait]

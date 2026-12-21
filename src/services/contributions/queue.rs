@@ -127,5 +127,5 @@ pub async fn backlog<C: ConnectionTrait>(db: &C) -> Result<i64, DbErr> {
             "SELECT COUNT(*)::bigint AS n FROM contribution_reconcile_queue",
         ))
         .await?;
-    Ok(row.map_or(Ok(0), |r| r.try_get("", "n"))?)
+    row.map_or(Ok(0), |r| r.try_get("", "n"))
 }

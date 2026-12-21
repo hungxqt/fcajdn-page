@@ -213,7 +213,7 @@ pub async fn member_total<C: ConnectionTrait>(
             [member_user_id.into()],
         ))
         .await?;
-    Ok(row.map_or(Ok(0), |r| r.try_get("", "total"))?)
+    row.map_or(Ok(0), |r| r.try_get("", "total"))
 }
 
 #[cfg(test)]
