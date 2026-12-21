@@ -10,6 +10,7 @@ pub mod chatops;
 pub mod check_ins;
 pub mod common;
 pub mod community_impact;
+pub mod contributions;
 pub mod email_suppressions;
 pub mod event_agenda;
 pub mod event_photos;

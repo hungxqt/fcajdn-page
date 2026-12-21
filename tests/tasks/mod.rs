@@ -13,3 +13,5 @@ use event_platform as dev_seed_app;
 mod dev_seed;
 mod seed_d01_d02;
 mod seed_d04;
+
+pub mod contribution_access;

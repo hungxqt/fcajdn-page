@@ -785,6 +785,10 @@ pub async fn change_role_with_avatar(
         crate::models::user_sessions::REASON_ROLE_CHANGED,
     )
     .await?;
+    if previous_role == Role::Admin && new_role == Role::User {
+        crate::services::contributions::access::revoke_all_in_tx(&tx, updated.id, "role_changed")
+            .await?;
+    }
     admin_audit_logs::Model::record_in_tx(
         &tx,
         fresh_actor.id,

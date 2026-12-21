@@ -15,7 +15,7 @@ use crate::services::contributions::{
 
 pub type ContributionEntries = Entity;
 
-/// Rows per multi-row `INSERT` (26 parameters each, far below PostgreSQL's 65,535).
+/// Rows per multi-row `INSERT` (23 parameters each, far below PostgreSQL's 65,535).
 const INSERT_CHUNK_ROWS: usize = 1_000;
 
 #[async_trait::async_trait]
@@ -36,6 +36,9 @@ impl ActiveModelBehavior for ActiveModel {
 /// One ledger row to insert. `revision` and `recorded_at` come from the writing transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEntry {
+    /// Pre-generated `pid` (admin operations store it in their result before the insert);
+    /// `None` lets the database generate it.
+    pub pid: Option<Uuid>,
     pub member_user_id: i64,
     pub entry_type: EntryType,
     pub kind: ContributionKind,
@@ -86,6 +89,7 @@ impl NewEntry {
             })
             .transpose()?;
         Ok(Self {
+            pid: None,
             member_user_id: reversed.member_user_id,
             entry_type: EntryType::Reversal,
             kind,
@@ -132,28 +136,28 @@ pub async fn insert_batch(
     let mut inserted = Vec::with_capacity(rows.len());
     for chunk in rows.chunks(INSERT_CHUNK_ROWS) {
         let mut sql = String::from(
-            "INSERT INTO contribution_entries (member_user_id, entry_type, kind, points, \
+            "INSERT INTO contribution_entries (pid, member_user_id, entry_type, kind, points, \
              source_type, source_id, source_generation, event_id, event_pid, \
              event_title_snapshot, contributed_at, public_description, internal_reason, \
              system_reason, origin, created_by_user_id, operation_id, rule_id, \
              reverses_entry_id, replaces_entry_id, backfill_run_id, revision) VALUES ",
         );
-        let mut values: Vec<Value> = Vec::with_capacity(chunk.len() * 22);
+        let mut values: Vec<Value> = Vec::with_capacity(chunk.len() * 23);
         for (i, row) in chunk.iter().enumerate() {
             if i > 0 {
                 sql.push_str(", ");
             }
             let base = values.len();
-            sql.push('(');
-            for col in 0..22 {
-                if col > 0 {
-                    sql.push_str(", ");
-                }
-                sql.push('$');
+            sql.push_str("(COALESCE($");
+            sql.push_str(&(base + 1).to_string());
+            sql.push_str("::uuid, gen_random_uuid())");
+            for col in 1..23 {
+                sql.push_str(", $");
                 sql.push_str(&(base + col + 1).to_string());
             }
             sql.push(')');
             values.extend([
+                row.pid.into(),
                 row.member_user_id.into(),
                 row.entry_type.as_str().into(),
                 row.kind.as_str().into(),

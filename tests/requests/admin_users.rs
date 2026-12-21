@@ -3309,3 +3309,64 @@ async fn registration_history_paginates_attempts_and_exposes_only_viewable_reaso
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn demotion_revokes_every_contribution_capability_in_the_same_transaction() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, boss_token) = admin(&request, &ctx, "boss@example.com").await;
+        let holder = create_admin(&ctx, "holder@example.com").await;
+        for capability in ["contributions.view", "contributions.manage"] {
+            execute(
+                &ctx,
+                "INSERT INTO admin_capability_grants (user_id, capability, granted_via, grant_reason)
+                 VALUES ($1, $2, 'cli', 'Operator onboarding')",
+                vec![holder.id.into(), capability.into()],
+            )
+            .await;
+        }
+        let path = format!("{BASE}/{}/role", holder.pid);
+        let (status, body) = patch(&request, &boss_token, &path, &json!({"role": "user"})).await;
+        assert_eq!(status, 200, "{body}");
+        let rows = ctx
+            .db
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT revoked_at IS NOT NULL AS revoked, revoked_via, revoke_reason
+                   FROM admin_capability_grants WHERE user_id = $1 ORDER BY id",
+                [holder.id.into()],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        for r in rows {
+            assert!(r.try_get::<bool>("", "revoked").unwrap());
+            assert_eq!(
+                r.try_get::<Option<String>>("", "revoked_via").unwrap().as_deref(),
+                Some("role_changed")
+            );
+            assert_eq!(
+                r.try_get::<Option<String>>("", "revoke_reason").unwrap().as_deref(),
+                Some("role_changed")
+            );
+        }
+        // Promoting again restores no capability.
+        let (status, _) = patch(&request, &boss_token, &path, &json!({"role": "admin"})).await;
+        assert_eq!(status, 200);
+        let active: i64 = ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT COUNT(*)::bigint AS n FROM admin_capability_grants
+                  WHERE user_id = $1 AND revoked_at IS NULL",
+                [holder.id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "n")
+            .unwrap();
+        assert_eq!(active, 0);
+    })
+    .await;
+}

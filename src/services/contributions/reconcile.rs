@@ -299,6 +299,7 @@ fn title_snapshot(title: &str) -> String {
 fn award_row(key: SourceKey, desired: &Desired, generation: i32) -> NewEntry {
     let (source_type, source_id, kind) = key;
     NewEntry {
+        pid: None,
         member_user_id: desired.member_user_id,
         entry_type: EntryType::Award,
         kind,
@@ -384,6 +385,24 @@ pub async fn plan_member_event<C: ConnectionTrait>(
 ) -> Result<Plan, DbErr> {
     let sources = evidence_sources::load_events(db, &[event_id]).await?;
     plan_loaded_events(&sources, timeline, Some(member_user_id))
+}
+
+/// Plan every member of `event_ids` as if the `pending` rows were already in the ledger, under
+/// `timeline`. Admin operations that change a presence tier (reverse, replace, credit source,
+/// re-score) re-plan with it in their own transaction, before inserting (FR-PTS-14). The caller
+/// keeps the rows it is responsible for.
+///
+/// # Errors
+/// A database error.
+pub async fn plan_events_with_pending<C: ConnectionTrait>(
+    db: &C,
+    event_ids: &[i64],
+    timeline: &RuleTimeline,
+    pending: &[contribution_entries::Model],
+) -> Result<Plan, DbErr> {
+    let mut sources = evidence_sources::load_events(db, event_ids).await?;
+    sources.ledger.extend(pending.iter().cloned());
+    plan_loaded_events(&sources, timeline, None)
 }
 
 fn plan_loaded_events(

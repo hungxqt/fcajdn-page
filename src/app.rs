@@ -194,6 +194,7 @@ impl Hooks for App {
             .add_route(controllers::avatars::routes(ctx))
             .add_route(controllers::brand::routes())
             .add_route(controllers::networking_directory::routes())
+            .add_route(controllers::admin_contributions::routes())
             .add_route(api_fallback_routes())
     }
 
@@ -243,6 +244,7 @@ impl Hooks for App {
         tasks.register(
             tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations,
         );
+        tasks.register(tasks::contribution_access::ContributionAccess);
         // tasks-inject (do not remove)
         tasks.register(tasks::chatops_sweep::ChatopsSweep);
         tasks.register(tasks::chatops_threshold_sweep::ChatopsThresholdSweep);

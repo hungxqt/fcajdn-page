@@ -25,15 +25,16 @@ use crate::{
     },
     models::{
         _entities::{
-            admin_audit_logs, event_participations, event_volunteer_assignments,
-            event_volunteer_roles, events, speaker_submissions, sponsors, users,
+            admin_audit_logs, contribution_rules, event_participations,
+            event_volunteer_assignments, event_volunteer_roles, events, speaker_submissions,
+            sponsors, users,
         },
         admin_audit_logs::{
             AuditAction, AuditTargetType, EMAIL_OWNERSHIP_POLICY_TARGET_PID,
             REALTIME_FEATURE_FLAGS_TARGET_PID,
         },
     },
-    services::{fetch_cursor_page, fetch_page},
+    services::{contributions, contributions::ContributionKind, fetch_cursor_page, fetch_page},
     views::common::{CursorPageMeta, ListMeta},
 };
 
@@ -166,6 +167,13 @@ fn encode_audit_cursor(row: &admin_audit_logs::Model) -> Option<String> {
     )
 }
 
+/// Actions of the contribution ledger (`contribution.*`, `contribution_rule.*`), visible only to
+/// holders of a `contributions.*` capability (R3-3). `policy.feature_switch_updated` stays visible
+/// to every admin.
+fn is_contribution_action(action: &str) -> bool {
+    action.starts_with("contribution.") || action.starts_with("contribution_rule.")
+}
+
 /// Offset or keyset page of [`AuditLogRow`] (`API-102`).
 pub struct AuditLogCursorPage {
     pub rows: Vec<AuditLogRow>,
@@ -229,6 +237,18 @@ pub async fn list_with_cursor(
         .await?;
 
     let mut select = admin_audit_logs::Entity::find();
+    // R3-3: contribution rows carry internal reasons, so only capability holders see them, in the
+    // page and in the counts, also when the request names such an action.
+    if !contributions::access::holds_any_in_tx(&tx, actor.id).await? {
+        select = select.filter(
+            admin_audit_logs::Column::Action.is_not_in(
+                AuditAction::ALL
+                    .iter()
+                    .copied()
+                    .filter(|a| is_contribution_action(a)),
+            ),
+        );
+    }
     if let Some(action) = filter.action {
         select = select.filter(admin_audit_logs::Column::Action.eq(action.as_str()));
     }
@@ -333,9 +353,13 @@ pub async fn list_with_cursor(
     let mut sponsor_target_pids = Vec::new();
     let mut vol_role_target_pids = Vec::new();
     let mut vol_assign_target_pids = Vec::new();
+    let mut rule_target_pids = Vec::new();
     for row in &fetched_rows {
         match AuditTargetType::from_str(&row.target_type) {
-            Ok(AuditTargetType::User) => user_target_pids.push(row.target_pid),
+            Ok(AuditTargetType::User | AuditTargetType::ContributionMember) => {
+                user_target_pids.push(row.target_pid);
+            }
+            Ok(AuditTargetType::ContributionRule) => rule_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Event) => event_target_pids.push(row.target_pid),
             Ok(AuditTargetType::Registration) => reg_target_pids.push(row.target_pid),
             Ok(AuditTargetType::SpeakerSubmission) => sub_target_pids.push(row.target_pid),
@@ -353,9 +377,7 @@ pub async fn list_with_cursor(
                 | AuditTargetType::ReferralCode
                 | AuditTargetType::PrepTemplate
                 | AuditTargetType::ChatopsEndpoint
-                | AuditTargetType::CommunityResource
-                | AuditTargetType::ContributionMember
-                | AuditTargetType::ContributionRule,
+                | AuditTargetType::CommunityResource,
             )
             | Err(_) => {}
         }
@@ -553,6 +575,20 @@ pub async fn list_with_cursor(
         }
     }
 
+    let rule_kinds_by_pid: HashMap<Uuid, String> = if rule_target_pids.is_empty() {
+        HashMap::new()
+    } else {
+        rule_target_pids.sort_unstable();
+        rule_target_pids.dedup();
+        contribution_rules::Entity::find()
+            .filter(contribution_rules::Column::Pid.is_in(rule_target_pids))
+            .all(&tx)
+            .await?
+            .into_iter()
+            .map(|r| (r.pid, r.kind))
+            .collect()
+    };
+
     tx.commit().await?;
 
     let mut rows = Vec::with_capacity(fetched_rows.len());
@@ -729,11 +765,24 @@ pub async fn list_with_cursor(
                         ),
                     true,
                 ),
-                // Display for the contribution targets arrives with the admin contribution tools.
                 Ok(AuditTargetType::ContributionMember) => {
-                    ("Member contributions".to_string(), true)
+                    match users_by_pid.get(&audit.target_pid) {
+                        Some(u) => (u.name.clone(), true),
+                        None => ("Member no longer exists".to_string(), false),
+                    }
                 }
-                Ok(AuditTargetType::ContributionRule) => ("Contribution rule".to_string(), true),
+                Ok(AuditTargetType::ContributionRule) => {
+                    match rule_kinds_by_pid.get(&audit.target_pid) {
+                        Some(kind) => (
+                            ContributionKind::parse(kind).map_or_else(
+                                || format!("Contribution rule ({kind})"),
+                                |k| format!("Contribution rule ({})", k.label()),
+                            ),
+                            true,
+                        ),
+                        None => ("Contribution rule".to_string(), false),
+                    }
+                }
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

@@ -27,6 +27,21 @@ use event_platform::{
     models::event_volunteer_roles::VolunteerRoleStatus,
     models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
     services::name_badges::BadgeRoleKind,
+    views::contributions::{
+        AdminContributionAccessView, AdminContributionBulkAwardResultView,
+        AdminContributionBulkCandidateView, AdminContributionBulkPreviewMemberView,
+        AdminContributionBulkPreviewView, AdminContributionBulkTotalsView,
+        AdminContributionEntryRefView, AdminContributionEntryView, AdminContributionEventRefView,
+        AdminContributionEvidenceView, AdminContributionHolderView, AdminContributionKindTotalView,
+        AdminContributionMemberRowView, AdminContributionMemberSummaryView,
+        AdminContributionMemberView, AdminContributionNegativeBalanceView,
+        AdminContributionOperationRefView, AdminContributionOperationResultView,
+        AdminContributionOperationView, AdminContributionQueueItemView, AdminContributionQueueView,
+        AdminContributionRescoreFallbackView, AdminContributionRescorePreviewView,
+        AdminContributionRescoreResultView, AdminContributionRescoreRowView,
+        AdminContributionRuleView, AdminContributionRunView, AdminContributionSourceView,
+        AdminContributionUserRefView,
+    },
     views::{
         admin::{
             AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
@@ -1010,6 +1025,37 @@ fn export_bindings() {
     export_type::<RealtimeFlagAuditChangeView>(&cfg, &mut expected_files);
     export_type::<AdminRealtimeAuditEntryView>(&cfg, &mut expected_files);
     export_type::<AdminRealtimeSettingsView>(&cfg, &mut expected_files);
+
+    // views::contributions
+    export_type::<AdminContributionAccessView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionUserRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEventRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionHolderView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionMemberRowView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionKindTotalView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionMemberView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionMemberSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEvidenceView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionOperationRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEntryView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionSourceView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionNegativeBalanceView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionOperationView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRunView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionQueueItemView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionQueueView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRuleView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEntryRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionOperationResultView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkCandidateView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkPreviewMemberView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkTotalsView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkPreviewView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkAwardResultView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescoreRowView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescoreFallbackView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescorePreviewView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescoreResultView>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

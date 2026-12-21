@@ -62,3 +62,5 @@ pub mod theme_init;
 pub mod user_notifications;
 pub mod venue_maps;
 pub mod webhooks;
+
+pub mod admin_contributions;

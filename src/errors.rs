@@ -488,6 +488,44 @@ pub enum AppError {
     ServiceUnavailable(String),
     /// 500 `internal_server_error`. The string is logged and never reaches the body.
     Internal(String),
+    // Community contribution ledger (ADR-056, design 5.1).
+    /// 403 `contribution_capability_required`. Carries `errors.capability`.
+    ContributionCapabilityRequired { capability: &'static str },
+    /// 403 `contribution_self_adjustment_forbidden`: the actor is the member of an affected row.
+    ContributionSelfAdjustmentForbidden,
+    /// 409 `contribution_total_negative`. Carries `errors.total_after`.
+    ContributionTotalNegative { total_after: i64 },
+    /// 409 `contribution_entry_not_reversible`. Carries `errors.reason`.
+    ContributionEntryNotReversible { reason: &'static str },
+    /// 409 `contribution_already_awarded`.
+    ContributionAlreadyAwarded,
+    /// 409 `contribution_event_not_completed`.
+    ContributionEventNotCompleted,
+    /// 409 `contribution_source_not_entitled`. Carries `errors.condition`.
+    ContributionSourceNotEntitled { condition: &'static str },
+    /// 400 `contribution_kind_not_allowed`. Carries `errors.kind`.
+    ContributionKindNotAllowed { kind: &'static str },
+    /// 409 `idempotency_key_reused`: same key, different request hash.
+    IdempotencyKeyReused,
+    /// 409 `bulk_preview_stale`. Carries the recomputed preview in `errors.preview`.
+    BulkPreviewStale { preview: Value },
+    /// 409 `rescore_preview_stale`. Carries the recomputed preview in `errors.preview`.
+    RescorePreviewStale { preview: Value },
+    /// 409 `rescore_too_large`. Carries `errors.limit`.
+    RescoreTooLarge { limit: usize },
+    /// 409 `contribution_rule_version_exists`: unique `(kind, effective_from)` violation.
+    ContributionRuleVersionExists,
+    /// 404 `contribution_source_not_found`.
+    ContributionSourceNotFound,
+    /// 404 `evidence_not_found`: unknown, expired, foreign or already-attached evidence.
+    EvidenceNotFound,
+    /// 409 `leaderboard_rollout_incomplete`. Carries `errors.missing` and `errors.drift`.
+    LeaderboardRolloutIncomplete {
+        missing: Vec<&'static str>,
+        drift: Value,
+    },
+    /// 413 `contribution_evidence_payload_too_large`: evidence upload over the 10 MiB limit.
+    ContributionEvidencePayloadTooLarge,
 }
 
 impl AppError {
@@ -713,6 +751,22 @@ impl AppError {
             | Self::ServiceUnavailable(_)
             | Self::ChatopsEncryptionNotConfigured => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::ContributionCapabilityRequired { .. }
+            | Self::ContributionSelfAdjustmentForbidden => StatusCode::FORBIDDEN,
+            Self::ContributionTotalNegative { .. }
+            | Self::ContributionEntryNotReversible { .. }
+            | Self::ContributionAlreadyAwarded
+            | Self::ContributionEventNotCompleted
+            | Self::ContributionSourceNotEntitled { .. }
+            | Self::IdempotencyKeyReused
+            | Self::BulkPreviewStale { .. }
+            | Self::RescorePreviewStale { .. }
+            | Self::RescoreTooLarge { .. }
+            | Self::ContributionRuleVersionExists
+            | Self::LeaderboardRolloutIncomplete { .. } => StatusCode::CONFLICT,
+            Self::ContributionKindNotAllowed { .. } => StatusCode::BAD_REQUEST,
+            Self::ContributionSourceNotFound | Self::EvidenceNotFound => StatusCode::NOT_FOUND,
+            Self::ContributionEvidencePayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
         }
     }
 
@@ -940,6 +994,23 @@ impl AppError {
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => "service_unavailable",
             Self::Internal(_) => "internal_server_error",
+            Self::ContributionCapabilityRequired { .. } => "contribution_capability_required",
+            Self::ContributionSelfAdjustmentForbidden => "contribution_self_adjustment_forbidden",
+            Self::ContributionTotalNegative { .. } => "contribution_total_negative",
+            Self::ContributionEntryNotReversible { .. } => "contribution_entry_not_reversible",
+            Self::ContributionAlreadyAwarded => "contribution_already_awarded",
+            Self::ContributionEventNotCompleted => "contribution_event_not_completed",
+            Self::ContributionSourceNotEntitled { .. } => "contribution_source_not_entitled",
+            Self::ContributionKindNotAllowed { .. } => "contribution_kind_not_allowed",
+            Self::IdempotencyKeyReused => "idempotency_key_reused",
+            Self::BulkPreviewStale { .. } => "bulk_preview_stale",
+            Self::RescorePreviewStale { .. } => "rescore_preview_stale",
+            Self::RescoreTooLarge { .. } => "rescore_too_large",
+            Self::ContributionRuleVersionExists => "contribution_rule_version_exists",
+            Self::ContributionSourceNotFound => "contribution_source_not_found",
+            Self::EvidenceNotFound => "evidence_not_found",
+            Self::LeaderboardRolloutIncomplete { .. } => "leaderboard_rollout_incomplete",
+            Self::ContributionEvidencePayloadTooLarge => "contribution_evidence_payload_too_large",
         }
     }
 
@@ -1274,6 +1345,27 @@ impl From<AppError> for loco_rs::Error {
                     AppError::ChatopsEndpointLimitReached { limit }
                     | AppError::VolunteerRoleLimitReached { limit } => {
                         Some(json!({ "limit": limit }))
+                    }
+                    AppError::ContributionCapabilityRequired { capability } => {
+                        Some(json!({ "capability": capability }))
+                    }
+                    AppError::ContributionTotalNegative { total_after } => {
+                        Some(json!({ "total_after": total_after }))
+                    }
+                    AppError::ContributionEntryNotReversible { reason } => {
+                        Some(json!({ "reason": reason }))
+                    }
+                    AppError::ContributionSourceNotEntitled { condition } => {
+                        Some(json!({ "condition": condition }))
+                    }
+                    AppError::ContributionKindNotAllowed { kind } => Some(json!({ "kind": kind })),
+                    AppError::BulkPreviewStale { preview }
+                    | AppError::RescorePreviewStale { preview } => {
+                        Some(json!({ "preview": preview }))
+                    }
+                    AppError::RescoreTooLarge { limit } => Some(json!({ "limit": limit })),
+                    AppError::LeaderboardRolloutIncomplete { missing, drift } => {
+                        Some(json!({ "missing": missing, "drift": drift }))
                     }
                     _ => None,
                 };
@@ -2747,6 +2839,9 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "length",
             "Resolution note must not exceed 500 characters.",
         )
+    }),
+    ("23505", "uq_contribution_rules_kind_effective_from", || {
+        AppError::ContributionRuleVersionExists
     }),
 ];
 
@@ -4694,5 +4789,146 @@ mod tests {
             Some("volunteer_role_limit_reached")
         );
         assert_eq!(role_limit.errors, Some(json!({ "limit": 30 })));
+    }
+
+    #[test]
+    fn contribution_errors_map_to_expected_statuses_codes_and_details() {
+        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
+            match loco_rs::Error::from(err) {
+                loco_rs::Error::CustomError(_, detail) => detail,
+                other => panic!("expected CustomError, got {other:?}"),
+            }
+        }
+        let cases = [
+            (
+                AppError::ContributionCapabilityRequired {
+                    capability: "contributions.manage",
+                },
+                StatusCode::FORBIDDEN,
+                "contribution_capability_required",
+                Some(json!({ "capability": "contributions.manage" })),
+            ),
+            (
+                AppError::ContributionSelfAdjustmentForbidden,
+                StatusCode::FORBIDDEN,
+                "contribution_self_adjustment_forbidden",
+                None,
+            ),
+            (
+                AppError::ContributionTotalNegative { total_after: -5 },
+                StatusCode::CONFLICT,
+                "contribution_total_negative",
+                Some(json!({ "total_after": -5 })),
+            ),
+            (
+                AppError::ContributionEntryNotReversible {
+                    reason: "already_reversed",
+                },
+                StatusCode::CONFLICT,
+                "contribution_entry_not_reversible",
+                Some(json!({ "reason": "already_reversed" })),
+            ),
+            (
+                AppError::ContributionAlreadyAwarded,
+                StatusCode::CONFLICT,
+                "contribution_already_awarded",
+                None,
+            ),
+            (
+                AppError::ContributionEventNotCompleted,
+                StatusCode::CONFLICT,
+                "contribution_event_not_completed",
+                None,
+            ),
+            (
+                AppError::ContributionSourceNotEntitled {
+                    condition: "anonymous_question",
+                },
+                StatusCode::CONFLICT,
+                "contribution_source_not_entitled",
+                Some(json!({ "condition": "anonymous_question" })),
+            ),
+            (
+                AppError::ContributionKindNotAllowed {
+                    kind: "event_attendance",
+                },
+                StatusCode::BAD_REQUEST,
+                "contribution_kind_not_allowed",
+                Some(json!({ "kind": "event_attendance" })),
+            ),
+            (
+                AppError::IdempotencyKeyReused,
+                StatusCode::CONFLICT,
+                "idempotency_key_reused",
+                None,
+            ),
+            (
+                AppError::BulkPreviewStale {
+                    preview: json!({ "preview_hash": "a" }),
+                },
+                StatusCode::CONFLICT,
+                "bulk_preview_stale",
+                Some(json!({ "preview": { "preview_hash": "a" } })),
+            ),
+            (
+                AppError::RescorePreviewStale {
+                    preview: json!({ "preview_hash": "b" }),
+                },
+                StatusCode::CONFLICT,
+                "rescore_preview_stale",
+                Some(json!({ "preview": { "preview_hash": "b" } })),
+            ),
+            (
+                AppError::RescoreTooLarge { limit: 10_000 },
+                StatusCode::CONFLICT,
+                "rescore_too_large",
+                Some(json!({ "limit": 10_000 })),
+            ),
+            (
+                AppError::ContributionRuleVersionExists,
+                StatusCode::CONFLICT,
+                "contribution_rule_version_exists",
+                None,
+            ),
+            (
+                AppError::ContributionSourceNotFound,
+                StatusCode::NOT_FOUND,
+                "contribution_source_not_found",
+                None,
+            ),
+            (
+                AppError::EvidenceNotFound,
+                StatusCode::NOT_FOUND,
+                "evidence_not_found",
+                None,
+            ),
+            (
+                AppError::LeaderboardRolloutIncomplete {
+                    missing: vec!["backfill_apply"],
+                    drift: json!({}),
+                },
+                StatusCode::CONFLICT,
+                "leaderboard_rollout_incomplete",
+                Some(json!({ "missing": ["backfill_apply"], "drift": {} })),
+            ),
+            (
+                AppError::ContributionEvidencePayloadTooLarge,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "contribution_evidence_payload_too_large",
+                None,
+            ),
+        ];
+        for (err, status, code, errors) in cases {
+            assert_eq!(err.status(), status, "{code}");
+            assert_eq!(err.code(), code);
+            let d = detail(err);
+            assert_eq!(d.error.as_deref(), Some(code));
+            assert_eq!(d.errors, errors, "{code}");
+        }
+        assert!(CONSTRAINT_ERRORS
+            .iter()
+            .any(|(state, name, build)| *state == "23505"
+                && *name == "uq_contribution_rules_kind_effective_from"
+                && build().code() == "contribution_rule_version_exists"));
     }
 }

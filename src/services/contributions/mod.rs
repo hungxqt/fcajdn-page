@@ -6,8 +6,12 @@
 //! (design 4.3): the events they write rows for ([`locks::EventLocks`]), then the ledger lock
 //! (`contribution_ledger_state`, READ COMMITTED only), then they read sources and plan.
 
+pub mod access;
+pub mod admin;
+pub mod admin_reads;
 pub mod evidence_sources;
 pub mod hooks;
+pub mod idempotency;
 pub mod locks;
 pub mod queue;
 pub mod realtime;
