@@ -241,6 +241,21 @@ async function markDocument(page: Page) {
   });
 }
 
+const REALTIME_CONFIG_ROUTE = (url: URL) => url.pathname === '/api/v1/config/realtime';
+
+/**
+ * A switch ends the departing session's event streams (`InvalidateSession`), and the stream's
+ * error handler then fetches the realtime config, so a stale tab normally hears the 409 on its own
+ * within a moment. Tests of a tab that has not heard yet hold that request, as on a slow connection.
+ */
+async function holdStreamRecovery(page: Page) {
+  await page.route(REALTIME_CONFIG_ROUTE, () => undefined);
+}
+
+async function releaseStreamRecovery(page: Page) {
+  await page.unroute(REALTIME_CONFIG_ROUTE);
+}
+
 async function isMarkedDocument(page: Page): Promise<boolean> {
   return page.evaluate(() => (window as unknown as { __maMarked?: boolean }).__maMarked === true);
 }
@@ -1055,6 +1070,7 @@ test.describe('Multi-account switch', () => {
     await tab1.goto('/me/profile');
     await expect(tab1.getByLabel('Full name')).toHaveValue(memberA.name);
 
+    await holdStreamRecovery(tab1);
     await switchTo(tab2, memberB);
     await markDocument(tab1);
     const seen = await watchDom(tab1, 't3-11', [memberA.name, memberA.email], 'overlay');
@@ -1062,6 +1078,7 @@ test.describe('Multi-account switch', () => {
     await tab1.getByRole('button', { name: 'Open account menu' }).click();
     const answered = await mismatch;
     expect(((await answered.json()) as { error?: string }).error).toBe('account_context_mismatch');
+    await releaseStreamRecovery(tab1);
     await waitForNewDocument(tab1);
     expect(seen, "A's name or email in the DOM while the overlay was shown").toEqual([]);
     await expect(tab1.getByLabel('Full name')).toHaveValue(memberB.name);
@@ -1118,17 +1135,20 @@ test.describe('Multi-account switch', () => {
 
     // The cookie holds B: Sign out in tab 1 (still showing A) is refused, and tab 1 reloads as B.
     // Opening the menu refreshes the account list, which would tell tab 1 at once; that request is
-    // held, as on a slow connection, so the click reaches Sign out first.
+    // held, as on a slow connection, so the click reaches Sign out first. The stream's recovery
+    // request after the switch is held for the same reason (holdStreamRecovery).
     await tab1.route(
       (url) => url.pathname === '/api/v1/auth/accounts',
       () => undefined,
     );
+    await holdStreamRecovery(tab1);
     await switchTo(tab2, memberB);
     await markDocument(tab1);
     const logout = tab1.waitForResponse((res) => new URL(res.url()).pathname === '/api/v1/auth/logout');
     let menu = await openMenu(tab1);
     await menu.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
     expect([403, 409]).toContain((await logout).status());
+    await releaseStreamRecovery(tab1);
     await waitForNewDocument(tab1);
     await expect.poll(() => activeEmail(tab1)).toBe(memberB.email);
     expect(JSON.stringify(posts), 'no sign-out broadcast').not.toMatch(/signed_out|"logout"/);
@@ -1137,6 +1157,7 @@ test.describe('Multi-account switch', () => {
 
     // The cookie holds nothing: tab 1 (showing B) signs out after tab 2 signed out of everything.
     posts.length = 0;
+    await holdStreamRecovery(tab1);
     menu = await openMenu(tab2);
     await menu.getByRole('menuitem', { name: 'Sign out of all accounts on this browser' }).click();
     await expect.poll(() => activeEmail(tab2)).toBeNull();

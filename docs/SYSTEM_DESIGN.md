@@ -4216,7 +4216,7 @@ Việc thêm chạy trong transaction đăng nhập theo một thứ tự khóa 
 
 **Đăng xuất.** "Sign out" (Logout Current) chỉ thu hồi phiên đang hoạt động và xóa dòng thành viên của nó; còn tài khoản khác thì SPA mở trang chọn tài khoản `/accounts/choose`, không liệt kê tài khoản vừa đăng xuất. "Sign out of all accounts on this browser" thu hồi mọi phiên của nhóm (phạm vi trình duyệt), khác với "Sign out of all devices" (phạm vi tài khoản, tăng `token_version`). Tab cũ bấm Sign out khi cookie đã là tài khoản khác bị từ chối (403 `csrf_invalid` hoặc 409) và không xóa trạng thái của tài khoản kia. Sign-out thất bại (mạng, 5xx) giữ nguyên trạng thái cục bộ.
 
-**Realtime.** Mỗi thao tác thu hồi phiên phát `ControlSignal::InvalidateSession` sau commit, nên stream SSE của phiên đó đóng ngay (`docs/realtime-architecture.md`).
+**Realtime.** Mỗi lần chuyển (cho phiên rời đi, kể cả khi phiên đó vẫn hợp lệ) và mỗi thao tác thu hồi phiên phát `ControlSignal::InvalidateSession` sau commit, nên stream SSE của phiên đó đóng ngay; tab khác còn hiển thị tài khoản cũ nhận 409 ở request khôi phục stream và tải lại (`docs/realtime-architecture.md`).
 
 **Check-in offline.** Check-in chưa đồng bộ thuộc về tài khoản đã quét: không có đăng xuất, hết phiên, chuyển tài khoản hay khởi động lại nào xóa, lộ hay chuyển chủ chúng. Chúng chỉ rời thiết bị qua câu trả lời sync, thao tác hủy của chính chủ, hoặc hạn sync (24 giờ sau `ends_at`, theo đồng hồ đã được server xác nhận). Danh sách người tham dự (roster) vẫn gắn với phiên và bị xóa ngay khi biết phiên không còn hợp lệ. Chi tiết: 11.26 và ADR-056.
 
