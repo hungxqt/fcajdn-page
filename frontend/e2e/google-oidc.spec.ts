@@ -218,7 +218,7 @@ test.describe('Public Privacy/Terms pages & Google OIDC browser integration', ()
       // Account settings shows passwordless status + linked Google account, allowing password setup and step-up unlink.
       await page.goto('/settings/notifications#security');
       await expect(page.getByText('Passwordless account')).toBeVisible();
-      await expect(page.getByText(email, { exact: true })).toBeVisible();
+      await expect(page.locator('#security-methods').getByText(email, { exact: true })).toBeVisible();
 
       await page.locator('#set-initial-password').fill('E2eGoogleStrongPass123!');
       await page.locator('#set-initial-password-confirm').fill('E2eGoogleStrongPass123!');
