@@ -1243,6 +1243,16 @@ pub async fn batch_complete_assignments(
         .filter_map(|pid| by_pid.get(&pid).cloned())
         .collect();
 
+    // Points for completed volunteer tasks once the event is completed (ADR-056); a published
+    // event is credited by the completion hook instead.
+    let contribution_changes = if outcome == VolunteerCompletionOutcome::Completed
+        && event_status == EventStatus::Completed
+    {
+        crate::services::contributions::hooks::on_volunteers_completed(&tx, event.id).await?
+    } else {
+        crate::services::contributions::ContributionChangeSet::default()
+    };
+
     tx.commit().await?;
 
     completed_user_ids.sort_unstable();
@@ -1273,6 +1283,7 @@ pub async fn batch_complete_assignments(
         EventAudience::Users(notify_users),
     );
     realtime::notify_audit_logged(ctx);
+    crate::services::contributions::realtime::publish_changes(ctx, &contribution_changes);
 
     Ok(ordered)
 }

@@ -58,10 +58,12 @@ pub enum AuditTargetType {
     VolunteerRole,
     VolunteerAssignment,
     CommunityResource,
+    ContributionMember,
+    ContributionRule,
 }
 
 impl AuditTargetType {
-    pub const ALL: [&'static str; 18] = [
+    pub const ALL: [&'static str; 20] = [
         "user",
         "event",
         "registration",
@@ -80,6 +82,8 @@ impl AuditTargetType {
         "volunteer_role",
         "volunteer_assignment",
         "community_resource",
+        "contribution_member",
+        "contribution_rule",
     ];
 
     #[must_use]
@@ -103,6 +107,8 @@ impl AuditTargetType {
             Self::VolunteerRole => "volunteer_role",
             Self::VolunteerAssignment => "volunteer_assignment",
             Self::CommunityResource => "community_resource",
+            Self::ContributionMember => "contribution_member",
+            Self::ContributionRule => "contribution_rule",
         }
     }
 }
@@ -130,6 +136,8 @@ impl FromStr for AuditTargetType {
             "volunteer_role" => Ok(Self::VolunteerRole),
             "volunteer_assignment" => Ok(Self::VolunteerAssignment),
             "community_resource" => Ok(Self::CommunityResource),
+            "contribution_member" => Ok(Self::ContributionMember),
+            "contribution_rule" => Ok(Self::ContributionRule),
             _ => Err("unknown admin audit target_type"),
         }
     }
@@ -224,10 +232,19 @@ pub enum AuditAction {
     CommunityResourceUpdated,
     CommunityResourceArchived,
     CommunityResourceReportResolved,
+    ContributionRecorded,
+    ContributionAdjusted,
+    ContributionReversed,
+    ContributionReplaced,
+    ContributionSourceCredited,
+    ContributionBulkAwarded,
+    ContributionRuleVersioned,
+    ContributionRescored,
+    PolicyFeatureSwitchUpdated,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 87] = [
+    pub const ALL: [&'static str; 96] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -315,6 +332,15 @@ impl AuditAction {
         "community_resource.updated",
         "community_resource.archived",
         "community_resource.report_resolved",
+        "contribution.recorded",
+        "contribution.adjusted",
+        "contribution.reversed",
+        "contribution.replaced",
+        "contribution.source_credited",
+        "contribution.bulk_awarded",
+        "contribution_rule.versioned",
+        "contribution.rescored",
+        "policy.feature_switch_updated",
     ];
 
     #[must_use]
@@ -409,6 +435,15 @@ impl AuditAction {
             Self::CommunityResourceUpdated => "community_resource.updated",
             Self::CommunityResourceArchived => "community_resource.archived",
             Self::CommunityResourceReportResolved => "community_resource.report_resolved",
+            Self::ContributionRecorded => "contribution.recorded",
+            Self::ContributionAdjusted => "contribution.adjusted",
+            Self::ContributionReversed => "contribution.reversed",
+            Self::ContributionReplaced => "contribution.replaced",
+            Self::ContributionSourceCredited => "contribution.source_credited",
+            Self::ContributionBulkAwarded => "contribution.bulk_awarded",
+            Self::ContributionRuleVersioned => "contribution_rule.versioned",
+            Self::ContributionRescored => "contribution.rescored",
+            Self::PolicyFeatureSwitchUpdated => "policy.feature_switch_updated",
         }
     }
 
@@ -502,6 +537,16 @@ impl AuditAction {
             | Self::CommunityResourceUpdated
             | Self::CommunityResourceArchived
             | Self::CommunityResourceReportResolved => AuditTargetType::CommunityResource,
+            Self::ContributionRecorded
+            | Self::ContributionAdjusted
+            | Self::ContributionReversed
+            | Self::ContributionReplaced
+            | Self::ContributionSourceCredited => AuditTargetType::ContributionMember,
+            Self::ContributionBulkAwarded => AuditTargetType::Event,
+            Self::ContributionRuleVersioned | Self::ContributionRescored => {
+                AuditTargetType::ContributionRule
+            }
+            Self::PolicyFeatureSwitchUpdated => AuditTargetType::Policy,
         }
     }
 }
@@ -610,6 +655,15 @@ impl FromStr for AuditAction {
             "community_resource.updated" => Ok(Self::CommunityResourceUpdated),
             "community_resource.archived" => Ok(Self::CommunityResourceArchived),
             "community_resource.report_resolved" => Ok(Self::CommunityResourceReportResolved),
+            "contribution.recorded" => Ok(Self::ContributionRecorded),
+            "contribution.adjusted" => Ok(Self::ContributionAdjusted),
+            "contribution.reversed" => Ok(Self::ContributionReversed),
+            "contribution.replaced" => Ok(Self::ContributionReplaced),
+            "contribution.source_credited" => Ok(Self::ContributionSourceCredited),
+            "contribution.bulk_awarded" => Ok(Self::ContributionBulkAwarded),
+            "contribution_rule.versioned" => Ok(Self::ContributionRuleVersioned),
+            "contribution.rescored" => Ok(Self::ContributionRescored),
+            "policy.feature_switch_updated" => Ok(Self::PolicyFeatureSwitchUpdated),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -621,6 +675,17 @@ pub struct RealtimeFlagAuditChange {
     pub key: String,
     pub old_value: bool,
     pub new_value: bool,
+}
+
+/// One presence-tier row that an admin contribution operation added through the tier re-plan
+/// (FR-PTS-14). Carries pids, kind, entry type and points only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributionTierChange {
+    pub entry_pid: Uuid,
+    pub member_pid: Uuid,
+    pub kind: String,
+    pub entry_type: String,
+    pub points: i32,
 }
 
 /// Strongly typed zero-PII/zero-secret metadata payloads for audited Admin mutations.
@@ -1100,6 +1165,101 @@ pub enum AuditPayload {
         outcome_status: String,
         resolution_note: Option<String>,
     },
+    ContributionRecorded {
+        operation_pid: Uuid,
+        member_pid: Uuid,
+        entry_pid: Uuid,
+        kind: String,
+        points: i32,
+        event_pid: Option<Uuid>,
+        internal_reason: String,
+        evidence_count: usize,
+    },
+    ContributionAdjusted {
+        operation_pid: Uuid,
+        member_pid: Uuid,
+        entry_pid: Uuid,
+        points: i32,
+        event_pid: Option<Uuid>,
+        internal_reason: String,
+        evidence_count: usize,
+    },
+    ContributionReversed {
+        operation_pid: Uuid,
+        member_pid: Uuid,
+        reversed_entry_pid: Uuid,
+        reversal_entry_pid: Uuid,
+        kind: String,
+        points: i32,
+        internal_reason: String,
+        evidence_count: usize,
+        tier_changes: Vec<ContributionTierChange>,
+    },
+    ContributionReplaced {
+        operation_pid: Uuid,
+        member_pid: Uuid,
+        replaced_entry_pid: Uuid,
+        reversal_entry_pid: Uuid,
+        new_entry_pid: Uuid,
+        previous_kind: String,
+        previous_points: i32,
+        kind: String,
+        points: i32,
+        internal_reason: String,
+        evidence_count: usize,
+        tier_changes: Vec<ContributionTierChange>,
+    },
+    ContributionSourceCredited {
+        operation_pid: Uuid,
+        member_pid: Uuid,
+        entry_pid: Uuid,
+        kind: String,
+        points: i32,
+        source_type: String,
+        source_pid: Uuid,
+        event_pid: Option<Uuid>,
+        internal_reason: String,
+        evidence_count: usize,
+        tier_changes: Vec<ContributionTierChange>,
+    },
+    ContributionBulkAwarded {
+        operation_pid: Uuid,
+        kind: String,
+        points_each: i32,
+        awarded_count: usize,
+        excluded_count: usize,
+        total_points: i64,
+        internal_reason: String,
+        evidence_count: usize,
+    },
+    ContributionRuleVersioned {
+        operation_pid: Uuid,
+        rule_pid: Uuid,
+        kind: String,
+        points: Option<i32>,
+        enabled: bool,
+        effective_from: String,
+        internal_reason: String,
+    },
+    ContributionRescored {
+        operation_pid: Uuid,
+        rule_pid: Uuid,
+        kind: String,
+        points: Option<i32>,
+        enabled: bool,
+        effective_from: String,
+        window_end: Option<String>,
+        replaced_count: usize,
+        award_count: usize,
+        points_delta: i64,
+        internal_reason: String,
+        tier_changes: Vec<ContributionTierChange>,
+    },
+    PolicyFeatureSwitchUpdated {
+        switch: String,
+        old_value: bool,
+        new_value: bool,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1249,6 +1409,15 @@ impl AuditPayload {
             Self::CommunityResourceReportResolved { .. } => {
                 AuditAction::CommunityResourceReportResolved
             }
+            Self::ContributionRecorded { .. } => AuditAction::ContributionRecorded,
+            Self::ContributionAdjusted { .. } => AuditAction::ContributionAdjusted,
+            Self::ContributionReversed { .. } => AuditAction::ContributionReversed,
+            Self::ContributionReplaced { .. } => AuditAction::ContributionReplaced,
+            Self::ContributionSourceCredited { .. } => AuditAction::ContributionSourceCredited,
+            Self::ContributionBulkAwarded { .. } => AuditAction::ContributionBulkAwarded,
+            Self::ContributionRuleVersioned { .. } => AuditAction::ContributionRuleVersioned,
+            Self::ContributionRescored { .. } => AuditAction::ContributionRescored,
+            Self::PolicyFeatureSwitchUpdated { .. } => AuditAction::PolicyFeatureSwitchUpdated,
         }
     }
 
@@ -2193,6 +2362,188 @@ impl AuditPayload {
                 "outcome_status": outcome_status,
                 "resolution_note": resolution_note,
             }),
+            Self::ContributionRecorded {
+                operation_pid,
+                member_pid,
+                entry_pid,
+                kind,
+                points,
+                event_pid,
+                internal_reason,
+                evidence_count,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "member_pid": member_pid.to_string(),
+                "entry_pid": entry_pid.to_string(),
+                "kind": kind,
+                "points": points,
+                "event_pid": event_pid.map(|id| id.to_string()),
+                "internal_reason": internal_reason,
+                "evidence_count": evidence_count,
+            }),
+            Self::ContributionAdjusted {
+                operation_pid,
+                member_pid,
+                entry_pid,
+                points,
+                event_pid,
+                internal_reason,
+                evidence_count,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "member_pid": member_pid.to_string(),
+                "entry_pid": entry_pid.to_string(),
+                "kind": "adjustment",
+                "points": points,
+                "event_pid": event_pid.map(|id| id.to_string()),
+                "internal_reason": internal_reason,
+                "evidence_count": evidence_count,
+            }),
+            Self::ContributionReversed {
+                operation_pid,
+                member_pid,
+                reversed_entry_pid,
+                reversal_entry_pid,
+                kind,
+                points,
+                internal_reason,
+                evidence_count,
+                tier_changes,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "member_pid": member_pid.to_string(),
+                "reversed_entry_pid": reversed_entry_pid.to_string(),
+                "reversal_entry_pid": reversal_entry_pid.to_string(),
+                "kind": kind,
+                "points": points,
+                "internal_reason": internal_reason,
+                "evidence_count": evidence_count,
+                "tier_changes": tier_changes,
+            }),
+            Self::ContributionReplaced {
+                operation_pid,
+                member_pid,
+                replaced_entry_pid,
+                reversal_entry_pid,
+                new_entry_pid,
+                previous_kind,
+                previous_points,
+                kind,
+                points,
+                internal_reason,
+                evidence_count,
+                tier_changes,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "member_pid": member_pid.to_string(),
+                "replaced_entry_pid": replaced_entry_pid.to_string(),
+                "reversal_entry_pid": reversal_entry_pid.to_string(),
+                "new_entry_pid": new_entry_pid.to_string(),
+                "previous_kind": previous_kind,
+                "previous_points": previous_points,
+                "kind": kind,
+                "points": points,
+                "internal_reason": internal_reason,
+                "evidence_count": evidence_count,
+                "tier_changes": tier_changes,
+            }),
+            Self::ContributionSourceCredited {
+                operation_pid,
+                member_pid,
+                entry_pid,
+                kind,
+                points,
+                source_type,
+                source_pid,
+                event_pid,
+                internal_reason,
+                evidence_count,
+                tier_changes,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "member_pid": member_pid.to_string(),
+                "entry_pid": entry_pid.to_string(),
+                "kind": kind,
+                "points": points,
+                "source_type": source_type,
+                "source_pid": source_pid.to_string(),
+                "event_pid": event_pid.map(|id| id.to_string()),
+                "internal_reason": internal_reason,
+                "evidence_count": evidence_count,
+                "tier_changes": tier_changes,
+            }),
+            Self::ContributionBulkAwarded {
+                operation_pid,
+                kind,
+                points_each,
+                awarded_count,
+                excluded_count,
+                total_points,
+                internal_reason,
+                evidence_count,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "kind": kind,
+                "points_each": points_each,
+                "awarded_count": awarded_count,
+                "excluded_count": excluded_count,
+                "total_points": total_points,
+                "internal_reason": internal_reason,
+                "evidence_count": evidence_count,
+            }),
+            Self::ContributionRuleVersioned {
+                operation_pid,
+                rule_pid,
+                kind,
+                points,
+                enabled,
+                effective_from,
+                internal_reason,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "rule_pid": rule_pid.to_string(),
+                "kind": kind,
+                "points": points,
+                "enabled": enabled,
+                "effective_from": effective_from,
+                "internal_reason": internal_reason,
+            }),
+            Self::ContributionRescored {
+                operation_pid,
+                rule_pid,
+                kind,
+                points,
+                enabled,
+                effective_from,
+                window_end,
+                replaced_count,
+                award_count,
+                points_delta,
+                internal_reason,
+                tier_changes,
+            } => json!({
+                "operation_pid": operation_pid.to_string(),
+                "rule_pid": rule_pid.to_string(),
+                "kind": kind,
+                "points": points,
+                "enabled": enabled,
+                "effective_from": effective_from,
+                "window_end": window_end,
+                "replaced_count": replaced_count,
+                "award_count": award_count,
+                "points_delta": points_delta,
+                "internal_reason": internal_reason,
+                "tier_changes": tier_changes,
+            }),
+            Self::PolicyFeatureSwitchUpdated {
+                switch,
+                old_value,
+                new_value,
+            } => json!({
+                "switch": switch,
+                "old_value": old_value,
+                "new_value": new_value,
+            }),
         }
     }
 }
@@ -2802,6 +3153,107 @@ mod tests {
                 outcome_status: "resolved".to_string(),
                 resolution_note: Some("Updated URL".to_string()),
             },
+            AuditPayload::ContributionRecorded {
+                operation_pid: audit_pid,
+                member_pid: user_pid,
+                entry_pid: audit_pid,
+                kind: "organizer_duty".to_string(),
+                points: 40,
+                event_pid: Some(event_pid),
+                internal_reason: "Ran the registration desk".to_string(),
+                evidence_count: 1,
+            },
+            AuditPayload::ContributionAdjusted {
+                operation_pid: audit_pid,
+                member_pid: user_pid,
+                entry_pid: audit_pid,
+                points: -5,
+                event_pid: None,
+                internal_reason: "Duplicate manual award".to_string(),
+                evidence_count: 0,
+            },
+            AuditPayload::ContributionReversed {
+                operation_pid: audit_pid,
+                member_pid: user_pid,
+                reversed_entry_pid: audit_pid,
+                reversal_entry_pid: audit_pid,
+                kind: "speaker_talk".to_string(),
+                points: -50,
+                internal_reason: "Talk was cancelled on the day".to_string(),
+                evidence_count: 0,
+                tier_changes: vec![ContributionTierChange {
+                    entry_pid: audit_pid,
+                    member_pid: user_pid,
+                    kind: "event_attendance".to_string(),
+                    entry_type: "award".to_string(),
+                    points: 10,
+                }],
+            },
+            AuditPayload::ContributionReplaced {
+                operation_pid: audit_pid,
+                member_pid: user_pid,
+                replaced_entry_pid: audit_pid,
+                reversal_entry_pid: audit_pid,
+                new_entry_pid: audit_pid,
+                previous_kind: "special_contribution".to_string(),
+                previous_points: 30,
+                kind: "special_contribution".to_string(),
+                points: 20,
+                internal_reason: "Corrected the amount".to_string(),
+                evidence_count: 2,
+                tier_changes: Vec::new(),
+            },
+            AuditPayload::ContributionSourceCredited {
+                operation_pid: audit_pid,
+                member_pid: user_pid,
+                entry_pid: audit_pid,
+                kind: "speaker_talk".to_string(),
+                points: 50,
+                source_type: "event_participation".to_string(),
+                source_pid: audit_pid,
+                event_pid: Some(event_pid),
+                internal_reason: "Door scan was missed".to_string(),
+                evidence_count: 1,
+                tier_changes: Vec::new(),
+            },
+            AuditPayload::ContributionBulkAwarded {
+                operation_pid: audit_pid,
+                kind: "organizer_duty".to_string(),
+                points_each: 40,
+                awarded_count: 12,
+                excluded_count: 1,
+                total_points: 480,
+                internal_reason: "Organizing team of the meetup".to_string(),
+                evidence_count: 0,
+            },
+            AuditPayload::ContributionRuleVersioned {
+                operation_pid: audit_pid,
+                rule_pid: audit_pid,
+                kind: "event_attendance".to_string(),
+                points: Some(15),
+                enabled: true,
+                effective_from: "2027-01-01T00:00:00Z".to_string(),
+                internal_reason: "New scoring season".to_string(),
+            },
+            AuditPayload::ContributionRescored {
+                operation_pid: audit_pid,
+                rule_pid: audit_pid,
+                kind: "qa_question".to_string(),
+                points: Some(3),
+                enabled: true,
+                effective_from: "2026-01-01T00:00:00Z".to_string(),
+                window_end: None,
+                replaced_count: 4,
+                award_count: 4,
+                points_delta: 4,
+                internal_reason: "Questions were undervalued".to_string(),
+                tier_changes: Vec::new(),
+            },
+            AuditPayload::PolicyFeatureSwitchUpdated {
+                switch: "community_leaderboard_enabled".to_string(),
+                old_value: false,
+                new_value: true,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
@@ -2954,6 +3406,21 @@ mod tests {
                 "policy.realtime_feature_flags_updated",
                 AuditTargetType::Policy,
             ),
+            ("contribution.recorded", AuditTargetType::ContributionMember),
+            ("contribution.adjusted", AuditTargetType::ContributionMember),
+            ("contribution.reversed", AuditTargetType::ContributionMember),
+            ("contribution.replaced", AuditTargetType::ContributionMember),
+            (
+                "contribution.source_credited",
+                AuditTargetType::ContributionMember,
+            ),
+            ("contribution.bulk_awarded", AuditTargetType::Event),
+            (
+                "contribution_rule.versioned",
+                AuditTargetType::ContributionRule,
+            ),
+            ("contribution.rescored", AuditTargetType::ContributionRule),
+            ("policy.feature_switch_updated", AuditTargetType::Policy),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -2974,7 +3441,8 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 87);
+        assert_eq!(AuditAction::ALL.len(), 96);
+        assert_eq!(AuditTargetType::ALL.len(), 20);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

@@ -719,6 +719,10 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
     )
     .await?;
     let orphaned_files = Model::hard_delete_with_relations_in_tx(&tx, event_id).await?;
+    // Reverse the event's sourced contribution awards (ADR-056). No savepoint: a lock timeout
+    // fails the deletion with 503 and nothing is deleted.
+    let contribution_changes =
+        crate::services::contributions::hooks::on_event_deleted(&tx, event_pid).await?;
 
     let audit_payload = if previous_status == EventStatus::Draft {
         AuditPayload::EventDraftDeleted { title: event_title }
@@ -738,6 +742,7 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
         EventAudience::AdminOnly,
     );
     realtime::notify_audit_logged(ctx);
+    crate::services::contributions::realtime::publish_changes(ctx, &contribution_changes);
     if previous_status != EventStatus::Draft {
         invalidate_community_impact(ctx).await;
         realtime::publish(

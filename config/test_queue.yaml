@@ -412,3 +412,10 @@ settings:
     requeue_after_seconds: 60
     delivery_retention_days: 60
     purge_batch_size: 1000
+  contributions:
+    leaderboard_public_enabled: <% if get_env(name="COMMUNITY_LEADERBOARD_ENABLED", default="true") == "true" %>true<% else %>false<% endif %>
+    notice_watch_interval_seconds: 300
+    reconcile_recent_days: 30
+    evidence_max_bytes: 10485760
+    evidence_pending_minutes: 60
+    rescore_max_rows: 10000

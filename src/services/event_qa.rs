@@ -457,6 +457,8 @@ pub async fn admin_moderate(
     }
 
     let q_pid_val = q.pid;
+    let previous_status = q.status.clone();
+    let previous_answered_by = q.answered_by;
     let now = Utc::now().fixed_offset();
     let mut operation: &'static str = "moderated";
     let mut am = q.into_active_model();
@@ -501,7 +503,22 @@ pub async fn admin_moderate(
         },
     )
     .await?;
+    // Points for answered questions on completed events (ADR-056). A repeated `answered` sets
+    // `answered_by` again, which can make the question self-verified.
+    let contribution_changes = if event.status == "completed"
+        && (updated.status != previous_status || updated.answered_by != previous_answered_by)
+    {
+        crate::services::contributions::hooks::on_question_changed(
+            &tx,
+            event.id,
+            updated.author_user_id,
+        )
+        .await?
+    } else {
+        crate::services::contributions::ContributionChangeSet::default()
+    };
     tx.commit().await?;
+    crate::services::contributions::realtime::publish_changes(ctx, &contribution_changes);
 
     realtime::publish_event_scoped(
         ctx,

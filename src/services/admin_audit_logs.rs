@@ -353,7 +353,9 @@ pub async fn list_with_cursor(
                 | AuditTargetType::ReferralCode
                 | AuditTargetType::PrepTemplate
                 | AuditTargetType::ChatopsEndpoint
-                | AuditTargetType::CommunityResource,
+                | AuditTargetType::CommunityResource
+                | AuditTargetType::ContributionMember
+                | AuditTargetType::ContributionRule,
             )
             | Err(_) => {}
         }
@@ -727,6 +729,11 @@ pub async fn list_with_cursor(
                         ),
                     true,
                 ),
+                // Display for the contribution targets arrives with the admin contribution tools.
+                Ok(AuditTargetType::ContributionMember) => {
+                    ("Member contributions".to_string(), true)
+                }
+                Ok(AuditTargetType::ContributionRule) => ("Contribution rule".to_string(), true),
                 Err(_) => (audit.target_pid.to_string(), false),
             };
 

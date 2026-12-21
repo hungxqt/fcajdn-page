@@ -262,6 +262,7 @@ mod tests {
             community_impact: Default::default(),
             realtime: Default::default(),
             theme: Default::default(),
+            contributions: Default::default(),
         }
     }
 

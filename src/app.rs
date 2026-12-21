@@ -298,6 +298,33 @@ impl Hooks for App {
             Ok(())
         }
 
+        // Community contribution tables (ADR-056), child first. The eight seed rules
+        // (`created_by IS NULL`) and the ledger state row stay; the counters go back to 0/0.
+        let contributions_exist = ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT to_regclass('contribution_entries') IS NOT NULL AS exists",
+            ))
+            .await?
+            .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
+        if contributions_exist {
+            ctx.db
+                .execute_unprepared(
+                    "DELETE FROM contribution_evidence;
+                     DELETE FROM contribution_entries;
+                     DELETE FROM contribution_reconcile_queue;
+                     DELETE FROM contribution_rules WHERE created_by IS NOT NULL;
+                     DELETE FROM contribution_operations;
+                     DELETE FROM contribution_backfill_runs;
+                     DELETE FROM member_leaderboard_settings;
+                     DELETE FROM admin_capability_grants;
+                     UPDATE contribution_ledger_state
+                        SET revision = 0, public_revision = 0, updated_at = now()
+                      WHERE id = 1;",
+                )
+                .await?;
+        }
         truncate_if_exists(
             &ctx.db,
             "resource_access_counters",

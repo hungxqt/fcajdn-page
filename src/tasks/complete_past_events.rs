@@ -31,6 +31,10 @@ cargo loco task complete_past_events"
         for outbox_id in &outcome.outbox_event_ids {
             crate::services::outbox::enqueue_after_commit(app_context, *outbox_id).await;
         }
+        crate::services::contributions::realtime::publish_changes(
+            app_context,
+            &outcome.contribution_changes,
+        );
         if !outcome.completed_event_pids.is_empty() {
             if let Some(cache) = app_context.shared_store.get::<Arc<CommunityImpactCache>>() {
                 cache.invalidate().await;

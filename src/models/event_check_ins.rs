@@ -140,6 +140,9 @@ pub struct AdmitReceipt {
     pub presented_participation: event_participations::Model,
     pub participant: users::Model,
     pub checked_in_by_user: users::Model,
+    /// Ledger rows the contribution hook wrote (offline sync on a completed event); publish after
+    /// commit.
+    pub contribution_changes: crate::services::contributions::ContributionChangeSet,
 }
 
 /// One joined attendance history item for API-72 (`GET /api/v1/admin/events/{event_id}/check-ins`).
@@ -927,6 +930,7 @@ impl Model {
                 presented_participation: part,
                 participant,
                 checked_in_by_user,
+                contribution_changes: Default::default(),
             });
         }
 
@@ -971,6 +975,18 @@ impl Model {
                 )
                 .await?;
             }
+            // Offline sync admits check-ins on a completed event: points for the new check-in
+            // (ADR-056). Keyed on the status of the event row locked above.
+            let contribution_changes = if event.status_enum()? == EventStatus::Completed {
+                crate::services::contributions::hooks::on_check_in_recorded(
+                    &tx,
+                    event.id,
+                    part.user_id,
+                )
+                .await?
+            } else {
+                crate::services::contributions::ContributionChangeSet::default()
+            };
             tx.commit().await?;
             return Ok(AdmitReceipt {
                 outcome: CheckInOutcome::CheckedIn(created),
@@ -978,6 +994,7 @@ impl Model {
                 presented_participation: part,
                 participant,
                 checked_in_by_user: admin_row,
+                contribution_changes,
             });
         }
 
@@ -996,6 +1013,7 @@ impl Model {
             presented_participation: part,
             participant,
             checked_in_by_user,
+            contribution_changes: Default::default(),
         })
     }
 
