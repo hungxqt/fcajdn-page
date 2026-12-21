@@ -9,6 +9,7 @@
 pub mod access;
 pub mod admin;
 pub mod admin_reads;
+pub mod evidence;
 pub mod evidence_sources;
 pub mod hooks;
 pub mod idempotency;

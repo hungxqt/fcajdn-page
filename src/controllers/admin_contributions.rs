@@ -3,17 +3,25 @@
 //! Every route uses `RequireAdmin` (active, verified admin, MFA policy); the capability is checked
 //! inside the service transaction on every request. Writes take the step-up proof from
 //! `X-Step-Up-Token` or the step-up cookie, and answer `Idempotency-Replayed: true` on a replay.
-//! The evidence upload and download routes are added with the evidence storage.
+//! The evidence upload carries its own 10 MiB body limits and 413 code; the download streams the
+//! file as an attachment.
 
-use axum::http::HeaderMap;
+use axum::{
+    body::Body,
+    extract::{DefaultBodyLimit, Request},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
+    response::IntoResponse,
+};
 use loco_rs::prelude::{
     debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
 };
 use serde::Deserialize;
 use serde_json::json;
+use tower_http::limit::RequestBodyLimitLayer;
 use validator::Validate;
 
 use crate::{
+    errors::AppError,
     extractors::{
         current_user::{CurrentUser, RequireAdmin},
         listing::PageParams,
@@ -26,6 +34,7 @@ use crate::{
                 WriteActor, WriteOutcome,
             },
             admin_reads::{self, OperationFilter},
+            evidence::{self, EVIDENCE_MAX_BODY_BYTES},
         },
         cookies, step_up,
     },
@@ -358,10 +367,84 @@ async fn rescore(
     respond(&ctx, &headers, outcome)
 }
 
+/// Route-scoped 413 mapper of the evidence upload: a body rejected by the route's limit layers
+/// answers JSON `contribution_evidence_payload_too_large`, never the generic `payload_too_large`.
+pub(crate) async fn evidence_payload_too_large_json_on_413(response: Response) -> Response {
+    if response.status() != StatusCode::PAYLOAD_TOO_LARGE {
+        return response;
+    }
+    let already_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.contains("application/json"));
+    if already_json {
+        return response;
+    }
+    let err = AppError::ContributionEvidencePayloadTooLarge;
+    (
+        StatusCode::PAYLOAD_TOO_LARGE,
+        axum::Json(json!({ "error": err.code(), "description": err.description() })),
+    )
+        .into_response()
+}
+
+/// `POST /evidence`: one pending evidence file (capability `manage`, no step-up).
+#[debug_handler]
+async fn upload_evidence(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    req: Request,
+) -> Result<Response> {
+    let view = evidence::upload(&ctx, &admin.user, req).await?;
+    Ok((StatusCode::CREATED, axum::Json(view)).into_response())
+}
+
+/// `GET /evidence/{evidence_id}`: the file as an attachment (capability `view`).
+#[debug_handler]
+async fn download_evidence(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(evidence_id): Path<String>,
+) -> Result<Response> {
+    let file = evidence::download(&ctx, &admin.user, &evidence_id).await?;
+    let disposition = file.content_disposition();
+    let content_type = HeaderValue::from_str(&file.content_type)
+        .map_err(|_| AppError::Internal("invalid stored evidence content type".into()))?;
+    let mut response = Response::new(Body::from(file.bytes));
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, content_type);
+    if let Ok(value) = HeaderValue::from_str(&disposition) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'"),
+    );
+    Ok(response)
+}
+
 pub fn routes() -> Routes {
     let no_store = || axum::middleware::map_response(with_no_store);
+    let upload_route = post(upload_evidence)
+        .route_layer(DefaultBodyLimit::max(EVIDENCE_MAX_BODY_BYTES))
+        .route_layer(RequestBodyLimitLayer::new(EVIDENCE_MAX_BODY_BYTES))
+        .route_layer(axum::middleware::map_response(
+            evidence_payload_too_large_json_on_413,
+        ))
+        .route_layer(axum::middleware::map_response(with_no_store));
     Routes::new()
         .prefix("/api/v1/admin/contributions")
+        .add("/evidence", upload_route)
+        .add("/evidence/{evidence_id}", get(download_evidence))
         .add("/access", get(access).layer(no_store()))
         .add("/holders", get(holders).layer(no_store()))
         .add("/members", get(members).layer(no_store()))

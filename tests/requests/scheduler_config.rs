@@ -37,3 +37,26 @@ fn event_banner_and_session_cleanup_are_scheduled_in_development_and_production(
         );
     }
 }
+
+#[test]
+fn contribution_evidence_cleanup_and_inventory_sweep_are_scheduled() {
+    for path in ["config/development.yaml", "config/production.yaml"] {
+        let text = std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR")))
+            .expect("read config");
+        let runs = scheduled_runs(&text);
+        assert!(
+            runs.iter().any(|r| r == "contribution_evidence_cleanup"),
+            "{path} does not schedule contribution_evidence_cleanup (expired evidence uploads would never be purged)"
+        );
+        assert!(
+            runs.iter()
+                .any(|r| r == "contribution_evidence_cleanup mode:inventory"),
+            "{path} does not schedule the contribution evidence inventory sweep"
+        );
+        assert!(
+            text.contains("schedule: \"run every 30 minutes\"")
+                && text.contains("schedule: \"0 50 3 * * * *\""),
+            "{path} lacks the evidence cleanup (every 30 minutes) or inventory (03:50) schedule"
+        );
+    }
+}

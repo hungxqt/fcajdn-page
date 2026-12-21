@@ -21,8 +21,8 @@ use std::collections::{BTreeSet, HashMap};
 use chrono::{DateTime, Duration, FixedOffset, TimeZone, Utc};
 use loco_rs::app::AppContext;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, Statement, Value,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect, Statement, Value,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -32,7 +32,7 @@ use validator::Validate;
 
 use super::{
     access::{self, Capability},
-    evidence_sources,
+    evidence, evidence_sources,
     idempotency::{self, Replay},
     locks::EventLocks,
     realtime as contribution_realtime, reconcile,
@@ -700,16 +700,15 @@ async fn evidence_rows<C: ConnectionTrait>(
     Ok(ids)
 }
 
-/// R3-5: ownership is checked before the transaction, and re-checked on the rows locked
-/// `FOR UPDATE` in id order after the event locks.
+/// R3-5: ownership is checked and each object is stat'ed before the transaction; ownership is
+/// re-checked on the rows locked `FOR UPDATE` in id order after the event locks.
 async fn precheck_evidence(
-    db: &DatabaseConnection,
+    ctx: &AppContext,
     actor_id: i64,
     evidence: &EvidenceInput,
 ) -> Result<(), AppError> {
-    evidence_rows(db, actor_id, &evidence.file_ids, false)
-        .await
-        .map(|_| ())
+    evidence_rows(&ctx.db, actor_id, &evidence.file_ids, false).await?;
+    evidence::ensure_objects_exist(ctx, &evidence.file_ids).await
 }
 
 async fn lock_evidence(
@@ -1178,7 +1177,7 @@ pub async fn record_entry(
         ),
         None => None,
     };
-    precheck_evidence(&ctx.db, w.user_id, &evidence).await?;
+    precheck_evidence(ctx, w.user_id, &evidence).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let event_ids: Vec<i64> = event.iter().map(|e| e.id).collect();
@@ -1314,7 +1313,7 @@ pub async fn reverse_entry(
     let entry = entry_by_pid(&ctx.db, entry_pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    precheck_evidence(&ctx.db, w.user_id, &evidence).await?;
+    precheck_evidence(ctx, w.user_id, &evidence).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let locks = EventLocks::key_share(&tx, &entry.event_id.into_iter().collect::<Vec<_>>()).await?;
@@ -1453,7 +1452,7 @@ pub async fn replace_entry(
         ),
         None => None,
     };
-    precheck_evidence(&ctx.db, w.user_id, &evidence).await?;
+    precheck_evidence(ctx, w.user_id, &evidence).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let mut event_ids: Vec<i64> = entry.event_id.into_iter().collect();
@@ -1871,7 +1870,7 @@ pub async fn credit_source(
         .await?
         .filter(|s| s.owner_user_id == member.id)
         .ok_or(AppError::ContributionSourceNotFound)?;
-    precheck_evidence(&ctx.db, w.user_id, &evidence).await?;
+    precheck_evidence(ctx, w.user_id, &evidence).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let locks =
@@ -2254,7 +2253,7 @@ pub async fn bulk_award(
         .into_iter()
         .map(|u| u.id)
         .collect();
-    precheck_evidence(&ctx.db, w.user_id, &evidence).await?;
+    precheck_evidence(ctx, w.user_id, &evidence).await?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let locks = EventLocks::key_share(&tx, &[event.id]).await?;

@@ -76,6 +76,8 @@ pub mod venue_maps;
 pub mod volunteers;
 pub mod webauthn;
 
+pub mod feature_switches;
+
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, QuerySelect, TransactionTrait,
 };

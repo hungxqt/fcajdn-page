@@ -64,3 +64,5 @@ pub mod venue_maps;
 pub mod webhooks;
 
 pub mod admin_contributions;
+
+pub mod admin_feature_switches;

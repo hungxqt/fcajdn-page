@@ -19,6 +19,7 @@ export type { AdminContributionBulkTotalsView } from './AdminContributionBulkTot
 export type { AdminContributionEntryRefView } from './AdminContributionEntryRefView';
 export type { AdminContributionEntryView } from './AdminContributionEntryView';
 export type { AdminContributionEventRefView } from './AdminContributionEventRefView';
+export type { AdminContributionEvidenceUploadView } from './AdminContributionEvidenceUploadView';
 export type { AdminContributionEvidenceView } from './AdminContributionEvidenceView';
 export type { AdminContributionHolderView } from './AdminContributionHolderView';
 export type { AdminContributionKindTotalView } from './AdminContributionKindTotalView';
@@ -62,6 +63,10 @@ export type { AdminEventStaffUserView } from './AdminEventStaffUserView';
 export type { AdminEventStaffView } from './AdminEventStaffView';
 export type { AdminEventSummaryView } from './AdminEventSummaryView';
 export type { AdminEventView } from './AdminEventView';
+export type { AdminFeatureSwitchAuditView } from './AdminFeatureSwitchAuditView';
+export type { AdminFeatureSwitchRolloutView } from './AdminFeatureSwitchRolloutView';
+export type { AdminFeatureSwitchView } from './AdminFeatureSwitchView';
+export type { AdminFeatureSwitchesView } from './AdminFeatureSwitchesView';
 export type { AdminFeedbackAttendeeBriefView } from './AdminFeedbackAttendeeBriefView';
 export type { AdminFeedbackItemView } from './AdminFeedbackItemView';
 export type { AdminFeedbackSubmissionBriefView } from './AdminFeedbackSubmissionBriefView';

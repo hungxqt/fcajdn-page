@@ -185,6 +185,12 @@ scheduler:
     session_cleanup:
       run: "session_cleanup"
       schedule: "run every 15 minutes"
+    contribution_evidence_cleanup:
+      run: "contribution_evidence_cleanup"
+      schedule: "run every 30 minutes"
+    contribution_evidence_inventory_sweep:
+      run: "contribution_evidence_cleanup mode:inventory"
+      schedule: "0 50 3 * * * *"
 
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL") %>

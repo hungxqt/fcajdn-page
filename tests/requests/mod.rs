@@ -94,3 +94,7 @@ pub mod user_notifications;
 pub mod volunteers;
 
 pub mod admin_contributions;
+
+pub mod admin_feature_switches;
+
+pub mod contribution_evidence;

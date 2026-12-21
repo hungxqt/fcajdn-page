@@ -1354,8 +1354,15 @@ async fn ac10_rescore_preview_apply_replay_actor_and_tier_fallbacks() {
 // R3-5: evidence attach.
 // ---------------------------------------------------------------------------------------------
 
-async fn pending_evidence(ctx: &AppContext, uploaded_by: i64, expires_minutes: i64) -> Uuid {
-    ctx.db
+/// A pending evidence row of `uploaded_by` with its object in storage (R3-5 stats the object
+/// before an attach).
+pub(crate) async fn pending_evidence(
+    ctx: &AppContext,
+    uploaded_by: i64,
+    expires_minutes: i64,
+) -> Uuid {
+    let row = ctx
+        .db
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO contribution_evidence (uploaded_by, evidence_type, object_key,
@@ -1363,7 +1370,7 @@ async fn pending_evidence(ctx: &AppContext, uploaded_by: i64, expires_minutes: i
              VALUES ($1, 'file', 'contribution-evidence/' || gen_random_uuid(), 'proof.pdf',
                      'application/pdf', 1234, repeat('a', 64), 'pending',
                      now() + make_interval(mins => $2::int))
-             RETURNING pid",
+             RETURNING pid, object_key",
             [
                 uploaded_by.into(),
                 DbValue::from(i32::try_from(expires_minutes).unwrap()),
@@ -1371,9 +1378,16 @@ async fn pending_evidence(ctx: &AppContext, uploaded_by: i64, expires_minutes: i
         ))
         .await
         .unwrap()
-        .unwrap()
-        .try_get("", "pid")
-        .unwrap()
+        .unwrap();
+    let key: String = row.try_get("", "object_key").unwrap();
+    ctx.storage
+        .upload(
+            std::path::Path::new(&key),
+            &axum::body::Bytes::from_static(b"%PDF-1.4 test evidence"),
+        )
+        .await
+        .expect("upload the evidence object");
+    row.try_get("", "pid").unwrap()
 }
 
 #[tokio::test]

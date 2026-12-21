@@ -346,3 +346,57 @@ pub struct AdminContributionRescoreResultView {
     #[ts(type = "number")]
     pub points_delta: i64,
 }
+
+/// `POST /api/v1/admin/contributions/evidence`: a pending upload of the caller. It is purged
+/// unless an operation attaches it before `expires_at`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminContributionEvidenceUploadView {
+    pub id: Uuid,
+    pub evidence_type: String,
+    pub original_filename: Option<String>,
+    pub content_type: String,
+    #[ts(type = "number")]
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub status: String,
+    pub expires_at: String,
+    pub created_at: String,
+}
+
+/// The rollout state of the leaderboard switch (capability holders only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminFeatureSwitchRolloutView {
+    pub ready: bool,
+    pub missing: Vec<String>,
+}
+
+/// One runtime feature switch on `/admin/settings` (Addendum 2026-12-20 (1), design 4.15).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminFeatureSwitchView {
+    pub key: String,
+    pub label: String,
+    pub description: String,
+    pub enabled: bool,
+    pub can_edit: bool,
+    pub requires_step_up: bool,
+    pub rollout: Option<AdminFeatureSwitchRolloutView>,
+    pub updated_at: Option<String>,
+    pub updated_by: Option<AdminContributionUserRefView>,
+}
+
+/// One `policy.feature_switch_updated` audit row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminFeatureSwitchAuditView {
+    pub switch: String,
+    pub old_value: bool,
+    pub new_value: bool,
+    pub actor: Option<AdminContributionUserRefView>,
+    pub at: String,
+}
+
+/// `GET` and `PATCH /api/v1/admin/settings/feature-switches`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct AdminFeatureSwitchesView {
+    pub switches: Vec<AdminFeatureSwitchView>,
+    pub recent_audits: Vec<AdminFeatureSwitchAuditView>,
+}

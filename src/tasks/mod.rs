@@ -31,3 +31,5 @@ pub mod enqueue_rsvp_reconfirmations;
 pub mod release_expired_rsvp_reconfirmations;
 
 pub mod contribution_access;
+
+pub mod contribution_evidence_cleanup;

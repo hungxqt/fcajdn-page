@@ -32,7 +32,8 @@ use event_platform::{
         AdminContributionBulkCandidateView, AdminContributionBulkPreviewMemberView,
         AdminContributionBulkPreviewView, AdminContributionBulkTotalsView,
         AdminContributionEntryRefView, AdminContributionEntryView, AdminContributionEventRefView,
-        AdminContributionEvidenceView, AdminContributionHolderView, AdminContributionKindTotalView,
+        AdminContributionEvidenceUploadView, AdminContributionEvidenceView,
+        AdminContributionHolderView, AdminContributionKindTotalView,
         AdminContributionMemberRowView, AdminContributionMemberSummaryView,
         AdminContributionMemberView, AdminContributionNegativeBalanceView,
         AdminContributionOperationRefView, AdminContributionOperationResultView,
@@ -40,7 +41,8 @@ use event_platform::{
         AdminContributionRescoreFallbackView, AdminContributionRescorePreviewView,
         AdminContributionRescoreResultView, AdminContributionRescoreRowView,
         AdminContributionRuleView, AdminContributionRunView, AdminContributionSourceView,
-        AdminContributionUserRefView,
+        AdminContributionUserRefView, AdminFeatureSwitchAuditView, AdminFeatureSwitchRolloutView,
+        AdminFeatureSwitchView, AdminFeatureSwitchesView,
     },
     views::{
         admin::{
@@ -1056,6 +1058,11 @@ fn export_bindings() {
     export_type::<AdminContributionRescoreFallbackView>(&cfg, &mut expected_files);
     export_type::<AdminContributionRescorePreviewView>(&cfg, &mut expected_files);
     export_type::<AdminContributionRescoreResultView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEvidenceUploadView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchRolloutView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchAuditView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchesView>(&cfg, &mut expected_files);
 
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();

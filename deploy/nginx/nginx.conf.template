@@ -358,6 +358,15 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Contribution evidence upload route-scoped limit (ADR-056): 10 MiB file + 64 KiB multipart overhead.
+    location = /api/v1/admin/contributions/evidence {
+        client_max_body_size 10551296;
+        proxy_request_buffering on;
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
     # Event photo variants carry the app's visibility-specific Cache-Control and strong ETag.
     location ~ ^/api/v1/events/[^/]+/photos/[^/]+/(thumb|full)$ {
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;
