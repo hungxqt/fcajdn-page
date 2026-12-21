@@ -83,4 +83,4 @@ and `frontend/src/pages/admin/eventFormPatch.test.ts`.
 - **Turning it back on.** Browsers that were dissolved start a new list at their next Add
   Account; frozen groups that were not dissolved yet work again at once.
 - Tests: `tests/requests/multi_account.rs` (flag on and off, MA-T14-*),
-  `frontend/src/components/layout/__tests__/AccountMenu.test.tsx`, `frontend/e2e/multi-account.spec.ts`.
+  `frontend/src/components/layout/AccountMenu.test.tsx`, `frontend/e2e/multi-account.spec.ts`.
