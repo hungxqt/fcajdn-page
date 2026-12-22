@@ -327,6 +327,7 @@ async fn change_password(
     let result = identity::change_password(
         &ctx,
         &current.actor,
+        current.session.id,
         &params.current_password,
         &params.new_password,
     )
@@ -494,6 +495,7 @@ async fn confirm_email_change(
         &ctx,
         &current.actor,
         current.user.token_version,
+        current.session.id,
         &params.token,
     )
     .await?;
@@ -648,6 +650,7 @@ async fn enable_totp(
         &ctx,
         &current.actor,
         current.user.token_version,
+        current.session.id,
         &params.code,
     )
     .await?;

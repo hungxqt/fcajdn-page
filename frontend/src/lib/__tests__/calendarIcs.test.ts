@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, setUnauthorizedHandler } from '../api';
+import { ApiError } from '../api';
 import { downloadEventIcs, downloadSessionIcs } from '../calendarIcs';
 import { clearCsrfToken } from '../csrf';
+import { setTransitionHandler } from '../requestIdentity';
 
 describe('downloadEventIcs (Feature 3 API-76)', () => {
   beforeEach(() => {
     clearCsrfToken();
-    setUnauthorizedHandler(null);
+    setTransitionHandler(null);
   });
 
   afterEach(() => {
@@ -51,9 +52,9 @@ describe('downloadEventIcs (Feature 3 API-76)', () => {
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:http://localhost/ics-1');
   });
 
-  it('invokes unauthorizedHandler on 401 and parses JSON ErrorDetailBody on errors', async () => {
-    const onUnauthorized = vi.fn();
-    setUnauthorizedHandler(onUnauthorized);
+  it('requests an account transition on 401 and parses JSON ErrorDetailBody on errors', async () => {
+    const onUnauthorized = vi.fn(async () => 'in_place' as const);
+    setTransitionHandler(onUnauthorized);
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       new Response(JSON.stringify({ error: 'unauthorized', description: 'Session revoked' }), {

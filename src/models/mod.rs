@@ -1,4 +1,7 @@
 pub mod _entities;
+pub mod account_session_audit_logs;
+pub mod account_session_group_members;
+pub mod account_session_groups;
 pub mod account_verification_audits;
 pub mod admin_audit_logs;
 pub mod attendee_application_answers;

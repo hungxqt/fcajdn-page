@@ -18,6 +18,8 @@ pub type AdminAuditLogs = Entity;
 pub const EMAIL_OWNERSHIP_POLICY_TARGET_PID: Uuid = Uuid::from_u128(1);
 /// Deterministic UUID target for centralized realtime feature flags (`system_feature_flags`).
 pub const REALTIME_FEATURE_FLAGS_TARGET_PID: Uuid = Uuid::from_u128(2);
+/// Deterministic UUID target for the `multi_account_enabled` flag (Multi-account Switch).
+pub const MULTI_ACCOUNT_POLICY_TARGET_PID: Uuid = Uuid::from_u128(3);
 
 const FORBIDDEN_METADATA_KEYS: &[&str] = &[
     "email",
@@ -151,6 +153,7 @@ pub enum AuditAction {
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
     PolicyRealtimeFeatureFlagsUpdated,
+    PolicyMultiAccountUpdated,
     EventFinalized,
     AttendeeManuallyAdded,
     AttendeeRejected,
@@ -166,6 +169,7 @@ pub enum AuditAction {
     QaModerated,
     VenueMapUpdated,
     CheckInRecorded,
+    CheckInOfflineDiscarded,
     LuckyDrawPrizeCreated,
     LuckyDrawPrizeUpdated,
     LuckyDrawPrizeArchived,
@@ -227,7 +231,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 87] = [
+    pub const ALL: [&'static str; 89] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -242,6 +246,7 @@ impl AuditAction {
         "waitlist.promoted",
         "policy.email_ownership_updated",
         "policy.realtime_feature_flags_updated",
+        "policy.multi_account_updated",
         "event.finalized",
         "attendee.manually_added",
         "attendee.rejected",
@@ -258,6 +263,7 @@ impl AuditAction {
         "qa.moderated",
         "venue_map.updated",
         "check_in.recorded",
+        "check_in.offline_discarded",
         "lucky_draw.prize_created",
         "lucky_draw.prize_updated",
         "lucky_draw.prize_archived",
@@ -336,6 +342,7 @@ impl AuditAction {
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
             Self::PolicyRealtimeFeatureFlagsUpdated => "policy.realtime_feature_flags_updated",
+            Self::PolicyMultiAccountUpdated => "policy.multi_account_updated",
             Self::EventFinalized => "event.finalized",
             Self::AttendeeManuallyAdded => "attendee.manually_added",
             Self::AttendeeRejected => "attendee.rejected",
@@ -351,6 +358,7 @@ impl AuditAction {
             Self::QaModerated => "qa.moderated",
             Self::VenueMapUpdated => "venue_map.updated",
             Self::CheckInRecorded => "check_in.recorded",
+            Self::CheckInOfflineDiscarded => "check_in.offline_discarded",
             Self::LuckyDrawPrizeCreated => "lucky_draw.prize_created",
             Self::LuckyDrawPrizeUpdated => "lucky_draw.prize_updated",
             Self::LuckyDrawPrizeArchived => "lucky_draw.prize_archived",
@@ -436,6 +444,7 @@ impl AuditAction {
             | Self::QaModerated
             | Self::VenueMapUpdated
             | Self::CheckInRecorded
+            | Self::CheckInOfflineDiscarded
             | Self::LabChecklistUpdated
             | Self::EventSponsorsUpdated
             | Self::KioskConfigUpdated
@@ -450,9 +459,9 @@ impl AuditAction {
             Self::SpeakerRejected | Self::SpeakerRevoked | Self::SlidePublicAccessUpdated => {
                 AuditTargetType::SpeakerSubmission
             }
-            Self::PolicyEmailOwnershipUpdated | Self::PolicyRealtimeFeatureFlagsUpdated => {
-                AuditTargetType::Policy
-            }
+            Self::PolicyEmailOwnershipUpdated
+            | Self::PolicyRealtimeFeatureFlagsUpdated
+            | Self::PolicyMultiAccountUpdated => AuditTargetType::Policy,
             Self::EventSeriesCreated | Self::EventSeriesUpdated => AuditTargetType::EventSeries,
             Self::TopicRequestModerated | Self::TopicRequestMerged => AuditTargetType::TopicRequest,
             Self::LuckyDrawPrizeCreated
@@ -537,6 +546,7 @@ impl FromStr for AuditAction {
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
             "policy.realtime_feature_flags_updated" => Ok(Self::PolicyRealtimeFeatureFlagsUpdated),
+            "policy.multi_account_updated" => Ok(Self::PolicyMultiAccountUpdated),
             "event.finalized" => Ok(Self::EventFinalized),
             "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
             "attendee.rejected" => Ok(Self::AttendeeRejected),
@@ -552,6 +562,7 @@ impl FromStr for AuditAction {
             "qa.moderated" => Ok(Self::QaModerated),
             "venue_map.updated" => Ok(Self::VenueMapUpdated),
             "check_in.recorded" => Ok(Self::CheckInRecorded),
+            "check_in.offline_discarded" => Ok(Self::CheckInOfflineDiscarded),
             "lucky_draw.prize_created" => Ok(Self::LuckyDrawPrizeCreated),
             "lucky_draw.prize_updated" => Ok(Self::LuckyDrawPrizeUpdated),
             "lucky_draw.prize_archived" => Ok(Self::LuckyDrawPrizeArchived),
@@ -733,6 +744,10 @@ pub enum AuditPayload {
     PolicyRealtimeFeatureFlagsUpdated {
         changes: Vec<RealtimeFlagAuditChange>,
     },
+    PolicyMultiAccountUpdated {
+        old_value: bool,
+        new_value: bool,
+    },
     EventSeriesCreated {
         slug: String,
         title: String,
@@ -760,6 +775,10 @@ pub enum AuditPayload {
     CheckInRecorded {
         check_in_id: Uuid,
         participation_id: Uuid,
+    },
+    /// Pending offline check-ins deliberately discarded by their owner (ADR 3.10.5).
+    CheckInOfflineDiscarded {
+        count: u32,
     },
     VenueMapUpdated {
         title: String,
@@ -1169,6 +1188,7 @@ impl AuditPayload {
             Self::PolicyRealtimeFeatureFlagsUpdated { .. } => {
                 AuditAction::PolicyRealtimeFeatureFlagsUpdated
             }
+            Self::PolicyMultiAccountUpdated { .. } => AuditAction::PolicyMultiAccountUpdated,
             Self::EventFinalized { .. } => AuditAction::EventFinalized,
             Self::AttendeeManuallyAdded { .. } => AuditAction::AttendeeManuallyAdded,
             Self::AttendeeRejected { .. } => AuditAction::AttendeeRejected,
@@ -1185,6 +1205,7 @@ impl AuditPayload {
             Self::QaModerated { .. } => AuditAction::QaModerated,
             Self::VenueMapUpdated { .. } => AuditAction::VenueMapUpdated,
             Self::CheckInRecorded { .. } => AuditAction::CheckInRecorded,
+            Self::CheckInOfflineDiscarded { .. } => AuditAction::CheckInOfflineDiscarded,
             Self::LuckyDrawPrizeCreated { .. } => AuditAction::LuckyDrawPrizeCreated,
             Self::LuckyDrawPrizeUpdated { .. } => AuditAction::LuckyDrawPrizeUpdated,
             Self::LuckyDrawPrizeArchived { .. } => AuditAction::LuckyDrawPrizeArchived,
@@ -1519,6 +1540,13 @@ impl AuditPayload {
                     .collect();
                 json!({ "changes": items })
             }
+            Self::PolicyMultiAccountUpdated {
+                old_value,
+                new_value,
+            } => json!({
+                "old_value": old_value,
+                "new_value": new_value,
+            }),
             Self::EventSeriesCreated { slug, title } => json!({
                 "slug": slug,
                 "title": title,
@@ -1574,6 +1602,7 @@ impl AuditPayload {
                 "participation_id": participation_id,
                 "method": super::event_check_ins::CheckInMethod::ManualSearch.as_str(),
             }),
+            Self::CheckInOfflineDiscarded { count } => json!({ "count": count }),
             Self::VenueMapUpdated { title, zone_count } => json!({
                 "title": title,
                 "zone_count": zone_count,
@@ -2318,6 +2347,10 @@ mod tests {
             EMAIL_OWNERSHIP_POLICY_TARGET_PID.to_string(),
             "00000000-0000-0000-0000-000000000001"
         );
+        assert_eq!(
+            MULTI_ACCOUNT_POLICY_TARGET_PID.to_string(),
+            "00000000-0000-0000-0000-000000000003"
+        );
     }
 
     #[test]
@@ -2381,6 +2414,10 @@ mod tests {
                     old_value: true,
                     new_value: false,
                 }],
+            },
+            AuditPayload::PolicyMultiAccountUpdated {
+                old_value: false,
+                new_value: true,
             },
             AuditPayload::EventFinalized {
                 reject_all_pending: true,
@@ -2463,6 +2500,7 @@ mod tests {
                 check_in_id: audit_pid,
                 participation_id: user_pid,
             },
+            AuditPayload::CheckInOfflineDiscarded { count: 3 },
             AuditPayload::VenueMapUpdated {
                 title: "Main Hall".to_string(),
                 zone_count: 4,
@@ -2954,6 +2992,8 @@ mod tests {
                 "policy.realtime_feature_flags_updated",
                 AuditTargetType::Policy,
             ),
+            ("policy.multi_account_updated", AuditTargetType::Policy),
+            ("check_in.offline_discarded", AuditTargetType::Event),
         ] {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);
@@ -2974,7 +3014,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 87);
+        assert_eq!(AuditAction::ALL.len(), 89);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

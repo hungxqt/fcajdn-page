@@ -27,11 +27,9 @@ use crate::{
         user_oauth_identities, user_passkeys as passkey_model, user_sessions, users as user_model,
     },
     services::{
+        account_sessions::{self, AuthStrength, SessionPlacement},
         begin_locking_tx,
-        identity::{
-            db_now, ensure_active_status, issue_session_in_conn_with_meta_and_attempt,
-            preverify_password_for_step_up, LoginResult,
-        },
+        identity::{db_now, ensure_active_status, preverify_password_for_step_up, LoginResult},
         step_up::{self, StepUpAction},
     },
     settings::{normalize_origin, AppSettings},
@@ -901,6 +899,29 @@ pub async fn begin_step_up_authentication(
     ctx: &AppContext,
     user: &users::Model,
 ) -> Result<AuthenticationChallengeResult, AppError> {
+    begin_user_bound_authentication(ctx, user, "step_up").await
+}
+
+/// Begin the passkey re-authentication of a member that is privileged now
+/// (ADR-multi-account 3.7): a challenge of kind `authentication` bound to `user`, user
+/// verification required, and the user's active passkeys in `allowCredentials`.
+///
+/// # Errors
+/// `AccountSuspended`/`AccountDeactivated`, `PasskeyNotFound`, or database/RNG failures.
+pub async fn begin_reauth_authentication(
+    ctx: &AppContext,
+    user: &users::Model,
+) -> Result<AuthenticationChallengeResult, AppError> {
+    begin_user_bound_authentication(ctx, user, "authentication").await
+}
+
+/// A challenge of `kind` bound to `user` with `UV = required` that lists the user's active
+/// passkeys (step-up and the re-authentication of a privileged member).
+async fn begin_user_bound_authentication(
+    ctx: &AppContext,
+    user: &users::Model,
+    kind: &str,
+) -> Result<AuthenticationChallengeResult, AppError> {
     ensure_active_status(user.account_status()?)?;
     let settings = AppSettings::get(ctx)?;
     let active_keys = passkey_model::Model::list_active_for_user(&ctx.db, user.id).await?;
@@ -916,7 +937,7 @@ pub async fn begin_step_up_authentication(
     webauthn_challenges::ActiveModel {
         challenge_id: Set(challenge_id),
         user_id: Set(Some(user.id)),
-        kind: Set("step_up".to_string()),
+        kind: Set(kind.to_string()),
         user_verification: Set("required".to_string()),
         challenge_bytes: Set(challenge_bytes.to_vec()),
         expires_at: Set(expires_at),
@@ -1105,18 +1126,58 @@ pub async fn finish_authentication(
         ctx,
         challenge_id,
         credential,
-        replaced_session_hash,
+        &SessionPlacement::legacy(replaced_session_hash),
         device_label,
         None,
     )
     .await
 }
 
+/// Verify a passkey assertion and place the new session by `placement`
+/// (ADR-multi-account 3.5.1, 3.7). A member privileged now is re-authenticated only with a
+/// challenge bound to its user that requires user verification; any re-authentication must use
+/// the member's own passkey. In add mode with a valid context a rejected assertion writes
+/// `account_add_denied` (`invalid_webauthn_response`). Passkey sign-in does not check
+/// `locked_until` (existing policy).
+///
+/// # Errors
+/// `WebAuthnChallengeInvalid`, `InvalidWebAuthnResponse`, `PasskeyNotFound`, `InvalidCredentials`,
+/// `AccountSuspended`, `AccountDeactivated`, `EmailNotVerified`, `ReauthAccountMismatch`, and the
+/// placement errors of `account_sessions::place_new_session_in_tx`.
 pub async fn finish_authentication_with_attempt(
     ctx: &AppContext,
     challenge_id: Uuid,
     credential: &AuthenticationCredentialPayload,
-    replaced_session_hash: Option<&str>,
+    placement: &SessionPlacement,
+    device_label: Option<&str>,
+    login_attempt_hash: Option<&str>,
+) -> Result<LoginResult, AppError> {
+    let result = verify_assertion_and_place(
+        ctx,
+        challenge_id,
+        credential,
+        placement,
+        device_label,
+        login_attempt_hash,
+    )
+    .await;
+    if matches!(
+        &result,
+        Err(AppError::InvalidWebAuthnResponse
+            | AppError::WebAuthnChallengeInvalid
+            | AppError::PasskeyNotFound
+            | AppError::InvalidCredentials)
+    ) {
+        account_sessions::deny_placement(ctx, placement, "invalid_webauthn_response", None).await;
+    }
+    result
+}
+
+async fn verify_assertion_and_place(
+    ctx: &AppContext,
+    challenge_id: Uuid,
+    credential: &AuthenticationCredentialPayload,
+    placement: &SessionPlacement,
     device_label: Option<&str>,
     login_attempt_hash: Option<&str>,
 ) -> Result<LoginResult, AppError> {
@@ -1139,7 +1200,14 @@ pub async fn finish_authentication_with_attempt(
         .effective_webauthn_origins(&settings, &ctx.config);
     let parsed_auth = parse_auth_data(&auth_data, &rp_id, false)?;
 
-    let challenge = burn_challenge_atomic(&ctx.db, challenge_id, "authentication", None).await?;
+    // A member privileged now is re-authenticated only with a challenge bound to its user that
+    // requires user verification (ADR-multi-account 3.7, A4).
+    let bound_user = account_sessions::privileged_reauth_user(&ctx.db, placement).await?;
+    let challenge =
+        burn_challenge_atomic(&ctx.db, challenge_id, "authentication", bound_user).await?;
+    if bound_user.is_some() && challenge.user_verification != "required" {
+        return Err(AppError::WebAuthnChallengeInvalid);
+    }
     if challenge.user_verification == "required" && (parsed_auth.flags & 0x04 == 0) {
         return Err(AppError::InvalidWebAuthnResponse);
     }
@@ -1211,26 +1279,55 @@ pub async fn finish_authentication_with_attempt(
     pk_am.updated_at = Set(tx_now);
     pk_am.update(&tx).await?;
 
+    // A re-authentication names its member: another account's passkey re-enters nobody (MA-T3-12).
+    if placement
+        .reauth_target()
+        .is_some_and(|target| target.user_id != user.id)
+    {
+        let user_id = user.id;
+        drop(tx);
+        account_sessions::record_placement_failure(
+            ctx,
+            placement,
+            &AppError::ReauthAccountMismatch,
+            user_id,
+        )
+        .await;
+        return Err(AppError::ReauthAccountMismatch);
+    }
+
     let mut u_am = user.into_active_model();
     u_am.failed_login_attempts = Set(0);
     u_am.last_login_at = Set(Some(tx_now));
     let updated_user = u_am.update(&tx).await?;
 
-    if let Some(old_hash) = replaced_session_hash {
-        user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
-            .await?;
-    }
-    let result = issue_session_in_conn_with_meta_and_attempt(
+    let strength = if parsed_auth.flags & 0x04 != 0 {
+        AuthStrength::PasskeyUv
+    } else {
+        AuthStrength::PasskeyNoUv
+    };
+    let user_id = updated_user.id;
+    let placed = match account_sessions::place_new_session_in_tx(
         &tx,
         ctx,
+        placement,
         updated_user,
         user_sessions::AUTH_METHOD_PASSKEY,
+        strength,
         device_label,
         login_attempt_hash,
     )
-    .await?;
+    .await
+    {
+        Ok(placed) => placed,
+        Err(err) => {
+            drop(tx);
+            account_sessions::record_placement_failure(ctx, placement, &err, user_id).await;
+            return Err(err);
+        }
+    };
     tx.commit().await?;
-    Ok(result)
+    Ok(placed.finish(ctx))
 }
 
 pub async fn rename_passkey(

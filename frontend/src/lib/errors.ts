@@ -18,6 +18,24 @@ const ERROR_MESSAGES: Record<string, string> = {
   forbidden: 'You do not have permission to do this.',
   csrf_invalid: 'Your security token expired or did not match. Refresh the page and try again.',
   csrf_origin_rejected: 'This request origin is not permitted.',
+  account_context_mismatch:
+    'This browser is now signed in to a different account than this tab shows. Reload the page to continue.',
+  invalid_account_context: 'This page sent an invalid account identity. Reload the page and try again.',
+  account_group_changed:
+    'The list of accounts on this browser changed while you were working. Try again.',
+  account_group_invalid: 'This browser no longer has a list of signed-in accounts. Sign in to continue.',
+  account_group_in_sync: 'The list of accounts on this browser is already up to date.',
+  multi_account_disabled: 'Using several accounts on one browser is turned off on this site.',
+  account_not_found: 'That account is no longer on this browser’s list of accounts.',
+  account_unavailable: 'This account is suspended or deactivated, so you cannot switch to it.',
+  account_reauth_required: 'Sign in to this account again to use it.',
+  account_limit_reached:
+    'This browser already holds the most accounts it can (5). Remove an account to add or switch to another one.',
+  reauth_account_mismatch:
+    'You signed in as a different account than the one you chose. Sign in as that account to continue.',
+  kiosk_requires_single_account:
+    'Kiosk mode needs a browser with only one signed-in account. Remove the other accounts first.',
+  sign_out_failed: 'Sign-out failed, you are still signed in. Try again.',
   invalid_role: 'Select a valid role.',
   last_admin_protected: 'The last active admin cannot be demoted.',
   cannot_review_own_submission: 'You cannot review your own proposal.',
@@ -359,6 +377,14 @@ export function formatRetryAfterSeconds(secs: number): string {
 
 function getContextualErrorMessage(err: ApiError): string | null {
   const reason = err.errors && typeof err.errors.reason === 'string' ? err.errors.reason : null;
+
+  // A4: signing in to an existing admin or event-staff account of this browser needs step-up strength.
+  if (err.code === 'account_reauth_required' && reason === 'privileged') {
+    return 'This account has admin or event staff access, so it needs a stronger sign-in: your password (with your 2FA code when it is on), a passkey with screen lock or biometrics, or Google.';
+  }
+  if (err.code === 'account_unavailable' && (reason === 'suspended' || reason === 'deactivated')) {
+    return `This account is ${reason}, so you cannot switch to it.`;
+  }
 
   if (err.code === 'poll_ineligible' && reason) {
     switch (reason) {
@@ -773,6 +799,16 @@ const OAUTH_QUERY_ERROR_MESSAGES: Record<string, string> = {
   account_locked:
     'This account is temporarily locked after multiple failed authentication attempts. Please try again later.',
   provider_disabled: 'Google Sign-In is currently disabled on this platform.',
+  multi_account_disabled: 'Adding accounts is turned off on this site, so the Google account was not added.',
+  reauth_account_mismatch:
+    'You chose a different Google account than the one you were signing in to again. Choose that account to continue.',
+  account_limit_reached:
+    'This browser already holds the most accounts it can (5). Remove an account, then add the Google account again.',
+  account_group_changed:
+    'The list of accounts on this browser changed while you were signing in with Google. Try again.',
+  account_reauth_required:
+    'This account has admin or event staff access. Verify it’s you with a stronger sign-in to add it again.',
+  account_not_found: 'That account is no longer on this browser’s list of accounts.',
 };
 
 const API_ERROR_CODE_MESSAGES: Record<string, string> = {

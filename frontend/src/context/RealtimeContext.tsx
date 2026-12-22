@@ -5,9 +5,11 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { useOptionalAuth } from './AuthContext';
+import { getAccountContextSnapshot, subscribeAccountContext } from '../lib/accountContext';
 import {
   eventStreamManager,
   type ConnectionStatus,
@@ -44,13 +46,18 @@ const RealtimeContext = createContext<RealtimeContextValue | null>(null);
 
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const auth = useOptionalAuth();
+  const accountContext = useSyncExternalStore(subscribeAccountContext, getAccountContextSnapshot);
   const [snapshot, setSnapshot] = useState(() => eventStreamManager.getSnapshot());
   const [configLoaded, setConfigLoaded] = useState(false);
 
+  // The stream URL carries the tab's identity, so a new identity reconnects; while the tab is
+  // blocked by an account transition the stream stays suspended (ADR-multi-account 3.9.3).
   const authKey = auth
     ? auth.status === 'loading'
       ? 'loading'
-      : `${auth.status}:${auth.user?.id ?? 'guest'}:${auth.kioskLockedEventId ?? 'unlocked'}`
+      : `${auth.status}:${auth.user?.id ?? 'guest'}:${auth.kioskLockedEventId ?? 'unlocked'}:${
+          accountContext.mode === 'blocked' ? 'blocked' : (accountContext.current ?? 'unknown')
+        }`
     : 'guest';
 
   useEffect(() => {

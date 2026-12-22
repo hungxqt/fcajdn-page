@@ -143,10 +143,19 @@ const AUTH_FLOW_PATHS = new Set([
   '/unsubscribe',
   '/rsvp/reconfirm',
   '/account-suspended',
+  // Multi-account pages (ADR-multi-account 3.9.5): they carry `next` and are never return targets.
+  '/accounts/add',
+  '/accounts/choose',
+  '/accounts',
 ]);
 
 /** Pages that are never a return target: the sign-in flow and every page that consumes a token. */
 const NON_RETURN_PATHS = new Set([...AUTH_FLOW_PATHS, '/me/email-change', '/me/email-ownership']);
+
+/** `pathname` belongs to the sign-in flow or consumes a token (never kept across an account change). */
+export function isNonReturnPath(pathname: string): boolean {
+  return NON_RETURN_PATHS.has(pathname.replace(/\/+$/, '').toLowerCase());
+}
 
 // Keep these routes in sync with validate_safe_redirect_path in src/settings/oauth.rs.
 const ALLOWED_RETURN_EXACT = new Set([

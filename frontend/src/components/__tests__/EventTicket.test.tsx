@@ -193,6 +193,9 @@ async function decodeRenderedQrSvgWithQrScanner(svg: SVGElement): Promise<string
   }
 }
 
+// The fixtures use fixed December 2026 dates: freeze Date before their deadlines (2026-12-19).
+const FIXTURE_NOW = new Date('2026-12-15T00:00:00Z');
+
 describe('Participant Ticket UI (Task 4)', () => {
   beforeEach(() => {
     clearCsrfToken();
@@ -202,6 +205,7 @@ describe('Participant Ticket UI (Task 4)', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.useRealTimers();
     clearCsrfToken();
     localStorage.clear();
     sessionStorage.clear();
@@ -310,6 +314,7 @@ describe('Participant Ticket UI (Task 4)', () => {
   });
 
   it('links My events cards to the event view (speaker links keep participation_id), hides ticket links on pending rows, and avoids per-row ticket fetches', async () => {
+    vi.setSystemTime(FIXTURE_NOW);
     setCsrfToken('csrf-user');
     const fetchedUrls: string[] = [];
 
@@ -589,6 +594,8 @@ describe('Participant Ticket UI (Task 4)', () => {
           { status: 200 },
         );
       }
+      // Sign-out clears local state only after the server confirmed it (ADR-multi-account 3.9.4).
+      if (url === '/api/v1/auth/logout') return new Response(null, { status: 204 });
       return new Response('{}', { status: 404 });
     });
 

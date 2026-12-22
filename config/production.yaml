@@ -414,6 +414,12 @@ settings:
     step_up_ip:
       per_minute: 20
       burst: 8
+    account_switch:
+      per_minute: 30
+      burst: 10
+    account_group_mutation:
+      per_minute: 30
+      burst: 10
     lucky_draw_mutate:
       per_minute: 30
       burst: 10

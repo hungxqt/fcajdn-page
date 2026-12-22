@@ -626,7 +626,7 @@ impl Model {
             AdmissionTarget::TicketCode(ticket_code),
             method,
             now,
-            false,
+            None,
         )
         .await
     }
@@ -675,7 +675,7 @@ impl Model {
             AdmissionTarget::Participation(participation_pid),
             CheckInMethod::ManualSearch,
             Utc::now(),
-            false,
+            None,
         )
         .await
     }
@@ -689,7 +689,9 @@ impl Model {
         target: AdmissionTarget<'_>,
         method: CheckInMethod,
         now: DateTime<Utc>,
-        allow_completed_during_sync: bool,
+        // `Some(batch time)` for offline sync: completed events stay admissible and the row
+        // records `synced_at` (PLAN D6). `None` for online admissions.
+        sync_batch_now: Option<DateTime<Utc>>,
     ) -> Result<AdmitReceipt, AppError> {
         // 1. Pre-check caller state so direct model/task callers cannot bypass HTTP authorization.
         match actor.status {
@@ -887,7 +889,7 @@ impl Model {
                 });
             }
             TicketEligibility::Ineligible(TicketBlockedReason::EventCompleted) => {
-                if !allow_completed_during_sync {
+                if sync_batch_now.is_none() {
                     return Err(AppError::CheckInUnavailable {
                         reason: "completed",
                     });
@@ -937,8 +939,8 @@ impl Model {
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 r"INSERT INTO event_check_ins
-                  (pid, ticket_id, event_id, user_id, checked_in_by, checked_in_at, method, created_at, updated_at)
-                  VALUES ($1, $2, $3, $4, $5, $6, $7, $6, $6)
+                  (pid, ticket_id, event_id, user_id, checked_in_by, checked_in_at, method, created_at, updated_at, synced_at)
+                  VALUES ($1, $2, $3, $4, $5, $6, $7, $6, $6, $8)
                   ON CONFLICT DO NOTHING
                   RETURNING id",
                 [
@@ -949,6 +951,7 @@ impl Model {
                     admin_row.id.into(),
                     checked_in_at.into(),
                     method.as_str().into(),
+                    sync_batch_now.map(|t| t.fixed_offset()).into(),
                 ],
             ))
             .await?;
@@ -2072,7 +2075,7 @@ SELECT tu.user_id,
                             AdmissionTarget::TicketCode(&ticket_code),
                             method,
                             scanned_at,
-                            true,
+                            Some(now),
                         )
                         .await
                         {

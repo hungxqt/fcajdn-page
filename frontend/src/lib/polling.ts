@@ -4,6 +4,7 @@ import { useEventStream } from '../hooks/useEventStream';
 import type { ConditionalFetchResult } from './api';
 import { getFriendlyErrorMessage } from './errors';
 import type { RealtimeModuleKey } from './realtimeApi';
+import { isAccountContextBlockedError } from './requestIdentity';
 
 const BACKOFF_SCHEDULE_MS = [4_000, 8_000, 16_000, 30_000] as const;
 
@@ -165,6 +166,8 @@ export function useConditionalPoll<T>({
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof DOMException && err.name === 'AbortError') return;
+        // Blocked by an account transition: no request was sent and the tab is about to reload.
+        if (isAccountContextBlockedError(err)) return;
 
         const message = getFriendlyErrorMessage(err);
         if (dataRef.current !== null) {

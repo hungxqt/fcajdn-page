@@ -122,11 +122,13 @@ pub enum AuthRateLimitScopeMetric {
     OauthStartIp = 10,
     OauthCallbackIp = 11,
     StepUpIp = 12,
-    Other = 13,
+    AccountSwitch = 13,
+    AccountGroupMutation = 14,
+    Other = 15,
 }
 
 impl AuthRateLimitScopeMetric {
-    pub const ALL: [(&'static str, usize); 14] = [
+    pub const ALL: [(&'static str, usize); 16] = [
         ("auth_init_ip", Self::AuthInitIp as usize),
         ("auth_ip", Self::AuthIp as usize),
         ("auth_register_ip", Self::AuthRegisterIp as usize),
@@ -149,6 +151,11 @@ impl AuthRateLimitScopeMetric {
         ("oauth_start_ip", Self::OauthStartIp as usize),
         ("oauth_callback_ip", Self::OauthCallbackIp as usize),
         ("step_up_ip", Self::StepUpIp as usize),
+        ("account_switch", Self::AccountSwitch as usize),
+        (
+            "account_group_mutation",
+            Self::AccountGroupMutation as usize,
+        ),
         ("other", Self::Other as usize),
     ];
 
@@ -168,9 +175,177 @@ impl AuthRateLimitScopeMetric {
             "oauth_start_ip" => Self::OauthStartIp,
             "oauth_callback_ip" => Self::OauthCallbackIp,
             "step_up_ip" => Self::StepUpIp,
+            "account_switch" => Self::AccountSwitch,
+            "account_group_mutation" => Self::AccountGroupMutation,
             _ => Self::Other,
         }
     }
+}
+
+/// `op` label of `event_platform_auth_account_ops_total` (Multi-account Switch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountOpMetric {
+    Login = 0,
+    Add = 1,
+    Reauth = 2,
+    Switch = 3,
+    Remove = 4,
+    LogoutCurrent = 5,
+    LogoutAllAccounts = 6,
+    LogoutAllDevices = 7,
+    Regroup = 8,
+    List = 9,
+}
+
+impl AccountOpMetric {
+    pub const ALL: [(&'static str, usize); 10] = [
+        ("login", Self::Login as usize),
+        ("add", Self::Add as usize),
+        ("reauth", Self::Reauth as usize),
+        ("switch", Self::Switch as usize),
+        ("remove", Self::Remove as usize),
+        ("logout_current", Self::LogoutCurrent as usize),
+        ("logout_all_accounts", Self::LogoutAllAccounts as usize),
+        ("logout_all_devices", Self::LogoutAllDevices as usize),
+        ("regroup", Self::Regroup as usize),
+        ("list", Self::List as usize),
+    ];
+}
+
+/// `outcome` label of `event_platform_auth_account_ops_total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountOpOutcomeMetric {
+    Success = 0,
+    Denied = 1,
+}
+
+impl AccountOpOutcomeMetric {
+    pub const ALL: [(&'static str, usize); 2] = [
+        ("success", Self::Success as usize),
+        ("denied", Self::Denied as usize),
+    ];
+}
+
+/// `reason` label of `event_platform_auth_account_ops_total`: a closed list of error codes plus
+/// `none` for successes and `other` for anything unlisted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountOpReasonMetric {
+    None = 0,
+    InvalidCredentials = 1,
+    EmailNotVerified = 2,
+    InvalidMfaCode = 3,
+    InvalidWebauthnResponse = 4,
+    OauthFailed = 5,
+    ReauthAccountMismatch = 6,
+    MultiAccountDisabled = 7,
+    AccountNotFound = 8,
+    AccountUnavailable = 9,
+    AccountReauthRequired = 10,
+    AccountLimitReached = 11,
+    AccountGroupChanged = 12,
+    AccountGroupInvalid = 13,
+    AccountGroupInSync = 14,
+    KioskRequiresSingleAccount = 15,
+    KioskSessionLocked = 16,
+    RateLimited = 17,
+    Unauthorized = 18,
+    Other = 19,
+}
+
+impl AccountOpReasonMetric {
+    pub const ALL: [(&'static str, usize); 20] = [
+        ("none", Self::None as usize),
+        ("invalid_credentials", Self::InvalidCredentials as usize),
+        ("email_not_verified", Self::EmailNotVerified as usize),
+        ("invalid_mfa_code", Self::InvalidMfaCode as usize),
+        (
+            "invalid_webauthn_response",
+            Self::InvalidWebauthnResponse as usize,
+        ),
+        ("oauth_failed", Self::OauthFailed as usize),
+        (
+            "reauth_account_mismatch",
+            Self::ReauthAccountMismatch as usize,
+        ),
+        (
+            "multi_account_disabled",
+            Self::MultiAccountDisabled as usize,
+        ),
+        ("account_not_found", Self::AccountNotFound as usize),
+        ("account_unavailable", Self::AccountUnavailable as usize),
+        (
+            "account_reauth_required",
+            Self::AccountReauthRequired as usize,
+        ),
+        ("account_limit_reached", Self::AccountLimitReached as usize),
+        ("account_group_changed", Self::AccountGroupChanged as usize),
+        ("account_group_invalid", Self::AccountGroupInvalid as usize),
+        ("account_group_in_sync", Self::AccountGroupInSync as usize),
+        (
+            "kiosk_requires_single_account",
+            Self::KioskRequiresSingleAccount as usize,
+        ),
+        ("kiosk_session_locked", Self::KioskSessionLocked as usize),
+        ("rate_limited", Self::RateLimited as usize),
+        ("unauthorized", Self::Unauthorized as usize),
+        ("other", Self::Other as usize),
+    ];
+
+    /// Map an error code (or `none`) to its label; unknown codes become `other`.
+    #[must_use]
+    pub fn from_label(label: &str) -> Self {
+        match label {
+            "none" => Self::None,
+            "invalid_credentials" => Self::InvalidCredentials,
+            "email_not_verified" => Self::EmailNotVerified,
+            "invalid_mfa_code" => Self::InvalidMfaCode,
+            "invalid_webauthn_response" => Self::InvalidWebauthnResponse,
+            "oauth_failed" => Self::OauthFailed,
+            "reauth_account_mismatch" => Self::ReauthAccountMismatch,
+            "multi_account_disabled" => Self::MultiAccountDisabled,
+            "account_not_found" => Self::AccountNotFound,
+            "account_unavailable" => Self::AccountUnavailable,
+            "account_reauth_required" => Self::AccountReauthRequired,
+            "account_limit_reached" => Self::AccountLimitReached,
+            "account_group_changed" => Self::AccountGroupChanged,
+            "account_group_invalid" => Self::AccountGroupInvalid,
+            "account_group_in_sync" => Self::AccountGroupInSync,
+            "kiosk_requires_single_account" => Self::KioskRequiresSingleAccount,
+            "kiosk_session_locked" => Self::KioskSessionLocked,
+            "rate_limited" => Self::RateLimited,
+            "unauthorized" => Self::Unauthorized,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// `reason` label of `event_platform_auth_account_context_mismatch_total`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountContextMismatchMetric {
+    IdentityChanged = 0,
+    SignedIn = 1,
+    SignedOut = 2,
+    Invalid = 3,
+}
+
+impl AccountContextMismatchMetric {
+    pub const ALL: [(&'static str, usize); 4] = [
+        ("identity_changed", Self::IdentityChanged as usize),
+        ("signed_in", Self::SignedIn as usize),
+        ("signed_out", Self::SignedOut as usize),
+        ("invalid", Self::Invalid as usize),
+    ];
+}
+
+/// Number of `(op, outcome, reason)` series of `event_platform_auth_account_ops_total`.
+pub const ACCOUNT_OPS_SERIES: usize = AccountOpMetric::ALL.len()
+    * AccountOpOutcomeMetric::ALL.len()
+    * AccountOpReasonMetric::ALL.len();
+
+/// Index of one `(op, outcome, reason)` series in [`AuthMetricsSnapshot::account_ops`].
+#[must_use]
+pub const fn account_op_index(op: usize, outcome: usize, reason: usize) -> usize {
+    (op * AccountOpOutcomeMetric::ALL.len() + outcome) * AccountOpReasonMetric::ALL.len() + reason
 }
 
 static BOOTSTRAP_OUTCOMES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
@@ -186,7 +361,10 @@ static LOGIN_MICROS_SUM: AtomicU64 = AtomicU64::new(0);
 static CSRF_INIT_FAILURES: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
 static AUTH_RETRIES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static SESSION_RECOVERIES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-static AUTH_RATE_LIMITED: [AtomicU64; 14] = [const { AtomicU64::new(0) }; 14];
+static AUTH_RATE_LIMITED: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
+static ACCOUNT_OPS: [AtomicU64; ACCOUNT_OPS_SERIES] =
+    [const { AtomicU64::new(0) }; ACCOUNT_OPS_SERIES];
+static ACCOUNT_CONTEXT_MISMATCHES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn record_histogram(
     buckets: &[AtomicU64; HISTOGRAM_BUCKETS],
@@ -240,7 +418,9 @@ pub struct AuthMetricsSnapshot {
     pub csrf_failures: [u64; 8],
     pub retry_counts: [u64; 3],
     pub session_recoveries: [u64; 4],
-    pub rate_limited: [u64; 14],
+    pub rate_limited: [u64; 16],
+    pub account_ops: [u64; ACCOUNT_OPS_SERIES],
+    pub account_context_mismatches: [u64; 4],
 }
 
 pub fn record_bootstrap(elapsed: Duration, outcome: BootstrapMetricOutcome) {
@@ -270,6 +450,19 @@ pub fn record_rate_limited_scope(scope_label: &str) {
     AUTH_RATE_LIMITED[idx].fetch_add(1, Ordering::Relaxed);
 }
 
+pub fn record_account_op(
+    op: AccountOpMetric,
+    outcome: AccountOpOutcomeMetric,
+    reason: AccountOpReasonMetric,
+) {
+    ACCOUNT_OPS[account_op_index(op as usize, outcome as usize, reason as usize)]
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn record_account_context_mismatch(reason: AccountContextMismatchMetric) {
+    ACCOUNT_CONTEXT_MISMATCHES[reason as usize].fetch_add(1, Ordering::Relaxed);
+}
+
 /// Inspect `X-Auth-Attempt` header (`>= 2`) without logging header contents or accepting unbounded values.
 #[must_use]
 pub fn is_retry_attempt_header(headers: &HeaderMap) -> bool {
@@ -291,5 +484,9 @@ pub fn snapshot() -> AuthMetricsSnapshot {
         retry_counts: std::array::from_fn(|i| AUTH_RETRIES[i].load(Ordering::Relaxed)),
         session_recoveries: std::array::from_fn(|i| SESSION_RECOVERIES[i].load(Ordering::Relaxed)),
         rate_limited: std::array::from_fn(|i| AUTH_RATE_LIMITED[i].load(Ordering::Relaxed)),
+        account_ops: std::array::from_fn(|i| ACCOUNT_OPS[i].load(Ordering::Relaxed)),
+        account_context_mismatches: std::array::from_fn(|i| {
+            ACCOUNT_CONTEXT_MISMATCHES[i].load(Ordering::Relaxed)
+        }),
     }
 }

@@ -8,6 +8,54 @@ use sea_orm::{
 pub use super::_entities::system_feature_flags::{self, ActiveModel, Column, Entity, Model};
 pub type SystemFeatureFlags = Entity;
 
+/// Key of the Multi-account Switch flag, seeded `false` by its migration.
+pub const MULTI_ACCOUNT_FLAG_KEY: &str = "multi_account_enabled";
+
+/// Whether the flag `key` is enabled, without a lock. A missing row reads as off.
+///
+/// # Errors
+/// Propagates database errors.
+pub async fn is_enabled<C: ConnectionTrait>(db: &C, key: &str) -> Result<bool, DbErr> {
+    Ok(Entity::find()
+        .filter(Column::Key.eq(key))
+        .one(db)
+        .await?
+        .is_some_and(|flag| flag.enabled))
+}
+
+/// Whether the flag `key` is enabled, reading its row `FOR SHARE` so an admin toggle (which
+/// takes `FOR UPDATE`) serializes with the caller's transaction (INV-11). A missing row reads
+/// as off.
+///
+/// # Errors
+/// Propagates database errors.
+pub async fn is_enabled_for_share_in_tx<C: ConnectionTrait>(
+    conn: &C,
+    key: &str,
+) -> Result<bool, DbErr> {
+    Ok(Entity::find()
+        .filter(Column::Key.eq(key))
+        .lock_shared()
+        .one(conn)
+        .await?
+        .is_some_and(|flag| flag.enabled))
+}
+
+/// Lock the flag row `key` `FOR UPDATE`.
+///
+/// # Errors
+/// Propagates database errors.
+pub async fn find_by_key_for_update_in_tx(
+    tx: &DatabaseTransaction,
+    key: &str,
+) -> Result<Option<Model>, DbErr> {
+    Entity::find()
+        .filter(Column::Key.eq(key))
+        .lock_exclusive()
+        .one(tx)
+        .await
+}
+
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, _insert: bool) -> std::result::Result<Self, DbErr>

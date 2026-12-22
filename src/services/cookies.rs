@@ -9,7 +9,8 @@ use serde::Serialize;
 
 use crate::{
     errors::AppError,
-    services::identity::LoginResult,
+    models::account_session_groups::{DeletedGroup, GroupToken},
+    services::{account_sessions::GroupCookieChange, identity::LoginResult, tokens},
     settings::{AuthSessionSettings, CookieSameSite},
 };
 
@@ -101,8 +102,9 @@ pub fn build_clear_cookie(
     cookie_header_value(&formatted)
 }
 
-/// Build an HTTP 200 JSON response with `Cache-Control: no-store` and the HttpOnly session
-/// `Set-Cookie` attached.
+/// Build an HTTP 200 JSON response with `Cache-Control: no-store`, the HttpOnly session
+/// `Set-Cookie`, and the result's group cookie change (set after a join, clear only after a
+/// verified group deletion, INV-12).
 ///
 /// # Errors
 /// Returns `AppError::Internal` if cookie header construction fails.
@@ -123,6 +125,11 @@ pub fn session_json_response<T: Serialize>(
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.append(header::SET_COOKIE, cookie);
+    match &result.group_cookie {
+        GroupCookieChange::None => {}
+        GroupCookieChange::Set(token) => attach_group_cookie(&mut response, settings, token)?,
+        GroupCookieChange::Clear(deleted) => attach_group_clear(&mut response, settings, deleted)?,
+    }
     Ok(response)
 }
 
@@ -168,9 +175,196 @@ pub fn attach_clear_cookie_if_present(
     Ok(())
 }
 
+/// The browser account group cookie as presented on a request (ADR-multi-account 3.13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresentedGroupCookie {
+    /// No group cookie.
+    Absent,
+    /// Duplicate name or not a 43-character base64url value: treated as an invalid token,
+    /// never cleared.
+    Invalid,
+    /// A well-formed token, carried only as its SHA-256 hex.
+    Token { token_hash: String },
+}
+
+/// Read the group cookie (`AuthSessionSettings::effective_group_cookie_name`).
+#[must_use]
+pub fn read_group_cookie(
+    headers: &HeaderMap,
+    settings: &AuthSessionSettings,
+) -> PresentedGroupCookie {
+    match read_cookie(headers, settings.effective_group_cookie_name()) {
+        Ok(None) => PresentedGroupCookie::Absent,
+        Err(CookieReadError::Duplicate) => PresentedGroupCookie::Invalid,
+        Ok(Some(raw)) => {
+            let well_formed = raw.len() == 43
+                && raw
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+            if well_formed {
+                PresentedGroupCookie::Token {
+                    token_hash: tokens::hash(&raw),
+                }
+            } else {
+                PresentedGroupCookie::Invalid
+            }
+        }
+    }
+}
+
+/// Build the group cookie `Set-Cookie` value (same attributes as the session cookie).
+///
+/// # Errors
+/// Returns `AppError::Internal` if header construction fails.
+pub fn build_group_set_cookie(
+    settings: &AuthSessionSettings,
+    raw: &str,
+    max_age_seconds: u64,
+) -> Result<HeaderValue, AppError> {
+    build_set_cookie(
+        settings.effective_group_cookie_name(),
+        raw,
+        &settings.cookie_path,
+        settings.cookie_secure,
+        settings.cookie_same_site,
+        max_age_seconds,
+    )
+}
+
+fn build_group_clear_cookie(settings: &AuthSessionSettings) -> Result<HeaderValue, AppError> {
+    build_clear_cookie(
+        settings.effective_group_cookie_name(),
+        &settings.cookie_path,
+        settings.cookie_secure,
+        settings.cookie_same_site,
+    )
+}
+
+/// Set the group cookie to a freshly issued or rotated token, `Max-Age` = the group lifetime
+/// (`max_lifetime_seconds`), with `Cache-Control: no-store`.
+///
+/// # Errors
+/// Returns `AppError::Internal` if header construction fails.
+pub fn attach_group_cookie(
+    response: &mut Response,
+    settings: &AuthSessionSettings,
+    token: &GroupToken,
+) -> Result<(), AppError> {
+    let cookie = build_group_set_cookie(settings, token.expose(), settings.max_lifetime_seconds)?;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.append(header::SET_COOKIE, cookie);
+    Ok(())
+}
+
+/// Clear the group cookie. The only way to do so: it needs the [`DeletedGroup`] that a verified
+/// deletion of the presented group returns (INV-12).
+///
+/// # Errors
+/// Returns `AppError::Internal` if header construction fails.
+pub fn attach_group_clear(
+    response: &mut Response,
+    settings: &AuthSessionSettings,
+    _deleted: &DeletedGroup,
+) -> Result<(), AppError> {
+    let clear = build_group_clear_cookie(settings)?;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.append(header::SET_COOKIE, clear);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn group_settings(secure: bool) -> AuthSessionSettings {
+        AuthSessionSettings {
+            cookie_secure: secure,
+            ..Default::default()
+        }
+    }
+
+    /// MA-T1-08 (attributes): the group cookie is host-only, HttpOnly, `SameSite=Lax`, `Path=/`
+    /// and `Secure` with the `__Host-` name when the session cookie is secure.
+    #[test]
+    fn ma_t1_08_group_cookie_attributes() {
+        let raw = "A".repeat(43);
+        let secure = build_group_set_cookie(&group_settings(true), &raw, 604_800).unwrap();
+        let s = secure.to_str().unwrap();
+        assert!(s.starts_with(&format!("__Host-eh_session_group={raw};")));
+        assert!(s.contains("Path=/"));
+        assert!(s.contains("HttpOnly"));
+        assert!(s.contains("SameSite=Lax"));
+        assert!(s.contains("Max-Age=604800"));
+        assert!(s.contains("; Secure"));
+        assert!(!s.contains("Domain="));
+
+        let plain = build_group_set_cookie(&group_settings(false), &raw, 604_800).unwrap();
+        let p = plain.to_str().unwrap();
+        assert!(p.starts_with(&format!("eh_session_group={raw};")));
+        assert!(!p.contains("Secure"));
+        assert!(!p.contains("Domain="));
+
+        let clear = build_group_clear_cookie(&group_settings(true)).unwrap();
+        let c = clear.to_str().unwrap();
+        assert!(c.starts_with("__Host-eh_session_group=;"));
+        assert!(c.contains("Max-Age=0"));
+        assert!(c.contains("HttpOnly"));
+        assert!(c.contains("; Secure"));
+        assert!(!c.contains("Domain="));
+    }
+
+    #[test]
+    fn read_group_cookie_hashes_a_well_formed_token_and_rejects_the_rest() {
+        let settings = group_settings(false);
+        let mut h = HeaderMap::new();
+        assert_eq!(
+            read_group_cookie(&h, &settings),
+            PresentedGroupCookie::Absent
+        );
+
+        let raw = "abcdefghijklmnopqrstuvwxyz0123456789-_ABCDE";
+        assert_eq!(raw.len(), 43);
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("eh_session=x; eh_session_group={raw}")).unwrap(),
+        );
+        assert_eq!(
+            read_group_cookie(&h, &settings),
+            PresentedGroupCookie::Token {
+                token_hash: tokens::hash(raw)
+            }
+        );
+
+        h.append(
+            header::COOKIE,
+            HeaderValue::from_static("eh_session_group=tossed"),
+        );
+        assert_eq!(
+            read_group_cookie(&h, &settings),
+            PresentedGroupCookie::Invalid,
+            "a duplicate name is an invalid token"
+        );
+
+        for bad in [
+            "",
+            "short",
+            &"a".repeat(44),
+            &format!("{}=", "a".repeat(42)),
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::COOKIE,
+                HeaderValue::from_str(&format!("eh_session_group={bad}")).unwrap(),
+            );
+            assert_eq!(
+                read_group_cookie(&h, &settings),
+                PresentedGroupCookie::Invalid,
+                "{bad}"
+            );
+        }
+    }
 
     #[test]
     fn parses_cookies_and_rejects_duplicates() {

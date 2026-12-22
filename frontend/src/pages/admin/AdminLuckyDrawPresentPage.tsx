@@ -419,7 +419,7 @@ export function AdminLuckyDrawPresentPage() {
           <div className="w-full max-w-2xl">
             <Alert
               tone="warning"
-              title="Local offline check-ins pending sync"
+              title="Your offline check-ins pending sync"
               action={
                 <Button
                   size="sm"

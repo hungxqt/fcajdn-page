@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Card';
 import { LoadingState } from '@/components/ui/Feedback';
 import { LiveStatusBadge } from '@/components/ui/LiveStatusBadge';
+import { toast } from '@/components/ui/shadcn/toast';
 import { useAuth } from '@/context/AuthContext';
 import { useRealtime } from '@/context/RealtimeContext';
 import { useEventStream } from '@/hooks/useEventStream';
@@ -24,27 +25,28 @@ import {
   ApiError,
   apiFetch,
   getEventCheckInPack,
-  syncEventCheckIns,
 } from '@/lib/api';
 import {
   getCheckInErrorMessage,
   getFriendlyErrorMessage,
   isUncertainCheckInError,
 } from '@/lib/errors';
+import { formatEventDateTime } from '@/lib/format';
 import {
   getKioskConfig,
   getSingleEventBadge,
   lockKioskSession,
 } from '@/lib/kioskApi';
 import {
-  applyOfflineSyncOutcome,
-  clearEventOfflinePack,
-  loadOfflineOutbox,
+  countOwnPending,
+  deleteOfflinePack,
+  getOwnPendingSummary,
   loadOfflinePack,
   saveOfflinePack,
   verifyOfflineCredential,
   type OfflinePackSummary,
 } from '@/lib/offlineCheckInStore';
+import { syncOwnPendingCheckIns } from '@/lib/offlineSync';
 import { isValidTicketQrPayload, normalizeTicketIdInput } from '@/lib/tickets';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 import type {
@@ -158,12 +160,12 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
   const refreshPackAndProgress = useCallback(
     async (targetEventId: string) => {
       try {
-        const [cached, outbox] = await Promise.all([
+        const [cached, pending] = await Promise.all([
           loadOfflinePack(targetEventId),
-          loadOfflineOutbox(targetEventId),
+          countOwnPending(targetEventId),
         ]);
-        setPendingSyncCount(outbox.length);
-        if (cached) setPackSummary(cached.summary);
+        setPendingSyncCount(pending);
+        setPackSummary(cached?.summary ?? null);
 
         if (navigator.onLine) {
           const [packRes, progressRes] = await Promise.allSettled([
@@ -175,6 +177,15 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
           if (packRes.status === 'fulfilled') {
             const summary = await saveOfflinePack(packRes.value);
             setPackSummary(summary);
+          } else if (
+            packRes.reason instanceof ApiError &&
+            (packRes.reason.code === 'check_in_window_closed' ||
+              packRes.reason.status === 403 ||
+              packRes.reason.status === 404)
+          ) {
+            // The attendee list only; pending check-ins end on the sync endpoint's answer (A1).
+            await deleteOfflinePack(targetEventId);
+            setPackSummary(null);
           }
           if (progressRes.status === 'fulfilled') {
             setProgress(progressRes.value);
@@ -213,22 +224,14 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
   const syncOutboxIfNeeded = useCallback(async () => {
     if (!eventId || !navigator.onLine) return;
     try {
-      const outbox = await loadOfflineOutbox(eventId);
-      if (outbox.length === 0) {
-        setPendingSyncCount(0);
-        return;
-      }
-      const batch = outbox.slice(0, 100).map((item) => ({
-        ticket_id: item.ticket_id,
-        method: item.method,
-        scanned_at: item.scanned_at,
-      }));
-      const res = await syncEventCheckIns(eventId, { entries: batch });
-      const summary = await applyOfflineSyncOutcome(eventId, batch.length, res);
-      const remaining = await loadOfflineOutbox(eventId);
-      setPendingSyncCount(remaining.length);
-      if (summary) setPackSummary(summary);
-      if (res.summary) {
+      // The signed-in account's own pending check-ins of this event (ADR 3.10.5).
+      const run = await syncOwnPendingCheckIns({ eventId });
+      const result = run.events.find((event) => event.eventId === eventId);
+      setPendingSyncCount(await countOwnPending(eventId));
+      if (!result) return;
+      const cached = await loadOfflinePack(eventId);
+      setPackSummary(cached?.summary ?? null);
+      if (result.report?.summary) {
         // Refresh full progress counters after reconciliation.
         const freshProgress = await apiFetch<CheckInProgressView>(
           `/api/v1/admin/events/${encodeURIComponent(eventId)}/check-ins/progress`,
@@ -357,8 +360,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
             name: operatorName,
           });
           if (offlineRes.kind === 'verified') {
-            const outbox = await loadOfflineOutbox(eventId);
-            setPendingSyncCount(outbox.length);
+            setPendingSyncCount(await countOwnPending(eventId));
             showAdmittedOutcome(offlineRes.response, true);
           } else {
             showErrorOutcome(offlineRes.message);
@@ -387,8 +389,7 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
             name: operatorName,
           });
           if (offlineRes.kind === 'verified') {
-            const outbox = await loadOfflineOutbox(eventId);
-            setPendingSyncCount(outbox.length);
+            setPendingSyncCount(await countOwnPending(eventId));
             showAdmittedOutcome(offlineRes.response, true);
             return;
           }
@@ -750,9 +751,9 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
           onClose={() => setLockModalOpen(false)}
           onUnlocked={async (clearOfflineCache) => {
             if (clearOfflineCache) {
-              await clearEventOfflinePack(eventId);
+              // The attendee list only: pending check-ins stay with their owner (ADR 3.10.8, R7).
+              await deleteOfflinePack(eventId);
               setPackSummary(null);
-              setPendingSyncCount(0);
             }
             setKioskLockedEventId(null);
             setConfig((prev) => (prev ? { ...prev, session_locked_to_event: false } : prev));
@@ -760,11 +761,28 @@ function AdminCheckInKioskBody({ eventId }: { eventId: string }) {
             navigate(`/admin/check-in?event=${encodeURIComponent(eventId)}`);
           }}
           onClearOfflineAndLogout={async () => {
-            await clearEventOfflinePack(eventId);
+            await deleteOfflinePack(eventId);
+            setPackSummary(null);
+            // Online, pending check-ins sync before the sign-out; whatever stays is kept for this
+            // account and the kiosk says so (ADR 3.10.8).
+            if (navigator.onLine && (await countOwnPending()) > 0) {
+              await syncOwnPendingCheckIns().catch(() => undefined);
+            }
+            const waiting = await getOwnPendingSummary();
+            if (waiting.count > 0) {
+              const noun = waiting.count === 1 ? 'check-in stays' : 'check-ins stay';
+              const deadline = waiting.syncClosesAt ? `, before ${formatEventDateTime(waiting.syncClosesAt)}` : '';
+              toast.info(`${waiting.count} ${noun} on this device for this account until it signs in again${deadline}.`);
+            }
             setKioskLockedEventId(null);
             setLockModalOpen(false);
-            await logout();
-            navigate('/login');
+            try {
+              const result = await logout({ skipOfflineGuard: true });
+              // `superseded`: this browser holds another account; the transition overlay takes over.
+              if (result === 'signed_out') navigate('/login');
+            } catch (err) {
+              toast.error(getFriendlyErrorMessage(err));
+            }
           }}
         />
       ) : null}

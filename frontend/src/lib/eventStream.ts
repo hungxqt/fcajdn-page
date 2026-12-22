@@ -1,3 +1,4 @@
+import { getCurrentAccountContext, isValidAccountContextValue } from './accountContext';
 import {
   DISABLED_REALTIME_CONFIG,
   getPublicRealtimeConfig,
@@ -52,6 +53,17 @@ function defaultEventSourceFactory(url: string): EventSourceLike {
   return new EventSource(url, { withCredentials: true });
 }
 
+/**
+ * The stream URL for the tab's current identity. `EventSource` cannot send headers, so the
+ * identity travels as `account_context` (ADR-multi-account 3.6); it is rebuilt on every
+ * (re)connect.
+ */
+export function buildEventStreamUrl(): string {
+  const context = getCurrentAccountContext();
+  if (!isValidAccountContextValue(context)) return STREAM_ENDPOINT;
+  return `${STREAM_ENDPOINT}?account_context=${encodeURIComponent(context)}`;
+}
+
 function isModuleEffective(
   config: PublicRealtimeConfigView,
   module: RealtimeModuleKey,
@@ -82,6 +94,7 @@ export class EventStreamManager {
   private reconnectTimer: number | null = null;
   private visibilityPauseTimer: number | null = null;
   private hiddenPaused = false;
+  private suspended = false;
   private envListenersAttached = false;
   private broadcastChannel: BroadcastChannel | null = null;
   private sourceFactory: EventSourceFactory;
@@ -146,6 +159,31 @@ export class EventStreamManager {
       this.needsResyncOnOpen = true;
     }
     this.reconcileConnection();
+  }
+
+  /**
+   * Closes the stream and keeps it closed while the tab is blocked by an account transition;
+   * nothing reconnects until `resume()`.
+   */
+  suspend(): void {
+    this.suspended = true;
+    this.closeSource();
+    this.clearReconnectTimer();
+    if (this.config.enabled) {
+      this.needsResyncOnOpen = true;
+      this.setStatus('paused');
+    }
+  }
+
+  resume(): void {
+    if (!this.suspended) return;
+    this.suspended = false;
+    this.reconnectAttempt = 0;
+    this.reconcileConnection();
+  }
+
+  isSuspended(): boolean {
+    return this.suspended;
   }
 
   applyConfig(nextConfig: PublicRealtimeConfigView, broadcast = false): void {
@@ -237,6 +275,13 @@ export class EventStreamManager {
       return;
     }
 
+    if (this.suspended) {
+      this.closeSource();
+      this.clearReconnectTimer();
+      this.setStatus('paused');
+      return;
+    }
+
     if (this.isBrowserOffline()) {
       this.closeSource();
       this.clearReconnectTimer();
@@ -266,12 +311,12 @@ export class EventStreamManager {
   }
 
   private openSource(): void {
-    if (this.source || !this.config.enabled) return;
+    if (this.source || !this.config.enabled || this.suspended) return;
     this.setStatus(this.hasOpenedOnce ? 'reconnecting' : 'connecting');
 
     let src: EventSourceLike;
     try {
-      src = this.sourceFactory(STREAM_ENDPOINT);
+      src = this.sourceFactory(buildEventStreamUrl());
     } catch {
       this.scheduleReconnect();
       return;
@@ -532,6 +577,7 @@ export class EventStreamManager {
     this.subscribers.clear();
     this.stateListeners.clear();
     this.hiddenPaused = false;
+    this.suspended = false;
     this.hasOpenedOnce = false;
     this.needsResyncOnOpen = false;
     this.reconnectAttempt = 0;

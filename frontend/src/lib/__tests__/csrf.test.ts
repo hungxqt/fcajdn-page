@@ -234,4 +234,60 @@ describe('single-flight auth bootstrap & CSRF generation control', () => {
       '/api/v1/auth/csrf',
     ]);
   });
+
+  it('parses the multi_account block and session_expires_in, and drops malformed values', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            authenticated: true,
+            user: { id: 'u-1' },
+            csrf_token: 'a.boot',
+            multi_account: { enabled: true, account_count: 3, out_of_sync: false },
+            session_expires_in: 86_000,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            authenticated: false,
+            user: null,
+            csrf_token: 'p.boot',
+            multi_account: { enabled: 'yes', account_count: -1 },
+            session_expires_in: 50,
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            authenticated: false,
+            user: null,
+            csrf_token: 'p.boot-2',
+            multi_account: { enabled: false, account_count: 1.5, out_of_sync: 'x' },
+          }),
+          { status: 200 },
+        ),
+      );
+
+    const signedIn = await bootstrapAuth();
+    expect(signedIn.multi_account).toEqual({ enabled: true, account_count: 3, out_of_sync: false });
+    expect(signedIn.session_expires_in).toBe(86_000);
+
+    const malformed = await bootstrapAuth({ forceRefresh: true });
+    expect(malformed.multi_account).toBeUndefined();
+    // Only authenticated answers carry the session lifetime.
+    expect(malformed.session_expires_in).toBeUndefined();
+
+    const partial = await bootstrapAuth({ forceRefresh: true });
+    expect(partial.multi_account).toEqual({ enabled: false });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(new Headers(init?.headers).get('X-Account-Context')).toBeNull();
+    }
+  });
 });

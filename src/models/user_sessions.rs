@@ -3,7 +3,7 @@
 use chrono::{Duration, Utc};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DbBackend, DbErr, EntityTrait, QueryFilter, Statement,
+    DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter, QuerySelect, Statement,
 };
 use uuid::Uuid;
 
@@ -28,6 +28,11 @@ pub const REASON_OAUTH_UNLINKED: &str = "oauth_unlinked";
 pub const REASON_PASSWORD_REMOVED: &str = "password_removed";
 pub const REASON_PASSWORD_SET: &str = "password_set";
 pub const REASON_REVOKED_BY_USER: &str = "revoked_by_user";
+pub const REASON_ACCOUNT_REMOVED: &str = "account_removed";
+pub const REASON_LOGOUT_ALL_ACCOUNTS: &str = "logout_all_accounts";
+pub const REASON_MULTI_ACCOUNT_DISABLED: &str = "multi_account_disabled";
+pub const REASON_ACCOUNT_GROUP_ABANDONED: &str = "account_group_abandoned";
+pub const REASON_PRIVILEGED_SWITCHED_AWAY: &str = "privileged_switched_away";
 
 pub const AUTH_METHOD_PASSWORD: &str = "password";
 pub const AUTH_METHOD_PASSWORD_MFA: &str = "password_mfa";
@@ -380,6 +385,94 @@ pub async fn revoke_all_for_user<C: ConnectionTrait>(
         ))
         .await?;
     Ok(res.rows_affected())
+}
+
+/// Switch rotation (ADR-multi-account 3.5.2 step 10): give a member session a new token and
+/// slide its expiry, atomically re-checking that it is still valid, below `max_expires_at`,
+/// owned by `user_id` and not kiosk-locked (INV-9). `None` when the predicate no longer holds.
+///
+/// # Errors
+/// `AppError::Internal` when `ttl_seconds` is out of range, or database errors.
+pub async fn rotate_token_for_switch_in_tx<C: ConnectionTrait>(
+    tx: &C,
+    session_id: i64,
+    user_id: i64,
+    ttl_seconds: u64,
+) -> Result<Option<CreatedSession>, AppError> {
+    let ttl_i64 = i64::try_from(ttl_seconds)
+        .map_err(|_| AppError::Internal("session ttl_seconds out of range".to_string()))?;
+    let (raw_token, token_hash) = tokens::generate();
+    let session = user_sessions::Entity::find()
+        .from_raw_sql(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE user_sessions \
+             SET token_hash = $1, \
+                 expires_at = LEAST(now() + $2::bigint * interval '1 second', max_expires_at), \
+                 last_seen_at = now() \
+             WHERE id = $3 AND user_id = $4 \
+               AND revoked_at IS NULL AND expires_at > now() AND max_expires_at > now() \
+               AND kiosk_locked_event_id IS NULL \
+             RETURNING *",
+            [
+                token_hash.into(),
+                ttl_i64.into(),
+                session_id.into(),
+                user_id.into(),
+            ],
+        ))
+        .one(tx)
+        .await?;
+    Ok(session.map(|session| CreatedSession { session, raw_token }))
+}
+
+/// Revoke one session only while it is still valid (`revoked_at IS NULL AND expires_at >
+/// now()`, INV-13). Returns whether a row changed.
+///
+/// # Errors
+/// Database errors.
+pub async fn revoke_if_valid_in_tx<C: ConnectionTrait>(
+    conn: &C,
+    session_id: i64,
+    reason: &str,
+) -> Result<bool, AppError> {
+    let res = conn
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE user_sessions \
+             SET revoked_at = now(), revoked_reason = $1 \
+             WHERE id = $2 AND revoked_at IS NULL AND expires_at > now()",
+            [reason.into(), session_id.into()],
+        ))
+        .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Lock one session row `FOR UPDATE`, whatever its state.
+///
+/// # Errors
+/// Database errors.
+pub async fn find_by_id_for_update_in_tx(
+    tx: &DatabaseTransaction,
+    session_id: i64,
+) -> Result<Option<user_sessions::Model>, AppError> {
+    Ok(user_sessions::Entity::find_by_id(session_id)
+        .lock_exclusive()
+        .one(tx)
+        .await?)
+}
+
+/// Lock one session row `FOR SHARE`, whatever its state.
+///
+/// # Errors
+/// Database errors.
+pub async fn find_by_id_for_share_in_tx(
+    tx: &DatabaseTransaction,
+    session_id: i64,
+) -> Result<Option<user_sessions::Model>, AppError> {
+    Ok(user_sessions::Entity::find_by_id(session_id)
+        .lock_shared()
+        .one(tx)
+        .await?)
 }
 
 /// Throttled update of `last_seen_at` (at most once per 5 minutes per session) to avoid

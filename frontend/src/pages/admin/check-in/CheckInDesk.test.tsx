@@ -13,7 +13,9 @@ const mocks = vi.hoisted(() => ({
   authUser: vi.fn(),
   listEvents: vi.fn(),
   loadPack: vi.fn(),
-  loadOutbox: vi.fn(),
+  pendingSummary: vi.fn(),
+  listPending: vi.fn(),
+  quarantined: vi.fn(),
   verify: vi.fn(),
   sync: vi.fn(),
   scannerStart: vi.fn(),
@@ -28,11 +30,17 @@ vi.mock('../../../lib/api', async (importOriginal) => ({
   apiFetch: mocks.apiFetch,
   syncEventCheckIns: mocks.sync,
 }));
-vi.mock('../../../lib/offlineCheckInStore', () => ({
+// The v2 store (ADR-multi-account 3.10): the desk's own pending check-ins come from the owner-scoped
+// summary, and the sync goes through `offlineSync` (D11 rewrite of the v1 outbox mocks).
+vi.mock('../../../lib/offlineCheckInStore', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../../lib/offlineCheckInStore')>(),
   loadOfflinePack: mocks.loadPack,
-  loadOfflineOutbox: mocks.loadOutbox,
+  getOwnPendingSummary: mocks.pendingSummary,
+  listOwnPending: mocks.listPending,
+  listOwnQuarantined: mocks.quarantined,
   verifyOfflineCredential: mocks.verify,
-  applyOfflineSyncOutcome: vi.fn(),
+  applySyncResults: vi.fn().mockResolvedValue(null),
+  getOfflineOwner: () => '5a0f3c1e-8d2b-4f6a-9c7e-1b2d3e4f5a6b',
 }));
 vi.mock('qr-scanner', () => ({
   default: class {
@@ -119,13 +127,34 @@ function decode(value = payload) {
   act(() => mocks.decode(value));
 }
 
+/** The signed-in account's own queued check-ins of event-1 (owner-scoped store, v2). */
+function queueOffline(entries: Array<{ ticket_id: string; method: string; scanned_at: string }>) {
+  const syncClosesAt = new Date(Date.parse(event.ends_at) + 86_400_000).toISOString();
+  mocks.pendingSummary.mockResolvedValue({
+    count: entries.length,
+    syncClosesAt: entries.length > 0 ? syncClosesAt : null,
+    events: entries.length > 0 ? [{ eventId: event.id, count: entries.length, syncClosesAt }] : [],
+  });
+  mocks.listPending.mockResolvedValue(entries.map((entry, index) => ({
+    entryId: `entry-${index}`,
+    eventId: event.id,
+    queuedAt: entry.scanned_at,
+    syncClosesAt,
+    ticketId: entry.ticket_id,
+    ticketCodeHash: '0'.repeat(64),
+    method: entry.method,
+    scannedAt: entry.scanned_at,
+  })));
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
   vi.stubGlobal('innerWidth', 1024);
   events = [event];
   mocks.loadPack.mockResolvedValue(null);
-  mocks.loadOutbox.mockResolvedValue([]);
+  queueOffline([]);
+  mocks.quarantined.mockResolvedValue({ count: 0, events: [] });
   post.mockResolvedValue(response);
   mocks.listEvents.mockImplementation(() => Promise.resolve(eventPage(events)));
   mocks.apiFetch.mockImplementation((url, options) => {
@@ -215,7 +244,7 @@ describe('check-in at the gate', () => {
       .mockResolvedValueOnce({ checked_in_attendees: 41, confirmed_attendees: 120, checked_in_speakers: 3, approved_speakers: 5 })
       .mockResolvedValueOnce({ checked_in_attendees: 42, confirmed_attendees: 120, checked_in_speakers: 3, approved_speakers: 5 });
     mocks.apiFetch.mockImplementation((url, options) => url === progressUrl ? progress() : otherFetch(url, options));
-    mocks.loadOutbox.mockResolvedValue([{ ticket_id: nextPayload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
+    queueOffline([{ ticket_id: nextPayload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
     mocks.sync.mockResolvedValue({ checked_in_count: 1, already_checked_in_count: 0, conflict_count: 0, results: [] });
     openPage();
 
@@ -369,7 +398,7 @@ describe('check-in at the gate', () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText('Offline mode')).not.toBeInTheDocument());
     post.mockRejectedValueOnce(new ApiError({ status: 504, code: 'http_504', description: 'Timeout' }));
-    mocks.loadOutbox.mockResolvedValue([{ ticket_id: payload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
+    queueOffline([{ ticket_id: payload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
     decode('EH1:FFFFFFFFFFFFFFFFFFFF');
     mocks.sync.mockResolvedValue({ checked_in_count: 1, already_checked_in_count: 0, conflict_count: 0, results: [] });
     fireEvent.click(await screen.findByRole('button', { name: 'Sync 1 offline check-ins' }));
@@ -788,6 +817,25 @@ describe('check-in at the gate', () => {
   });
 });
 
+describe('offline records of the signed-in account', () => {
+  it('shows the own waiting records with their deadline and a Discard entry point', async () => {
+    queueOffline([{ ticket_id: payload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
+    openPage();
+    expect(await screen.findByText(/^1 check-in recorded offline is waiting to sync \(until /)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sync 1 offline check-ins' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard check-ins' }));
+    expect(await screen.findByRole('dialog', { name: 'Discard check-ins recorded offline?' })).toBeInTheDocument();
+  });
+
+  it('MA-T13-27: quarantined check-ins show only their count and offer no Discard', async () => {
+    mocks.quarantined.mockResolvedValue({ count: 2, events: [{ eventId: event.id, count: 2 }] });
+    openPage();
+    expect(await screen.findByText('2 check-ins could not be read and cannot be synced.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard check-ins' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Sync \d+ offline check-ins/ })).toBeNull();
+  });
+});
+
 describe('closed check-in desk', () => {
   it('opens and closes admission at the window boundaries while the desk stays mounted', async () => {
     vi.useFakeTimers();
@@ -819,7 +867,7 @@ describe('closed check-in desk', () => {
     mocks.loadPack.mockResolvedValue({
       summary: { eventId: event.id, totalEntries: 1, downloadedAt: event.starts_at, syncClosesAt: event.ends_at },
     });
-    mocks.loadOutbox.mockResolvedValue([{ ticket_id: nextPayload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
+    queueOffline([{ ticket_id: nextPayload.slice(4), method: 'qr', scanned_at: event.starts_at }]);
     mocks.sync.mockResolvedValue({ checked_in_count: 1, already_checked_in_count: 0, conflict_count: 0, results: [] });
     openPage();
 

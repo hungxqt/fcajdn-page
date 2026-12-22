@@ -5,18 +5,27 @@ use chrono::Utc;
 use event_platform::{
     app::App,
     models::{
-        _entities::{admin_audit_logs, event_kiosk_configs, event_participations, user_sessions},
+        _entities::{
+            account_session_groups, admin_audit_logs, event_kiosk_configs, event_participations,
+            user_sessions, users,
+        },
         event_tickets::{hash_ticket_code, Model as TicketModel},
     },
 };
-use loco_rs::testing::prelude::*;
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
+use uuid::Uuid;
 
-use crate::support::{
-    create_admin, create_user, execute, insert_event, login, row, TestRequestSessionExt,
-    TEST_PASSWORD,
+use crate::{
+    requests::multi_account::{
+        assert_error, clears, enable_multi_account, member_rows, seed_group, GROUP,
+    },
+    support::{
+        create_admin, create_session_for_user, create_user, execute, insert_event, login, row,
+        TestRequestSessionExt, TEST_PASSWORD,
+    },
 };
 
 fn json_body(text: &str) -> Value {
@@ -191,6 +200,8 @@ async fn kiosk_config_validation_argon2id_pin_and_role_permissions() {
     .await;
 }
 
+/// MA-T12-05: the existing lock, allowlist and unlock behavior stays unchanged for ungrouped
+/// sessions (PIN cooldown, password fallback, audit rows).
 #[tokio::test]
 #[serial]
 async fn kiosk_session_lock_enforces_strict_isolation_lookup_bounds_and_cooldown() {
@@ -543,6 +554,202 @@ async fn kiosk_session_lock_enforces_strict_isolation_lookup_bounds_and_cooldown
             .await
             .unwrap()
             .is_empty());
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multi-account Switch: a kiosk-locked session is never grouped (INV-8, ADR-multi-account 3.7)
+// ---------------------------------------------------------------------------------------------
+
+/// A published event with a kiosk exit PIN, configured by `admin` through its own session.
+async fn kiosk_ready_event(request: &TestServer, ctx: &AppContext, admin: &users::Model) -> String {
+    let ev_pid = insert_event(
+        ctx,
+        admin.id,
+        "published",
+        &[
+            ("starts_at", "now() + interval '30 minutes'"),
+            ("ends_at", "now() + interval '3 hours'"),
+        ],
+    )
+    .await;
+    let admin_session = create_session_for_user(ctx, admin).await;
+    let put = request
+        .put(&format!("/api/v1/admin/events/{ev_pid}/kiosk/config"))
+        .with_session(&admin_session)
+        .json(&json!({
+            "exit_pin": "654321",
+            "auto_reset_seconds": 4,
+            "allow_manual_lookup": true,
+            "allow_badge_print": true,
+            "default_badge_layout": "a4_8up"
+        }))
+        .await;
+    assert_eq!(put.status_code(), 200, "{}", put.text());
+    ev_pid
+}
+
+async fn kiosk_locked_event_id(ctx: &AppContext, session_id: i64) -> Option<i64> {
+    user_sessions::Entity::find_by_id(session_id)
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .expect("session")
+        .kiosk_locked_event_id
+}
+
+/// MA-T12-01: under a kiosk-locked session, the account list, switch, remove, Logout All
+/// Accounts, regroup, an add-mode sign-in, passkey options and finish, and a Google add start
+/// all answer 403 `kiosk_session_locked`; nothing changes.
+#[tokio::test]
+#[serial]
+async fn ma_t12_01_kiosk_locked_session_cannot_use_account_operations() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let admin = create_admin(&ctx, "ma-t12-01-admin@example.test").await;
+        let other = create_user(&ctx, "ma-t12-01-other@example.test", TEST_PASSWORD, true).await;
+        let ev_pid = kiosk_ready_event(&request, &ctx, &admin).await;
+        let seeded = seed_group(&ctx, &[&admin]).await;
+        let member_id = seeded.members[0].member.pid;
+        let mut browser = seeded.browser(0);
+        let lock = browser
+            .post_empty(
+                &request,
+                &format!("/api/v1/admin/events/{ev_pid}/kiosk/lock"),
+            )
+            .await;
+        assert_eq!(lock.status_code(), 200, "{}", lock.text());
+        let members_before = member_rows(&ctx).await;
+
+        let responses = vec![
+            browser.get(&request, "/api/v1/auth/accounts").await,
+            browser.switch_to(&request, member_id).await,
+            browser.remove(&request, member_id).await,
+            browser.logout_all_accounts(&request).await,
+            browser.regroup(&request).await,
+            browser
+                .login(&request, &other.email, Some("add_account"), None)
+                .await,
+            browser
+                .post(
+                    &request,
+                    "/api/v1/auth/passkeys/login/options",
+                    json!({ "reauth_account_id": member_id }),
+                )
+                .await,
+            browser
+                .post(
+                    &request,
+                    "/api/v1/auth/passkeys/login/finish",
+                    json!({
+                        "challenge_id": Uuid::new_v4(),
+                        "intent": "add_account",
+                        "credential": {
+                            "id": "x",
+                            "rawId": "x",
+                            "type": "public-key",
+                            "response": {
+                                "clientDataJSON": "x",
+                                "authenticatorData": "x",
+                                "signature": "x"
+                            }
+                        }
+                    }),
+                )
+                .await,
+            browser
+                .post(
+                    &request,
+                    "/api/v1/auth/oauth/google/start",
+                    json!({ "intent": "add_account" }),
+                )
+                .await,
+        ];
+        for resp in &responses {
+            assert_error(resp, 403, "kiosk_session_locked");
+        }
+        let members_after = member_rows(&ctx).await;
+        assert_eq!(members_after.len(), members_before.len());
+        assert_eq!(members_after[0].session_id, members_before[0].session_id);
+        assert_eq!(browser.group.as_deref(), Some(seeded.group_token.as_str()));
+        assert!(kiosk_locked_event_id(&ctx, seeded.members[0].session.id)
+            .await
+            .is_some());
+    })
+    .await;
+}
+
+/// MA-T12-02: a kiosk lock while the session's group has another member, in any state, answers
+/// 409 `kiosk_requires_single_account` and leaves the session unlocked.
+#[tokio::test]
+#[serial]
+async fn ma_t12_02_kiosk_lock_refused_while_the_group_has_another_member() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let admin = create_admin(&ctx, "ma-t12-02-admin@example.test").await;
+        let b = create_user(&ctx, "ma-t12-02-b@example.test", TEST_PASSWORD, true).await;
+        let ev_pid = kiosk_ready_event(&request, &ctx, &admin).await;
+        let seeded = seed_group(&ctx, &[&admin, &b]).await;
+        let mut browser = seeded.browser(0);
+        let path = format!("/api/v1/admin/events/{ev_pid}/kiosk/lock");
+
+        let resp = browser.post_empty(&request, &path).await;
+        assert_error(&resp, 409, "kiosk_requires_single_account");
+        assert!(kiosk_locked_event_id(&ctx, seeded.members[0].session.id)
+            .await
+            .is_none());
+
+        // B's session ended: the member still counts.
+        execute(
+            &ctx,
+            "UPDATE user_sessions SET revoked_at = now(), revoked_reason = 'logout' WHERE id = $1",
+            vec![seeded.members[1].session.id.into()],
+        )
+        .await;
+        let resp = browser.post_empty(&request, &path).await;
+        assert_error(&resp, 409, "kiosk_requires_single_account");
+        assert!(kiosk_locked_event_id(&ctx, seeded.members[0].session.id)
+            .await
+            .is_none());
+    })
+    .await;
+}
+
+/// MA-T12-03: a single-member group may lock a kiosk; Logout Current then deletes the group and
+/// bootstrap reports no accounts (no chooser).
+#[tokio::test]
+#[serial]
+async fn ma_t12_03_single_member_group_locks_then_logout_deletes_it() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let admin = create_admin(&ctx, "ma-t12-03-admin@example.test").await;
+        let ev_pid = kiosk_ready_event(&request, &ctx, &admin).await;
+        let seeded = seed_group(&ctx, &[&admin]).await;
+        let mut browser = seeded.browser(0);
+        let lock = browser
+            .post_empty(
+                &request,
+                &format!("/api/v1/admin/events/{ev_pid}/kiosk/lock"),
+            )
+            .await;
+        assert_eq!(lock.status_code(), 200, "{}", lock.text());
+
+        let logout = browser.logout(&request).await;
+        assert_eq!(logout.status_code(), 204, "{}", logout.text());
+        assert!(
+            clears(&logout, GROUP),
+            "the verified deletion clears the group cookie"
+        );
+        assert!(member_rows(&ctx).await.is_empty());
+        let groups = account_session_groups::Entity::find()
+            .count(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(groups, 0);
+        let boot = browser.bootstrap(&request).await;
+        assert_eq!(boot["authenticated"], false, "{boot}");
+        assert!(boot["multi_account"]["account_count"].is_null(), "{boot}");
     })
     .await;
 }

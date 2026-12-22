@@ -57,6 +57,8 @@ pub enum RateLimitScope {
     OauthStartIp,
     OauthCallbackIp,
     StepUpIp,
+    AccountSwitch,
+    AccountGroupMutation,
     LuckyDrawMutate,
     ReferralCodeMutate,
     RsvpReconfirmIp,
@@ -114,6 +116,8 @@ impl RateLimitScope {
             Self::OauthStartIp => "oauth_start_ip",
             Self::OauthCallbackIp => "oauth_callback_ip",
             Self::StepUpIp => "step_up_ip",
+            Self::AccountSwitch => "account_switch",
+            Self::AccountGroupMutation => "account_group_mutation",
             Self::LuckyDrawMutate => "lucky_draw_mutate",
             Self::ReferralCodeMutate => "referral_code_mutate",
             Self::RsvpReconfirmIp => "rsvp_reconfirm_ip",
@@ -172,6 +176,8 @@ impl RateLimitScope {
             Self::OauthStartIp => settings.oauth_start_ip,
             Self::OauthCallbackIp => settings.oauth_callback_ip,
             Self::StepUpIp => settings.step_up_ip,
+            Self::AccountSwitch => settings.account_switch,
+            Self::AccountGroupMutation => settings.account_group_mutation,
             Self::LuckyDrawMutate => settings.lucky_draw_mutate,
             Self::ReferralCodeMutate => settings.referral_code_mutate,
             Self::RsvpReconfirmIp => settings.rsvp_reconfirm_ip,
@@ -260,6 +266,18 @@ fn blinded_prefix_hex(settings: &AppSettings, domain: &str, value: &str) -> Stri
     hex::encode(&digest[..16])
 }
 
+/// Keyed hash of the caller's canonical IP for `account_session_audit_logs.ip_hash`
+/// (32 lowercase hex characters). The `account_audit_ip` domain keeps it unlinkable to the
+/// rate-limit bucket keys of the same address (ADR-multi-account 3.3).
+#[must_use]
+pub(crate) fn blind_ip_for_audit(settings: &AppSettings, ip: RemoteIP) -> Option<String> {
+    Some(blinded_prefix_hex(
+        settings,
+        "account_audit_ip",
+        &canonical_client_ip(ip)?,
+    ))
+}
+
 /// Canonicalize a client IP (`IPv4` or `/64` masked `IPv6` prefix) so dynamic IPv6 SLAAC
 /// hosts cannot rotate addresses inside the same subscriber allocation to bypass limits.
 #[must_use]
@@ -309,6 +327,10 @@ fn build_email_bucket_key(settings: &AppSettings, email: &str, scope: RateLimitS
 
 fn build_user_bucket_key(user_id: i64, scope: RateLimitScope) -> String {
     format!("user:{user_id}:{}", scope.as_str())
+}
+
+fn build_group_bucket_key(group_pid: Uuid, scope: RateLimitScope) -> String {
+    format!("group:{}:{}", group_pid.simple(), scope.as_str())
 }
 
 fn build_check_in_invalid_key(event_pid: Uuid, actor_id: i64) -> String {
@@ -477,6 +499,24 @@ pub async fn check_user_scope(
     consume_and_handle_rejection(ctx, &key, scope, &settings.http_rate_limit).await
 }
 
+/// Check a browser-group-scoped rate limit (`AccountSwitch`, `AccountGroupMutation`), keyed by
+/// the group pid. Runs after `auth_ip` and group resolution (ADR-multi-account 3.5.2).
+///
+/// # Errors
+/// Propagates settings or PostgreSQL errors via [`AppError`].
+pub async fn check_group_scope(
+    ctx: &AppContext,
+    group_pid: Uuid,
+    scope: RateLimitScope,
+) -> Result<Option<Response>, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    if !settings.http_rate_limit.enabled {
+        return Ok(None);
+    }
+    let key = build_group_bucket_key(group_pid, scope);
+    consume_and_handle_rejection(ctx, &key, scope, &settings.http_rate_limit).await
+}
+
 /// Read-only gate before running the unlocked `API-71` credential check so already-throttled
 /// callers are rejected immediately while valid ticket scans consume zero quota.
 ///
@@ -563,9 +603,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn blinded_keys_are_fixed_length_and_omit_raw_pii() {
-        let settings: AppSettings = serde_json::from_value(json!({
+    fn test_settings() -> AppSettings {
+        serde_json::from_value(json!({
             "frontend_url": "http://localhost:3000",
             "mail": {"from": "x@localhost", "domain": "localhost"},
             "auth": {
@@ -580,7 +619,44 @@ mod tests {
             "auth_session": {"csrf_secret": "test-only-csrf-secret-012345"},
             "notifications": {"unsubscribe_token_secret": "test-only-unsub-secret-012345"}
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    /// MA-T11-06 (part): the audit IP hash is 32 lowercase hex characters, never the address,
+    /// and differs from the rate-limit digest of the same IP.
+    #[test]
+    fn ma_t11_06_blind_ip_for_audit_differs_from_the_rate_limit_digest() {
+        let settings = test_settings();
+        let ip = RemoteIP::Forwarded(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
+        let audit = blind_ip_for_audit(&settings, ip).expect("resolved ip");
+        assert_eq!(audit.len(), 32);
+        assert!(audit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+        assert!(!audit.contains("203"));
+        let rate_limit_digest =
+            blinded_prefix_hex(&settings, "ip", &canonical_client_ip(ip).unwrap());
+        assert_ne!(audit, rate_limit_digest);
+        assert_eq!(blind_ip_for_audit(&settings, ip), Some(audit));
+        assert_eq!(blind_ip_for_audit(&settings, RemoteIP::None), None);
+    }
+
+    #[test]
+    fn group_bucket_keys_use_the_simple_group_pid_and_scope() {
+        let pid = Uuid::from_u128(0x1234);
+        assert_eq!(
+            build_group_bucket_key(pid, RateLimitScope::AccountSwitch),
+            format!("group:{}:account_switch", pid.simple())
+        );
+        assert_eq!(
+            build_group_bucket_key(pid, RateLimitScope::AccountGroupMutation),
+            format!("group:{}:account_group_mutation", pid.simple())
+        );
+    }
+
+    #[test]
+    fn blinded_keys_are_fixed_length_and_omit_raw_pii() {
+        let settings = test_settings();
 
         let email_key = build_email_bucket_key(
             &settings,

@@ -6,6 +6,7 @@ import {
   accountAuthReturnPath,
   readNextParam,
   safeReturnPath,
+  withNextParam,
 } from '../../lib/redirect';
 import { getMyEmailOwnershipPolicy, listMyStaffEvents } from '../../lib/api';
 import type { EventStaffRole, UserView } from '../../types/api';
@@ -14,8 +15,17 @@ import { Card } from '../ui/Card';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 
+/**
+ * A signed-out page whose browser still holds other accounts goes to the account chooser instead
+ * of the sign-in page, carrying the same return path (ADR-multi-account 3.9.5).
+ */
+function SignedOutRedirect({ chooser, returnPath }: { chooser: boolean; returnPath: string }) {
+  if (chooser) return <Navigate to={withNextParam('/accounts/choose', returnPath)} replace />;
+  return <Navigate to="/login" state={{ from: returnPath }} replace />;
+}
+
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading, sessionError, suspendedReason, refreshUser } = useAuth();
+  const { user, loading, sessionError, suspendedReason, refreshUser, accountChooserState } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -43,7 +53,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   if (!user) {
     const redirect = accountAuthReturnPath(location.pathname, location.search, location.hash);
-    return <Navigate to="/login" state={{ from: redirect }} replace />;
+    return <SignedOutRedirect chooser={Boolean(accountChooserState)} returnPath={redirect} />;
   }
 
   return <>{children}</>;
@@ -89,6 +99,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
     suspendedReason,
     adminMfaEnrollmentRequired,
     refreshUser,
+    accountChooserState,
   } = useAuth();
   const location = useLocation();
   const policyRequiresAdminMfa = useAdminMfaEnforcement(user, loading, isAdmin);
@@ -118,7 +129,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
 
   if (!user) {
     const redirect = `${location.pathname}${location.search}`;
-    return <Navigate to="/login" state={{ from: redirect }} replace />;
+    return <SignedOutRedirect chooser={Boolean(accountChooserState)} returnPath={redirect} />;
   }
 
   if (!isAdmin) {
@@ -174,6 +185,7 @@ export function RequireEventStaffOrAdmin({
     suspendedReason,
     adminMfaEnrollmentRequired,
     refreshUser,
+    accountChooserState,
   } = useAuth();
   const location = useLocation();
   const policyRequiresAdminMfa = useAdminMfaEnforcement(user, loading, isAdmin);
@@ -232,7 +244,7 @@ export function RequireEventStaffOrAdmin({
 
   if (!user) {
     const redirect = `${location.pathname}${location.search}`;
-    return <Navigate to="/login" state={{ from: redirect }} replace />;
+    return <SignedOutRedirect chooser={Boolean(accountChooserState)} returnPath={redirect} />;
   }
 
   if (isAdmin) {
@@ -294,4 +306,55 @@ export function GuestOnly({ children }: { children: ReactNode }) {
   }
 
   return <>{children}</>;
+}
+
+/**
+ * Pages of this browser's account list (`/accounts/add`, `/accounts/choose`, `/accounts`): open
+ * when multi-account is on and the browser is signed in, or in chooser state (no active account,
+ * other accounts still listed). Otherwise guests go to the sign-in page and signed-in users home
+ * (ADR-multi-account 3.9.5).
+ */
+export function RequireAccountsContext({ children }: { children: ReactNode }) {
+  const {
+    user,
+    loading,
+    sessionError,
+    suspendedReason,
+    refreshUser,
+    multiAccountEnabled,
+    accountChooserState,
+  } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return <LoadingState label="Checking your accounts…" />;
+  }
+
+  if (suspendedReason) {
+    return <Navigate to="/account-suspended" replace />;
+  }
+
+  if (!user && sessionError) {
+    return (
+      <Card>
+        <Alert tone="destructive" title="Could not verify session">
+          {sessionError}
+        </Alert>
+        <div className="mt-4">
+          <Button type="button" onClick={() => void refreshUser()}>
+            Retry
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
+  if (multiAccountEnabled && (user || accountChooserState)) {
+    return <>{children}</>;
+  }
+
+  if (user) {
+    return <Navigate to="/" replace />;
+  }
+  return <Navigate to={withNextParam('/login', readNextParam(location.search))} replace />;
 }

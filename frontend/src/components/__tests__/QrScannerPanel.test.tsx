@@ -433,6 +433,8 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
           { status: 200 },
         );
       }
+      // Sign-out clears local state only after the server confirmed it (ADR-multi-account 3.9.4).
+      if (url === '/api/v1/auth/logout') return new Response(null, { status: 204 });
       return new Response('{}', { status: 404 });
     });
 
@@ -478,7 +480,11 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Change event/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Select Event Two/i }));
     expect(await screen.findByRole('heading', { name: 'Event Two' })).toBeInTheDocument();
-    expect(inst3.destroy).toHaveBeenCalledTimes(1);
+    // Wait for the disposal as the sign-out step below does: under full-suite load it failed
+    // as an immediate assertion while passing alone.
+    await waitFor(() => {
+      expect(inst3.destroy).toHaveBeenCalledTimes(1);
+    });
 
     // Start scanner on Event Two, then logout -> destroys scanner immediately
     fireEvent.click(screen.getByRole('button', { name: /Scan QR/i }));

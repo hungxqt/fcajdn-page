@@ -69,7 +69,8 @@ describe('AdminEventLuckyDrawTab', () => {
     cleanup();
   });
 
-  it('surfaces local offline sync warning and clears it once synced', async () => {
+  // The warning counts the signed-in account's own records only (ADR-multi-account 3.10.5, R2).
+  it('surfaces the own offline sync warning and clears it once synced', async () => {
     vi.spyOn(luckyDrawApi, 'getLuckyDrawOverview').mockResolvedValue(makeOverview());
     const offlineMock = vi
       .spyOn(offlineStore, 'getOfflinePackSummary')
@@ -103,13 +104,13 @@ describe('AdminEventLuckyDrawTab', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Unsynced offline check-ins in this browser/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Your offline check-ins are not synced yet/i)).toBeInTheDocument();
     const syncBtn = screen.getByRole('button', { name: 'Sync 3 offline check-ins' });
     fireEvent.click(syncBtn);
 
     await waitFor(() => expect(syncSpy).toHaveBeenCalledWith('ev-1'));
     await waitFor(() =>
-      expect(screen.queryByText(/Unsynced offline check-ins in this browser/i)).not.toBeInTheDocument(),
+      expect(screen.queryByText(/Your offline check-ins are not synced yet/i)).not.toBeInTheDocument(),
     );
   });
 

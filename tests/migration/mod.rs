@@ -18,6 +18,7 @@ pub mod tc_mig_kiosk_mode;
 pub mod tc_mig_lab_checklists;
 pub mod tc_mig_live_engagement_flag;
 pub mod tc_mig_member_profile;
+pub mod tc_mig_multi_account;
 pub mod tc_mig_networking_directory;
 pub mod tc_mig_post_event_followup;
 pub mod tc_mig_rsvp_reconfirmation;

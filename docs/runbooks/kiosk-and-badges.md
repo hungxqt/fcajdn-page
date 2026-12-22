@@ -27,7 +27,9 @@ Covers Phase 3 Feature `P3-F02` (`/admin/check-in/kiosk`, `event_kiosk_configs`,
   - Concurrent door stations or delayed 30-second offline outbox syncs reconcile duplicates idempotently as `already_checked_in`, preserving the original admission timestamp and method.
 - **Privacy shielding**:
   - Guest confirmation banners clear automatically after `auto_reset_seconds` AND immediately upon `document.visibilitychange` (`hidden`) or `pagehide`.
-  - Use **Clear cache & sign out** when retiring a shared tablet so the AES-GCM IndexedDB cache (`eventhub-offline-check-in`) is wiped alongside session logout.
+  - Use **Clear attendee list & sign out** when retiring a shared tablet. It deletes this account's offline attendee list (the check-in pack in IndexedDB `eventhub-offline-check-in-v2`) and signs out. Online, it first syncs the account's check-ins recorded offline. Check-ins that still could not sync are **kept** on the device, encrypted and bound to the account that scanned them, and the kiosk says how many stay and until when (24 h after the event ends). They sync the next time that account signs in on this device (ADR-056). Nobody else can see, sync or discard them.
+  - The unlock dialog's **Clear offline attendee list on unlock** option (on by default) deletes only the attendee list, never pending check-ins.
+- **Multiple accounts**: a kiosk can be locked only while the browser has one signed-in account (`409 kiosk_requires_single_account`). A locked kiosk session cannot add, switch or remove accounts, and the offline discard endpoint answers `403 kiosk_session_locked`.
 
 ---
 
@@ -37,7 +39,7 @@ Covers Phase 3 Feature `P3-F02` (`/admin/check-in/kiosk`, `event_kiosk_configs`,
 - **Self-recovery via password**: Tap **Use account password** inside the Unlock modal to unlock the session using the signed-in operator's account password (`kiosk.session_unlocked` audited).
 - **Staff forgot both PIN & password**:
   - Have another organizer update `exit_pin` from their own workstation via **Kiosk Settings**, OR
-  - Tap **Clear cache & sign out** (`POST /api/v1/auth/logout`), OR
+  - Tap **Clear attendee list & sign out** (`POST /api/v1/auth/logout`; pending check-ins stay on the device for the account that scanned them, see section 2), OR
   - Operator DB emergency clear (privileged maintenance role only, audited by incident ticket):
     ```sql
     UPDATE public.user_sessions

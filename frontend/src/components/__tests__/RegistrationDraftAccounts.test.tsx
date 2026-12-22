@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, type RenderResult } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
+import * as accountContext from '../../lib/accountContext';
 import { clearCsrfToken } from '../../lib/csrf';
+import { eventStreamManager } from '../../lib/eventStream';
+import { resetRequestIdentityForTests } from '../../lib/requestIdentity';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import type { UserView } from '../../types/api';
 
@@ -36,6 +39,44 @@ const EVENT = {
   viewer: { can_manage: false, participation: null, attendee_participation: null, speaker_participation: null, co_speaker_participation: null, staff_role: null },
 };
 
+const userA = makeUser('user-a', 'a@example.com');
+const userB = makeUser('user-b', 'b@example.com');
+const DRAFT_A = 'fcaj:registration-draft:user-a:ev-1';
+const DRAFT_B = 'fcaj:registration-draft:user-b:ev-1';
+
+interface FakeServer {
+  signedIn: UserView | null;
+  loginAs: UserView | null;
+  multiAccount: { enabled: boolean; account_count?: number };
+}
+
+function installServer(server: FakeServer) {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const method = init?.method ?? 'GET';
+    if (url === '/api/v1/auth/bootstrap') {
+      return new Response(JSON.stringify({
+        authenticated: Boolean(server.signedIn), user: server.signedIn, csrf_token: 'p.boot',
+        multi_account: server.multiAccount,
+      }), { status: 200 });
+    }
+    if (url === '/api/v1/auth/logout') { server.signedIn = null; return new Response(null, { status: 204 }); }
+    if (url === '/api/v1/auth/csrf') return new Response(JSON.stringify({ csrf_token: 'p.csrf' }), { status: 200 });
+    if (url === '/api/v1/auth/login' && method === 'POST') {
+      server.signedIn = server.loginAs;
+      return new Response(JSON.stringify({ csrf_token: 'a.b', user: server.signedIn }), { status: 200 });
+    }
+    if (url === '/api/v1/events/ev-1') return new Response(JSON.stringify(EVENT), { status: 200 });
+    if (url.startsWith('/api/v1/events/ev-1/program')) {
+      return new Response(JSON.stringify({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } }), { status: 200 });
+    }
+    if (url.startsWith('/api/v1/me/registrations')) {
+      return new Response(JSON.stringify({ data: [], meta: { page: 1, page_size: 1, total_items: 0, total_pages: 1 } }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  });
+}
+
 function Controls() {
   const { login, logout, user } = useAuth();
   return (
@@ -47,6 +88,41 @@ function Controls() {
   );
 }
 
+function openPage(): RenderResult {
+  return render(
+    <MemoryRouter initialEntries={['/events/ev-1']}>
+      <AuthProvider>
+        <Controls />
+        <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+/** A full page load (after a switch): a new page instance with fresh in-memory state. */
+function reloadPage(view: RenderResult): RenderResult {
+  view.unmount();
+  accountContext.resetAccountContextForTests();
+  resetRequestIdentityForTests();
+  eventStreamManager.reset();
+  clearCsrfToken();
+  return openPage();
+}
+
+async function openReasonField(): Promise<HTMLElement> {
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
+  return screen.findByLabelText(/Reason for attending/i);
+}
+
+async function typeReason(text: string) {
+  fireEvent.change(await openReasonField(), { target: { value: text } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+}
+
+function draftKeys(): string[] {
+  return Object.keys(sessionStorage).filter((k) => k.includes('registration-draft')).sort();
+}
+
 beforeEach(() => {
   clearCsrfToken();
   localStorage.clear();
@@ -55,54 +131,66 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  eventStreamManager.reset();
   clearCsrfToken();
+  sessionStorage.clear();
 });
 
-describe('round 2 · registration draft between accounts', () => {
-  it('A types a draft and signs out; B signs in on the same tab and does not see it', async () => {
-    let signedIn: UserView | null = makeUser('user-a', 'a@example.com');
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      const method = init?.method ?? 'GET';
-      if (url === '/api/v1/auth/bootstrap') {
-        return new Response(JSON.stringify({ authenticated: Boolean(signedIn), user: signedIn, csrf_token: 'p.boot' }), { status: 200 });
-      }
-      if (url === '/api/v1/auth/logout') { signedIn = null; return new Response(null, { status: 204 }); }
-      if (url === '/api/v1/auth/csrf') return new Response(JSON.stringify({ csrf_token: 'p.csrf' }), { status: 200 });
-      if (url === '/api/v1/auth/login' && method === 'POST') {
-        signedIn = makeUser('user-b', 'b@example.com');
-        return new Response(JSON.stringify({ csrf_token: 'a.b', user: signedIn }), { status: 200 });
-      }
-      if (url === '/api/v1/events/ev-1') return new Response(JSON.stringify(EVENT), { status: 200 });
-      if (url.startsWith('/api/v1/events/ev-1/program')) {
-        return new Response(JSON.stringify({ data: [], meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 } }), { status: 200 });
-      }
-      if (url.startsWith('/api/v1/me/registrations')) {
-        return new Response(JSON.stringify({ data: [], meta: { page: 1, page_size: 1, total_items: 0, total_pages: 1 } }), { status: 200 });
-      }
-      return new Response('{}', { status: 404 });
-    });
-
-    render(
-      <MemoryRouter initialEntries={['/events/ev-1']}>
-        <AuthProvider>
-          <Controls />
-          <Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    );
+describe('registration draft between accounts', () => {
+  it('MA-T4-06: B never loads A\'s draft, A finds it after switching back, and A\'s sign-out removes it while B\'s stays', async () => {
+    const server: FakeServer = { signedIn: userA, loginAs: null, multiAccount: { enabled: true, account_count: 2 } };
+    installServer(server);
+    let view = openPage();
     await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('user-a'));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
-    fireEvent.change(await screen.findByLabelText(/Reason for attending/i), { target: { value: 'A private reason for attending' } });
+    await typeReason('A private reason for attending');
+    expect(draftKeys()).toEqual([DRAFT_A]);
+
+    // Switch to B: the browser now holds B and the tab loads again.
+    server.signedIn = userB;
+    view = reloadPage(view);
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('user-b'));
+    const reasonAsB = await openReasonField();
+    expect(reasonAsB).toHaveValue('');
+    fireEvent.change(reasonAsB, { target: { value: 'B reason' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    // Both accounts are signed in on this browser, so A's draft is kept.
+    expect(draftKeys()).toEqual([DRAFT_A, DRAFT_B]);
+
+    // Switch back to A: the draft is restored.
+    server.signedIn = userA;
+    view = reloadPage(view);
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('user-a'));
+    expect(await openReasonField()).toHaveValue('A private reason for attending');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // A signs out while B stays signed in on this browser.
+    server.multiAccount = { enabled: true, account_count: 1 };
+    fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('guest'));
+    expect(draftKeys()).toEqual([DRAFT_B]);
+    view.unmount();
+  });
+
+  it('one account per browser: A signs out and loses the draft; signing in as B reloads the tab first, and B starts empty', async () => {
+    const server: FakeServer = { signedIn: userA, loginAs: userB, multiAccount: { enabled: false } };
+    installServer(server);
+    const navigate = vi.spyOn(accountContext, 'hardNavigate').mockImplementation(() => undefined);
+    let view = openPage();
+    await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('user-a'));
+    await typeReason('A private reason for attending');
 
     fireEvent.click(screen.getByRole('button', { name: 'Logout' }));
     await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('guest'));
-    expect(Object.keys(sessionStorage).filter((k) => k.includes('registration-draft'))).toEqual([]);
+    expect(draftKeys()).toEqual([]);
 
+    // This tab rendered A, so it reloads before it shows B (MA-T3-14).
     fireEvent.click(screen.getByRole('button', { name: 'LoginB' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    expect(screen.queryByTestId('who')).toBeNull();
+
+    view = reloadPage(view);
     await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('user-b'));
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Apply to attend' }))[0]);
-    expect(await screen.findByLabelText(/Reason for attending/i)).toHaveValue('');
+    expect(await openReasonField()).toHaveValue('');
+    view.unmount();
   });
 });
