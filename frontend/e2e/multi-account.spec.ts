@@ -1013,6 +1013,7 @@ test.describe('Multi-account switch', () => {
     let checked = 0;
     let bootstrapped = false;
     let beforeBootstrap = 0;
+    let publicImages = 0;
     page.on('framenavigated', (frame) => {
       if (frame === page.mainFrame()) bootstrapped = false;
     });
@@ -1024,6 +1025,13 @@ test.describe('Multi-account switch', () => {
       if (url.origin !== new URL(BASE_URL).origin || !url.pathname.startsWith('/api/v1/')) return;
       if (req.resourceType() === 'document') return;
       if (url.pathname === '/api/v1/auth/bootstrap' || url.pathname === '/api/v1/auth/csrf') return;
+      // An <img> cannot send headers, so header-less subresource GETs are unbound by design (THREAT-MODEL
+      // section 7, residual 5). Sponsor logos are anonymous and identical for every viewer (no user extractor,
+      // Cache-Control public); the home page loads them lazily once a featured partner has a logo.
+      if (req.resourceType() === 'image' && /^\/api\/v1\/sponsors\/[^/]+\/logo\/[^/]+$/.test(url.pathname)) {
+        publicImages += 1;
+        return;
+      }
       // Before the first bootstrap of a document answered, the tab does not know its identity yet
       // (this includes the legacy fallback `/api/v1/me`); such requests carry no context.
       if (!bootstrapped) {
@@ -1052,7 +1060,7 @@ test.describe('Multi-account switch', () => {
     await page.waitForURL(/\/accounts\/choose/);
     await page.waitForLoadState('networkidle');
     expect(checked).toBeGreaterThan(10);
-    test.info().annotations.push({ type: 'requests', description: `checked=${checked} before-bootstrap=${beforeBootstrap}` });
+    test.info().annotations.push({ type: 'requests', description: `checked=${checked} before-bootstrap=${beforeBootstrap} public-images=${publicImages}` });
     expect(missing, 'requests without X-Account-Context or ?account_context').toEqual([]);
     await context.close();
   });
