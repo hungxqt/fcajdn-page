@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 
 export interface PeriodTrendDatum {
   periodKey: string;
@@ -54,6 +54,16 @@ function SingleTrendChart({
 }: SingleTrendChartProps) {
   const titleId = useId();
   const captionId = useId();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const newestKey = data.at(-1)?.periodKey;
+
+  // On narrow screens the chart is wider than its scroller: start on the newest month.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && el.scrollWidth > el.clientWidth) {
+      el.scrollLeft = el.scrollWidth - el.clientWidth;
+    }
+  }, [data.length, newestKey]);
 
   if (data.length === 0) {
     return <p className="text-sm text-text-muted">{emptyMessage}</p>;
@@ -79,7 +89,7 @@ function SingleTrendChart({
 
   return (
     <div>
-      <div className="analytics-chart-scroll">
+      <div ref={scrollRef} tabIndex={0} role="region" aria-label={title} className="analytics-chart-scroll">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           role="img"
@@ -119,6 +129,27 @@ function SingleTrendChart({
                     rx="2"
                     className="analytics-bar-new"
                   />
+                ) : null}
+                {point.value < 0 ? (
+                  // A month with a net deduction: a marker under the baseline and its signed value.
+                  <g aria-hidden="true">
+                    <rect
+                      x={barX}
+                      y={padTop + plotHeight + 1}
+                      width={barWidth}
+                      height={3}
+                      rx="1"
+                      className="analytics-bar-negative"
+                    />
+                    <text
+                      x={centerX}
+                      y={padTop + plotHeight - 6}
+                      textAnchor="middle"
+                      className="analytics-value-negative"
+                    >
+                      {point.value}
+                    </text>
+                  </g>
                 ) : null}
                 <text
                   x={centerX}

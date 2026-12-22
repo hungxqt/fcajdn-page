@@ -5,14 +5,19 @@
 //!    `policy.feature_switch_updated` with `policy`, and still reject wrong pairs.
 //! 3. `down(1)` drops the new objects and restores the three audit CHECKs exactly;
 //!    `up(1)` applies again.
+//! 4. Under `deploy/postgres/harden.sql` the runtime role can enqueue and drain repair markers
+//!    (`FOR UPDATE SKIP LOCKED`) but cannot rewrite the ledger or the markers.
 
+use std::fs;
+
+use event_platform::services::contributions::queue::{self, HookKind, ReconcileScope};
 use migration::{Migrator, MigratorTrait};
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use serial_test::serial;
 
 use super::harness::{
-    base_postgres_url, create_fresh_db, query_all, query_scalar_i64, replace_db_in_url,
-    DbCleanupGuard,
+    base_postgres_url, create_fresh_db, query_all, query_scalar_bool, query_scalar_i64,
+    replace_db_in_url, repo_path, DbCleanupGuard,
 };
 
 const MIGRATION_NAME: &str = "m20261221_035136_add_community_contributions";
@@ -268,6 +273,104 @@ async fn tc_contributions_schema_seed_audit_checks_and_round_trip() {
         8
     );
 
+    // 4. harden.sql on the final schema, then the repair queue as the runtime role.
+    Migrator::up(&db, None)
+        .await
+        .expect("advance to the final schema for harden.sql");
+    let suffix = std::process::id();
+    let runtime_role = format!("tc_mig_lb_rt_{suffix}");
+    let owner_role = format!("tc_mig_lb_own_{suffix}");
+    let queue_role = format!("tc_mig_lb_q_{suffix}");
+    db.execute_unprepared(&format!(
+        "DROP ROLE IF EXISTS {runtime_role}; DROP ROLE IF EXISTS {owner_role}; DROP ROLE IF EXISTS {queue_role}; \
+         CREATE ROLE {runtime_role} NOLOGIN; CREATE ROLE {owner_role} NOLOGIN; CREATE ROLE {queue_role} NOLOGIN; \
+         GRANT USAGE ON SCHEMA public TO {runtime_role}; \
+         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {runtime_role}; \
+         GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {runtime_role};"
+    ))
+    .await
+    .expect("create the ephemeral roles");
+    let harden_sql: String = fs::read_to_string(repo_path("deploy/postgres/harden.sql"))
+        .expect("read deploy/postgres/harden.sql")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('\\'))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("app_runtime", &runtime_role)
+        .replace("app_owner", &owner_role)
+        .replace("app_queue", &queue_role);
+    db.execute_unprepared(&harden_sql)
+        .await
+        .expect("apply harden.sql");
+    assert!(
+        !query_scalar_bool(
+            &db,
+            &format!(
+                "SELECT has_table_privilege('{runtime_role}', 'contribution_reconcile_queue', 'UPDATE')"
+            ),
+        )
+        .await,
+        "the queue keeps no table-level UPDATE"
+    );
+
+    let tx = db.begin().await.unwrap();
+    tx.execute_unprepared(&format!("SET LOCAL ROLE {runtime_role};"))
+        .await
+        .unwrap();
+    queue::enqueue_in_tx(
+        &tx,
+        ReconcileScope::Topic(7),
+        HookKind::TopicModerated,
+        Some("55P03"),
+    )
+    .await
+    .expect("the runtime role enqueues a topic marker");
+    queue::enqueue_in_tx(
+        &tx,
+        ReconcileScope::Event(4242),
+        HookKind::EventCompleted,
+        None,
+    )
+    .await
+    .expect("the runtime role enqueues an event marker");
+    let drained = queue::drain_batch(&tx, 100)
+        .await
+        .expect("the runtime role drains the queue with FOR UPDATE SKIP LOCKED");
+    assert_eq!(
+        drained,
+        vec![ReconcileScope::Event(4242), ReconcileScope::Topic(7)]
+    );
+    assert_eq!(queue::backlog(&tx).await.unwrap(), 0);
+    tx.commit().await.unwrap();
+
+    for sql in [
+        "UPDATE contribution_reconcile_queue SET scope_id = 0 WHERE id = -1",
+        "UPDATE contribution_entries SET points = 0 WHERE id = -1",
+        "DELETE FROM contribution_entries WHERE id = -1",
+    ] {
+        let tx = db.begin().await.unwrap();
+        tx.execute_unprepared(&format!("SET LOCAL ROLE {runtime_role};"))
+            .await
+            .unwrap();
+        let err = tx
+            .execute_unprepared(sql)
+            .await
+            .expect_err(&format!("{sql} by the runtime role must be denied"));
+        assert!(
+            err.to_string().to_lowercase().contains("permission denied"),
+            "{sql}: {err}"
+        );
+        tx.rollback().await.unwrap();
+    }
+
     drop(db);
     src_guard.cleanup_now().await;
+    let admin = sea_orm::Database::connect(&admin_url)
+        .await
+        .expect("connect as admin to drop the roles");
+    for role in [runtime_role, owner_role, queue_role] {
+        let _ = admin
+            .execute_unprepared(&format!("DROP ROLE IF EXISTS {role};"))
+            .await;
+    }
 }

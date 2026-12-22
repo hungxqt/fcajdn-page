@@ -487,7 +487,8 @@ del.contrib-history-content {
   }
 }
 
-/* Below 768px the trend keeps its drawn size (axis labels stay readable) and scrolls sideways. */
+/* Below 768px the trend keeps its drawn size (axis labels stay readable) and scrolls sideways,
+   starting on the newest month. */
 @media (max-width: 767.98px) {
   [data-slot='contribution-trend'] .analytics-trend-svg {
     min-inline-size: 52rem;

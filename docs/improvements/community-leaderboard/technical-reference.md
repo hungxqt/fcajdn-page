@@ -18,7 +18,7 @@
 
 ## 2. Tables
 
-All tables are created by the one additive migration. `deploy/postgres/harden.sql` revokes `UPDATE, DELETE` on the insert-only tables for `app_runtime`.
+All tables are created by the one additive migration. `deploy/postgres/harden.sql` revokes `UPDATE, DELETE` on the insert-only tables for `app_runtime`. The repair queue keeps `SELECT, INSERT, DELETE` plus a column `UPDATE (error_code)` grant, because the drain claims markers `FOR UPDATE SKIP LOCKED` and PostgreSQL refuses a row-locking clause without `UPDATE` on at least one column.
 
 | Table | Purpose | Notes |
 |---|---|---|
@@ -148,4 +148,4 @@ The watcher starts from `Hooks::after_routes`, ticks every `notice_watch_interva
 - Public views never contain internal reasons, evidence, actors, operation ids, e-mails, system reasons or reversed rows, and public history items always carry `replaces_earlier_entry: false` (schema test). The owner also sees reversed and replaced rows, struck through and labelled.
 - Old board states can't be read beyond the 30-minute `as_of` window, so past totals can't be compared to find removed points.
 - The personal data export has a `community_contributions` section with the opt-in and the member's own rows, public fields only.
-- Public member avatars keep `public, max-age=86400, immutable` through their own nginx location; owner-preview avatars stay `private, no-store`.
+- Public member avatars keep `public, max-age=86400, immutable` through their own nginx location; owner-preview avatars stay `private, no-store`. This covers every public member avatar, including the ones on existing profile pages (design FR-LB-34, accepted trade-off). A browser or shared cache that fetched an avatar while the profile was public can keep serving that URL for up to 24 hours after the member makes the profile private or opts out. No public page links to it after the change, and the app itself answers `private, no-store` at once. Speaker avatars and sponsor logos already have the same 24-hour window.

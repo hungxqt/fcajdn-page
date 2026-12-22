@@ -19,9 +19,27 @@ describe('PeriodTrendChart single variant', () => {
     expect(screen.queryByLabelText('Chart legend')).not.toBeInTheDocument();
     expect(screen.getByRole('img', { name: '2026-10: 60 points (2 events)' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: '2026-11: -10 points (0 events)' })).toBeInTheDocument();
-    // max(0, value): only the positive month has a bar.
+    // max(0, value): only the positive month has a bar; the negative month gets a marker.
     expect(container.querySelectorAll('rect.analytics-bar-new')).toHaveLength(1);
+    expect(container.querySelectorAll('rect.analytics-bar-negative')).toHaveLength(1);
+    expect(container.querySelector('text.analytics-value-negative')?.textContent).toBe('-10');
     expect(container.querySelectorAll('[style]')).toHaveLength(0);
+  });
+
+  it('makes the chart scroller focusable and starts it on the newest month', () => {
+    const scrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+    const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 832 });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 343 });
+    try {
+      render(<PeriodTrendChart variant="single" title="Points per month" data={data} valueLabel="points" />);
+      const scroller = screen.getByRole('region', { name: 'Points per month' });
+      expect(scroller).toHaveAttribute('tabindex', '0');
+      expect(scroller.scrollLeft).toBe(489);
+    } finally {
+      if (scrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', scrollWidth);
+      if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
+    }
   });
 
   it('lists signed values in a Month / Events / valueLabel table', () => {

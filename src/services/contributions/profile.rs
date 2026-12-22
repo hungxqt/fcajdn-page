@@ -123,7 +123,8 @@ pub const LATEST_BADGE_SQL: &str = "SELECT b.name, b.icon_key
   ORDER BY ub.awarded_at DESC, ub.id DESC
   LIMIT 1";
 
-/// The member a contribution page shows, after the access check.#[derive(Debug, Clone)]
+/// The member a contribution page shows, after the access check.
+#[derive(Debug, Clone)]
 pub struct Target {
     pub user: users::Model,
     pub is_owner: bool,

@@ -287,6 +287,9 @@ BEGIN
     EXECUTE 'REVOKE DELETE, TRUNCATE ON contribution_backfill_runs FROM app_runtime';
     EXECUTE 'GRANT SELECT, INSERT, DELETE ON contribution_reconcile_queue TO app_runtime';
     EXECUTE 'REVOKE UPDATE, TRUNCATE ON contribution_reconcile_queue FROM app_runtime';
+    -- The repair drain claims markers `FOR UPDATE SKIP LOCKED`, and PostgreSQL requires UPDATE on
+    -- at least one column for any row-locking clause. One harmless column is enough.
+    EXECUTE 'GRANT UPDATE (error_code) ON contribution_reconcile_queue TO app_runtime';
     EXECUTE 'GRANT SELECT, INSERT ON contribution_evidence TO app_runtime';
     EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON contribution_evidence FROM app_runtime';
     EXECUTE 'GRANT UPDATE (operation_id, status, attached_at, expires_at) ON contribution_evidence TO app_runtime';
