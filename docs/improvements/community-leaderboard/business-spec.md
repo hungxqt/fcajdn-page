@@ -1,10 +1,10 @@
 # Community Contribution System and Global Community Leaderboard: business specification
 
-> **Status (2026-12-20):**
+> **Status (2026-12-22):**
 >
-> - **Approval.** The owner approved this specification (request record Parts A-C; Part C is binding). Revision 2 followed the first design review and added the owner's addendum of 2026-12-20 on runtime switches (section 12). Revision 3 follows the second design review: rules 28, 41, 43 and 49, and the Q&A row in section 3.
-> - **Implementation.** Work is in progress on `feat/community-leaderboard`. Nothing is merged or deployed.
-> - **Related documents.** The architecture decision is ADR-056 in `docs/SYSTEM_DESIGN.md` section 17. This document states the business rules. The technical reference (`technical-reference.md`, next to this file) and the rollout runbook (`docs/runbooks/community-leaderboard-rollout.md`) land with the implementation.
+> - **Approval.** The owner approved this specification (request record Parts A-C; Part C is binding). Revision 2 followed the first design review and added the owner's addendum of 2026-12-20 on runtime switches (section 12). Revision 3 follows the second design review: rules 28, 41, 43 and 49, and the Q&A row in section 3. Revision 4 follows the third design review and the implementation: rules 28, 30 and 41 (corrections R3-2, R3-3, R3-6 and R3-9 of ADR-056).
+> - **Implementation.** Implemented and verified on `feat/community-leaderboard`. Nothing is merged or deployed.
+> - **Related documents.** The architecture decision is ADR-056 in `docs/SYSTEM_DESIGN.md` section 17. This document states the business rules. The technical reference is `technical-reference.md`, next to this file, and the operator steps are in `docs/runbooks/community-leaderboard-rollout.md`.
 
 This is a new feature. Before it, the platform had no points, ledger or leaderboard, and two earlier plans excluded them: `phase-02/01-live-polls-mini-quizzes.md` line 21 and `phase-02/05-discovery-referral-attribution.md` line 22. The owner's decision of 2026-12-20 brings them into scope and supersedes those exclusions (ADR-056). Referrals still earn no points.
 
@@ -133,9 +133,10 @@ An activity earns automatic points only when someone other than the member confi
     - PDF, PNG, JPEG or WebP, at most 10 MiB, with content checks;
     - images are re-encoded to at most 1,920 pixels on the longest side, which removes embedded metadata;
     - only admins with a contribution capability can download them;
-    - a file that no operation uses within an hour is deleted.
+    - a file that no operation uses within an hour is deleted;
+    - the platform records a file before it stores it, and the daily storage check never deletes a stored file it has no record of: it only reports it, so it can be matched after a database restore.
 29. Links must be https to a public host. The platform never opens or downloads them.
-30. Evidence, internal reasons, who made an adjustment, and audit data are visible only to admins with a contribution capability. Public pages and the member's own view show the public description only.
+30. Evidence, internal reasons, who made an adjustment, and audit data are visible only to admins with a contribution capability. This includes the central admin audit log: its contribution entries are listed, and counted, only for admins with a capability. Changes of the runtime switches stay visible to every admin. Public pages and the member's own view show the public description only.
 
 ### 8. Who appears publicly
 
@@ -162,8 +163,8 @@ An activity earns automatic points only when someone other than the member confi
 40. Periods are all time (the default), a calendar year, or a calendar month, with boundaries in Asia/Ho_Chi_Minh time, counted by contribution time. A reversal counts in the period of the row it cancels and keeps its own recording time for audit.
 41. The board does not reorder while someone reads it.
     - When results change, a notice offers a refresh, and the page shows when its data was last updated.
-    - With live updates switched on, the notice appears within about 15 seconds of a change, including changes recorded by scheduled jobs such as event completion. With live updates switched off, it appears on the next page load that sees newer data.
-    - Pages of one view read the same snapshot, so ranks do not shift between pages. A snapshot stays readable for 30 minutes after newer results arrive. After that, the next page shows the latest results for the whole board and says so.
+    - With live updates switched on, the notice appears within about 15 seconds of a change, including changes recorded by scheduled jobs such as event completion. It also appears when a member joins or leaves the public boards (opt-in, public profile, suspension or reactivation), whatever their points. With live updates switched off, it appears on the next page load that sees newer data.
+    - Pages of one view read the same snapshot, so ranks do not shift between pages. A snapshot stays readable for 30 minutes after newer results arrive. After that, or when a page asks for a snapshot that doesn't exist yet, the next page shows the latest results for the whole board and says so.
     - Nobody can read older states of the board, so a member's past totals can't be compared to find removed points.
 
 ### 10. Leaderboard and contribution pages

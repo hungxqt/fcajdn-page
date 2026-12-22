@@ -20,7 +20,8 @@ Tài liệu này tổng hợp các biến thực tế được đọc bởi [con
 | `BACKUP_FRESHNESS_REQUIRED` | `"false"` | `"true"` (khi kiểm tra backup heartbeat) | `docker-compose.dev.yml` / Prod Compose |
 | `CHATOPS_ENABLED` / `CHATOPS_ENCRYPTION_KEY` | `"false"` / `""` | Tùy cấu hình Production | `docker-compose.dev.yml` / Prod Compose |
 | `CORS_ENABLED` / `CORS_ALLOW_ORIGINS` | `"false"` / `""` | `"false"` / `""` | `docker-compose.dev.yml` / Prod Compose |
-| `INK_THEME_ENABLED` | Không đặt (mặc định `true` trong `config/*.yaml`) | `${INK_THEME_ENABLED:-true}` | `config/*.yaml` (`settings.theme.ink_theme_enabled`) / Prod Compose `x-app-env` |
+| `INK_THEME_ENABLED` | Không đặt (mặc định `true` trong `config/*.yaml`) | `${INK_THEME_ENABLED:-true}` | `config/*.yaml` (`settings.theme.ink_theme_enabled`) / Prod Compose `x-app-env`. Chỉ là giá trị khởi tạo của công tắc "Ink theme" trên `/admin/settings` (ADR-056) |
+| `COMMUNITY_LEADERBOARD_ENABLED` | Không đặt (mặc định `true` ở development/test, `false` ở production) | `${COMMUNITY_LEADERBOARD_ENABLED:-false}` | `config/*.yaml` (`settings.contributions.leaderboard_public_enabled`) / Prod Compose `x-app-env`. Chỉ là giá trị khởi tạo của công tắc "Community leaderboard" trên `/admin/settings` (ADR-056; runbook `docs/runbooks/community-leaderboard-rollout.md`) |
 | `DATABASE_URL` | `postgres://app_runtime:<pw>@postgres:5432/event_platform_dev?sslmode=require` (hoặc `app_owner` cho `migrate`/`doctor`) | `...@postgres:5432/event_platform?sslmode=require` | `docker-compose.dev.secrets.yml` (`0600`) / Prod Compose |
 | `QUEUE_URL` | `postgres://app_queue:<pw>@postgres:5432/event_platform_dev?sslmode=require` | `...@postgres:5432/event_platform?sslmode=require` | `docker-compose.dev.secrets.yml` (`0600`) / Prod Compose |
 | `DB_MAX_CONNECTIONS` | `api: 10`, `worker: 5`, `scheduler: 2` | Theo cấu hình Prod | `docker-compose.dev.yml` / Prod Compose |
