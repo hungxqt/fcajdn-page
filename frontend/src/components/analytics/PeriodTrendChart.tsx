@@ -59,7 +59,9 @@ function SingleTrendChart({
     return <p className="text-sm text-text-muted">{emptyMessage}</p>;
   }
 
-  const maxValue = Math.max(1, ...data.map((d) => Math.max(0, d.value)));
+  // An even maximum of at least 2 keeps the three grid labels distinct whole numbers (0, half, max).
+  const rawMax = Math.max(0, ...data.map((d) => Math.max(0, d.value)));
+  const maxValue = 2 * Math.ceil(Math.max(2, rawMax) / 2);
   const slotWidth = 56;
   const padLeft = 40;
   const padRight = 16;

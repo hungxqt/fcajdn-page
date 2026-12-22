@@ -98,7 +98,8 @@
 
 /* ---- Podium: DOM order is rank order, grid areas place the columns 2-1-3 ---- */
 .lb-podium {
-  --podium-card-min: 18rem;
+  /* Sized for the 14px root at default text size: the tallest Top 2/3 content is about 19rem. */
+  --podium-card-min: 20.5rem;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-areas:
@@ -111,7 +112,8 @@
   list-style: none;
 }
 
-@media (max-width: 1023.98px) {
+/* Below 768px the podium stacks (Top 1 above Top 2 and 3); cards follow their content. */
+@media (max-width: 767.98px) {
   .lb-podium {
     --podium-card-min: 16rem;
   }
@@ -264,9 +266,10 @@ a.lb-podium-card:focus-visible {
   box-sizing: border-box;
   display: grid;
   grid-template-columns: 3rem minmax(0, 1fr) auto;
+  /* Rank, avatar, name and points share the first line; the events count folds under the name. */
   grid-template-areas:
     'rank member points'
-    'rank events points';
+    '. events .';
   align-items: center;
   column-gap: var(--spacing-4);
   row-gap: var(--spacing-0-5);
@@ -481,5 +484,16 @@ del.contrib-history-content {
   :root[data-page-transition]::view-transition-old(root),
   :root[data-page-transition]::view-transition-new(root) {
     animation-duration: var(--motion-instant);
+  }
+}
+
+/* Below 768px the trend keeps its drawn size (axis labels stay readable) and scrolls sideways. */
+@media (max-width: 767.98px) {
+  [data-slot='contribution-trend'] .analytics-trend-svg {
+    min-inline-size: 52rem;
+  }
+
+  [data-slot='contribution-trend'][data-months='24'] .analytics-trend-svg {
+    min-inline-size: 100rem;
   }
 }

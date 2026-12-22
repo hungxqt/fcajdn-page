@@ -91,6 +91,8 @@ export function TopNav() {
                   className={cn(
                     'ui-inline-flex min-h-control-lg ui-items-center ui-justify-center rounded-lg px-3 ui-text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none',
                     active && 'bg-surface-muted font-semibold text-text-strong shadow-ring',
+                    // The 768-1023px header has no room for a sixth link; the footer carries it there.
+                    to === '/leaderboard' && 'max-lg:hidden!',
                   )}
                 >
                   {label}

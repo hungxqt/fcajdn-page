@@ -123,7 +123,7 @@ export function AdminContributionsPage() {
         <div className="overflow-x-auto">
           <TabsList aria-label="Contribution tools">
             {TABS.map((t) => (
-              <TabsTrigger key={t.value} value={t.value} className="flex-none">
+              <TabsTrigger key={t.value} value={t.value} className="flex-none whitespace-nowrap">
                 {t.label}
               </TabsTrigger>
             ))}

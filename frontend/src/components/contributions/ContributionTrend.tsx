@@ -29,6 +29,7 @@ export function ContributionTrend({
       className="flex flex-col gap-3"
       aria-busy={loading || undefined}
       data-slot="contribution-trend"
+      data-months={months}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 id={headingId} className="section-title m-0">
