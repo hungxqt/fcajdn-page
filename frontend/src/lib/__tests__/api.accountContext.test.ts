@@ -117,6 +117,7 @@ afterEach(() => {
   URL.revokeObjectURL = originalRevokeObjectURL;
 });
 
+// Image bodies are strings: the jsdom Blob has no stream(), so Node 22's Response rejects it.
 describe('MA-T3-10: every request path carries X-Account-Context after the first bootstrap', () => {
   beforeEach(() => {
     expectAccountIdentity();
@@ -143,7 +144,7 @@ describe('MA-T3-10: every request path carries X-Account-Context after the first
         });
       }
       if (url.includes('/banner')) {
-        return new Response(new Blob(['img'], { type: 'image/webp' }), { status: 200 });
+        return new Response('img', { status: 200, headers: { 'Content-Type': 'image/webp' } });
       }
       if (url.includes('/export')) {
         return new Response('a,b\n', { status: 200, headers: { 'Content-Type': 'text/csv' } });
@@ -166,7 +167,7 @@ describe('MA-T3-10: every request path carries X-Account-Context after the first
   it('avatar cache fetches', async () => {
     setAvatarAuthUser(A);
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(new Blob(['png'], { type: 'image/png' }), {
+      new Response('png', {
         status: 200,
         headers: { 'Content-Type': 'image/png' },
       }),
