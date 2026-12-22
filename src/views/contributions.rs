@@ -1,5 +1,9 @@
-//! Admin contribution views (ADR-056, design 4.7). Capability-gated: these carry internal
-//! reasons, actors, operations and evidence, and never appear on public endpoints.
+//! Contribution views (ADR-056).
+//!
+//! The `AdminContribution*` and `AdminFeatureSwitch*` views (design 4.7, 4.15) are
+//! capability-gated: they carry internal reasons, actors, operations and evidence, and never
+//! appear on public endpoints. The public views at the end of the file (design 4.10) carry only
+//! public fields of publicly eligible members, or of the owner.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -399,4 +403,203 @@ pub struct AdminFeatureSwitchAuditView {
 pub struct AdminFeatureSwitchesView {
     pub switches: Vec<AdminFeatureSwitchView>,
     pub recent_audits: Vec<AdminFeatureSwitchAuditView>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public views (design 4.10). No internal reason, evidence, operation, actor, email or system
+// reason: `tests/ts_bindings.rs` asserts it.
+// ---------------------------------------------------------------------------------------------
+
+/// A member as the public leaderboard and contribution pages show them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionMemberRefView {
+    pub id: Uuid,
+    pub name: String,
+    pub avatar_url: Option<String>,
+}
+
+/// One active rule (`GET /api/v1/community/contributions/config`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionRuleSummaryView {
+    pub kind: String,
+    pub label: String,
+    pub points: Option<i32>,
+    pub automatic: bool,
+}
+
+/// `GET /api/v1/community/contributions/config`. Never 404: with the switch off it answers
+/// `{ leaderboard_enabled: false, earliest_period: null, rules: [] }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionsConfigView {
+    pub leaderboard_enabled: bool,
+    /// Business month (`YYYY-MM`, `Asia/Ho_Chi_Minh`) of the oldest ledger row.
+    pub earliest_period: Option<String>,
+    pub rules: Vec<ContributionRuleSummaryView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LeaderboardPeriodView {
+    /// `all`, `year` or `month`.
+    pub kind: String,
+    pub year: Option<i32>,
+    pub month: Option<u32>,
+    pub label: String,
+}
+
+/// One ranked member (podium or list).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LeaderboardEntryView {
+    #[ts(type = "number")]
+    pub rank: i64,
+    pub member: ContributionMemberRefView,
+    #[ts(type = "number")]
+    pub total_points: i64,
+    #[ts(type = "number")]
+    pub events_contributed: i64,
+    pub is_viewer: bool,
+}
+
+/// First and last rank of the list page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LeaderboardRangeView {
+    #[ts(type = "number")]
+    pub first: i64,
+    #[ts(type = "number")]
+    pub last: i64,
+}
+
+/// My Ranking (signed-in viewers only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LeaderboardViewerView {
+    pub eligible: bool,
+    /// `profile_private`, `not_opted_in` or `no_points` when not eligible.
+    pub reason: Option<String>,
+    #[ts(type = "number | null")]
+    pub rank: Option<i64>,
+    #[ts(type = "number")]
+    pub total_points: i64,
+    #[ts(type = "number")]
+    pub events_contributed: i64,
+    pub contributions_url: String,
+}
+
+/// `GET /api/v1/community/leaderboard`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LeaderboardView {
+    pub period: LeaderboardPeriodView,
+    #[ts(type = "number")]
+    pub revision: i64,
+    #[ts(type = "number")]
+    pub latest_revision: i64,
+    pub snapshot_expired: bool,
+    pub updated_at: Option<String>,
+    pub podium: Vec<LeaderboardEntryView>,
+    /// Ranks 4 and up; `meta` counts them.
+    pub items: Vec<LeaderboardEntryView>,
+    pub meta: crate::views::common::PageMeta,
+    /// Every ranked member, podium included.
+    #[ts(type = "number")]
+    pub ranked_members: i64,
+    pub list_range: Option<LeaderboardRangeView>,
+    pub viewer: Option<LeaderboardViewerView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionBadgeView {
+    pub name: String,
+    pub icon_key: String,
+}
+
+/// One kind of the breakdown. `share_percent` is over active positive points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ContributionBreakdownItemView {
+    pub kind: String,
+    pub label: String,
+    #[ts(type = "number")]
+    pub points: i64,
+    #[ts(type = "number")]
+    pub entries: i64,
+    pub share_percent: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionAdjustmentsView {
+    #[ts(type = "number")]
+    pub points: i64,
+    #[ts(type = "number")]
+    pub entries: i64,
+}
+
+/// One business month of the trend (signed points).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionTrendPointView {
+    pub month: String,
+    #[ts(type = "number")]
+    pub points: i64,
+    #[ts(type = "number")]
+    pub events: i64,
+}
+
+/// `GET /api/v1/members/{member_id}/contributions`. Always the current revision (no `as_of`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+pub struct ContributionSummaryView {
+    pub member: ContributionMemberRefView,
+    pub is_owner: bool,
+    pub publicly_listed: bool,
+    #[ts(type = "number")]
+    pub revision: i64,
+    pub updated_at: Option<String>,
+    #[ts(type = "number")]
+    pub total_points: i64,
+    #[ts(type = "number | null")]
+    pub all_time_rank: Option<i64>,
+    #[ts(type = "number | null")]
+    pub ranked_members: Option<i64>,
+    #[ts(type = "number | null")]
+    pub honor_rank: Option<i64>,
+    #[ts(type = "number")]
+    pub events_contributed: i64,
+    pub latest_badge: Option<ContributionBadgeView>,
+    pub breakdown: Vec<ContributionBreakdownItemView>,
+    pub adjustments: ContributionAdjustmentsView,
+    pub trend: Vec<ContributionTrendPointView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionHistoryEventView {
+    /// Null when the event was deleted or is a draft.
+    pub id: Option<Uuid>,
+    pub title: String,
+    pub linkable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionHistoryTopicView {
+    pub id: Uuid,
+    pub title: String,
+}
+
+/// One history row. Public viewers get `counted` rows only, always with
+/// `replaces_earlier_entry: false`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionHistoryItemView {
+    pub id: Uuid,
+    pub contributed_on: String,
+    pub kind: String,
+    pub label: String,
+    pub points: i32,
+    /// `counted`, `reversed` or `replaced`.
+    pub status: String,
+    pub reversed_on: Option<String>,
+    pub replaces_earlier_entry: bool,
+    pub description: Option<String>,
+    pub event: Option<ContributionHistoryEventView>,
+    pub topic: Option<ContributionHistoryTopicView>,
+}
+
+/// `GET /api/v1/members/{member_id}/contributions/history`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ContributionHistoryView {
+    pub items: Vec<ContributionHistoryItemView>,
+    pub meta: crate::views::common::PageMeta,
 }

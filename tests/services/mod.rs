@@ -4,6 +4,8 @@ mod check_in_concurrency;
 mod concurrency;
 mod contributions_admin_concurrency;
 mod contributions_concurrency;
+mod contributions_perf;
+pub(crate) mod contributions_ranking;
 pub(crate) mod contributions_reconcile;
 mod curated_concurrency;
 mod db_errors;

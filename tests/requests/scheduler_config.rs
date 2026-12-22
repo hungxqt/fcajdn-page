@@ -60,3 +60,32 @@ fn contribution_evidence_cleanup_and_inventory_sweep_are_scheduled() {
         );
     }
 }
+
+#[test]
+fn contributions_reconcile_repair_is_scheduled_every_30_minutes() {
+    for path in ["config/development.yaml", "config/production.yaml"] {
+        let text = std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR")))
+            .expect("read config");
+        let runs = scheduled_runs(&text);
+        assert!(
+            runs.iter().any(|r| r
+                == "contributions_reconcile mode:repair scope:recent triggered_by:scheduler"),
+            "{path} does not schedule the contribution repair (failed hooks would never be repaired)"
+        );
+        let job = text
+            .split("contributions_reconcile:")
+            .nth(1)
+            .expect("contributions_reconcile job");
+        let schedule = job
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("schedule:"))
+            .map(|v| v.trim().trim_matches('"'));
+        assert_eq!(schedule, Some("run every 30 minutes"), "{path}");
+        let evidence = text.find("contribution_evidence_inventory_sweep:").unwrap();
+        let reconcile = text.find("contributions_reconcile:").unwrap();
+        assert!(
+            reconcile > evidence,
+            "{path}: the job follows the evidence jobs"
+        );
+    }
+}

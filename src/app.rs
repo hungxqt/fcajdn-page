@@ -117,6 +117,7 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::community_leaderboard::routes())
             .add_route(controllers::metrics::routes())
             .add_route(controllers::seo::routes())
             .add_route(controllers::theme_init::routes())
@@ -255,6 +256,8 @@ impl Hooks for App {
         );
         tasks.register(tasks::contribution_access::ContributionAccess);
         tasks.register(tasks::contribution_evidence_cleanup::ContributionEvidenceCleanup);
+        tasks.register(tasks::contributions_backfill::ContributionsBackfill);
+        tasks.register(tasks::contributions_reconcile::ContributionsReconcile);
         // tasks-inject (do not remove)
         tasks.register(tasks::chatops_sweep::ChatopsSweep);
         tasks.register(tasks::chatops_threshold_sweep::ChatopsThresholdSweep);

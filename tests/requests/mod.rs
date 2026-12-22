@@ -98,3 +98,5 @@ pub mod admin_contributions;
 pub mod admin_feature_switches;
 
 pub mod contribution_evidence;
+
+pub mod community_leaderboard;

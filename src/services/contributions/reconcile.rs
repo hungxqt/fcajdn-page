@@ -10,8 +10,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, Statement, Value,
+    AccessMode, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    DbErr, EntityTrait, IsolationLevel, QueryFilter, QueryOrder, Statement, TransactionTrait,
+    Value,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -154,7 +155,8 @@ impl Plan {
         });
     }
 
-    fn extend(&mut self, other: Self) {
+    /// Append another plan's rows and statistics (one writer planning events and topics together).
+    pub fn extend(&mut self, other: Self) {
         for row in other.rows {
             self.push(row);
         }
@@ -945,6 +947,70 @@ fn active_awards(
     ledger
         .iter()
         .filter(move |r| r.entry_type == EntryType::Award.as_str() && !reversed.contains(&r.id))
+}
+
+/// Begin the one `REPEATABLE READ READ ONLY` transaction a dry-run or report batch plans in
+/// (design 4.9, AC 49), and assert that the server applied both settings: the planner runs
+/// several loader statements, and only one snapshot shows a hook's source change and its ledger
+/// rows together.
+///
+/// # Errors
+/// A database error, or `AppError::Internal` when the settings did not take effect.
+pub async fn begin_planning_snapshot(
+    db: &DatabaseConnection,
+) -> Result<DatabaseTransaction, AppError> {
+    let tx = db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    assert_planning_snapshot(&tx).await?;
+    Ok(tx)
+}
+
+/// Fail unless `tx` runs in `REPEATABLE READ` and read-only.
+///
+/// # Errors
+/// `AppError::Internal` for any other transaction; a database error.
+pub async fn assert_planning_snapshot(tx: &DatabaseTransaction) -> Result<(), AppError> {
+    let row = tx
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') AS isolation,
+                    current_setting('transaction_read_only') AS read_only",
+        ))
+        .await?
+        .ok_or_else(|| AppError::Internal("transaction settings unreadable".into()))?;
+    let isolation: String = row.try_get("", "isolation")?;
+    let read_only: String = row.try_get("", "read_only")?;
+    if isolation == "repeatable read" && read_only == "on" {
+        Ok(())
+    } else {
+        Err(AppError::Internal(format!(
+            "planning snapshot must be REPEATABLE READ READ ONLY, got {isolation} read_only={read_only}"
+        )))
+    }
+}
+
+/// Number of active sourced awards whose `event_pid` matches no event (report mode).
+///
+/// # Errors
+/// A database error.
+pub async fn orphan_award_count<C: ConnectionTrait>(db: &C) -> Result<i64, DbErr> {
+    let row = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT COUNT(*)::bigint AS n
+               FROM contribution_entries e
+              WHERE e.entry_type = 'award'
+                AND e.source_type IS NOT NULL
+                AND e.event_pid IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM events ev WHERE ev.pid = e.event_pid)
+                AND NOT EXISTS (SELECT 1 FROM contribution_entries r WHERE r.reverses_entry_id = e.id)",
+        ))
+        .await?;
+    row.map_or(Ok(0), |r| r.try_get("", "n"))
 }
 
 /// Active sourced awards whose `event_pid` matches no event (the orphan sweep, design 4.5).

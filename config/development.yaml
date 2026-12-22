@@ -169,6 +169,9 @@ scheduler:
     contribution_evidence_inventory_sweep:
       run: "contribution_evidence_cleanup mode:inventory"
       schedule: "0 50 3 * * * *"
+    contributions_reconcile:
+      run: "contributions_reconcile mode:repair scope:recent triggered_by:scheduler"
+      schedule: "run every 30 minutes"
 
 # Application settings (deserialized into src/settings.rs::AppSettings).
 settings:

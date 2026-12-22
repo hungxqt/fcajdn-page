@@ -191,6 +191,9 @@ scheduler:
     contribution_evidence_inventory_sweep:
       run: "contribution_evidence_cleanup mode:inventory"
       schedule: "0 50 3 * * * *"
+    contributions_reconcile:
+      run: "contributions_reconcile mode:repair scope:recent triggered_by:scheduler"
+      schedule: "run every 30 minutes"
 
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL") %>

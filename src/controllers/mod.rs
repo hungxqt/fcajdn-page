@@ -66,3 +66,5 @@ pub mod webhooks;
 pub mod admin_contributions;
 
 pub mod admin_feature_switches;
+
+pub mod community_leaderboard;

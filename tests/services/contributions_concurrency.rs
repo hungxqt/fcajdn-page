@@ -216,3 +216,192 @@ async fn a_topic_moderation_racing_an_event_deletion_never_deadlocks() {
             && r.entry_type == "award"));
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// AC 46 (FEAT-004): a backfill apply batch and a repair batch racing an event hard delete, in
+// both lock orders. No transaction fails with 40P01.
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+enum Batch {
+    BackfillApply,
+    Repair,
+}
+
+async fn run_batch(
+    batch: Batch,
+    tx: &sea_orm::DatabaseTransaction,
+    run_id: i64,
+    event_id: i64,
+) -> Result<(), event_platform::errors::AppError> {
+    match batch {
+        Batch::BackfillApply => event_platform::tasks::contributions_backfill::apply_events_in_tx(
+            tx,
+            run_id,
+            &[event_id],
+        )
+        .await
+        .map(|_| ()),
+        Batch::Repair => event_platform::tasks::contributions_reconcile::repair_scopes_in_tx(
+            tx,
+            &[event_id],
+            &[],
+        )
+        .await
+        .map(|_| ()),
+    }
+}
+
+async fn apply_run_id(ctx: &loco_rs::app::AppContext) -> i64 {
+    use event_platform::models::contribution_backfill_runs::{
+        Model, RunMode, RunScope, TriggeredBy,
+    };
+    Model::start_run(
+        &ctx.db,
+        RunMode::Apply,
+        RunScope::All,
+        TriggeredBy::Cli,
+        false,
+    )
+    .await
+    .unwrap()
+    .run
+    .id
+}
+
+/// The batch locks the event first: the deletion waits, then reverses the new sourced award.
+async fn writer_first(batch: Batch, tag: &str) {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let admin = create_admin(ctx, &format!("lb-46{tag}w-admin@example.test")).await;
+    let alice = member(ctx, &format!("lb-46{tag}w-alice@example.test")).await;
+    let (event_id, event_pid) = completed_event(ctx, admin.id).await;
+    checked_in_attendee(ctx, event_id, alice.id, admin.id).await;
+    let run_id = apply_run_id(ctx).await;
+
+    let tx = event_platform::services::begin_locking_tx(&ctx.db)
+        .await
+        .unwrap();
+    run_batch(batch, &tx, run_id, event_id)
+        .await
+        .expect("the batch plans and writes the award");
+    let ctx_del = ctx.clone();
+    let admin_del = admin.clone();
+    let deletion = tokio::spawn(async move {
+        event_service::delete(
+            &ctx_del,
+            &admin_del.to_actor().unwrap(),
+            &event_pid.to_string(),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(
+        !deletion.is_finished(),
+        "the deletion waits for the batch's event lock"
+    );
+    tx.commit().await.expect("the batch commits without 40P01");
+    deletion
+        .await
+        .unwrap()
+        .expect("the deletion succeeds without 40P01");
+
+    let rows = entries(ctx).await;
+    assert_eq!(
+        summary(&rows),
+        vec![
+            (alice.id, "event_attendance".into(), "award".into(), 10),
+            (alice.id, "event_attendance".into(), "reversal".into(), -10),
+        ]
+    );
+    assert_eq!(rows[1].system_reason.as_deref(), Some("event_deleted"));
+    assert_eq!(rows[1].event_id, None);
+}
+
+/// The deletion locks the event first (its hook waits for the ledger lock a second connection
+/// holds): the batch then finds the event gone and drops it from its plan.
+async fn deletion_first(batch: Batch, tag: &str) {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let admin = create_admin(ctx, &format!("lb-46{tag}d-admin@example.test")).await;
+    let alice = member(ctx, &format!("lb-46{tag}d-alice@example.test")).await;
+    let bob = member(ctx, &format!("lb-46{tag}d-bob@example.test")).await;
+    let (event_id, event_pid) = completed_event(ctx, admin.id).await;
+    checked_in_attendee(ctx, event_id, alice.id, admin.id).await;
+    // Alice already holds a sourced award, so the deletion hook needs the ledger lock.
+    assert_eq!(
+        super::contributions_reconcile::rerun_events(ctx, &[event_id]).await,
+        1
+    );
+    // Bob's check-in has no award yet: the batch would write it.
+    checked_in_attendee(ctx, event_id, bob.id, admin.id).await;
+    let run_id = apply_run_id(ctx).await;
+
+    let holder = super::contributions_reconcile::hold_ledger_lock(ctx).await;
+    let ctx_del = ctx.clone();
+    let admin_del = admin.clone();
+    let deletion = tokio::spawn(async move {
+        event_service::delete(
+            &ctx_del,
+            &admin_del.to_actor().unwrap(),
+            &event_pid.to_string(),
+        )
+        .await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let ctx_batch = ctx.clone();
+    let writer = tokio::spawn(async move {
+        let tx = event_platform::services::begin_locking_tx(&ctx_batch.db).await?;
+        run_batch(batch, &tx, run_id, event_id).await?;
+        tx.commit().await?;
+        Ok::<(), event_platform::errors::AppError>(())
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    assert!(
+        !deletion.is_finished(),
+        "the deletion hook waits for the ledger lock"
+    );
+    holder.rollback().await.unwrap();
+    deletion
+        .await
+        .unwrap()
+        .expect("the deletion succeeds without 40P01");
+    writer
+        .await
+        .unwrap()
+        .expect("the batch succeeds without 40P01 and drops the deleted event");
+
+    let rows = entries(ctx).await;
+    assert_eq!(
+        summary(&rows),
+        vec![
+            (alice.id, "event_attendance".into(), "award".into(), 10),
+            (alice.id, "event_attendance".into(), "reversal".into(), -10),
+        ],
+        "no award for bob: the batch dropped the deleted event"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn ac46_a_backfill_apply_batch_that_locks_first_makes_the_deletion_wait() {
+    writer_first(Batch::BackfillApply, "b").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn ac46_a_backfill_apply_batch_drops_an_event_the_deletion_locked_first() {
+    deletion_first(Batch::BackfillApply, "b").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn ac46_a_repair_batch_that_locks_first_makes_the_deletion_wait() {
+    writer_first(Batch::Repair, "r").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn ac46_a_repair_batch_drops_an_event_the_deletion_locked_first() {
+    deletion_first(Batch::Repair, "r").await;
+}
