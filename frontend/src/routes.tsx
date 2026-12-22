@@ -239,6 +239,10 @@ const AdminSettingsPage = lazyNamed(
   () => import('./pages/admin/AdminSettingsPage'),
   'AdminSettingsPage',
 );
+const AdminContributionsPage = lazyNamed(
+  () => import('./pages/admin/AdminContributionsPage'),
+  'AdminContributionsPage',
+);
 const AdminParticipationTrackingPage = lazyNamed(
   () => import('./pages/admin/AdminParticipationTrackingPage'),
   'AdminParticipationTrackingPage',
@@ -361,6 +365,7 @@ export const pageRoutes: RouteObject[] = [
       { path: '/admin/notifications', element: <RequireAdmin><AdminNotificationsPage /></RequireAdmin> },
       { path: '/admin/chatops', element: <RequireAdmin><AdminChatopsPage /></RequireAdmin> },
       { path: '/admin/settings', element: <RequireAdmin><AdminSettingsPage /></RequireAdmin> },
+      { path: '/admin/contributions', element: <RequireAdmin><AdminContributionsPage /></RequireAdmin> },
       { path: '/admin/health', element: <RequireAdmin><AdminHealthPage /></RequireAdmin> },
       { path: '/admin/audit-logs', element: <RequireAdmin><AdminAuditLogsPage /></RequireAdmin> },
 

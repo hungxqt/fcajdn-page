@@ -428,7 +428,8 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(screen.getByText('Published')).toBeInTheDocument();
 
     const actions = within(screen.getByLabelText('Filter by action')).getAllByRole('option');
-    expect(actions).toHaveLength(38);
+    // 38 actions plus "All actions"; ADR-056 adds policy.feature_switch_updated for every admin.
+    expect(actions).toHaveLength(39);
     expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.recorded', textContent: 'Check-in recorded' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'policy.realtime_feature_flags_updated', textContent: 'Realtime feature flags updated' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'topic_request.moderated', textContent: 'Topic request moderated' }));

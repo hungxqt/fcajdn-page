@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { AdminFeatureSwitchesSection } from "../../components/admin/AdminFeatureSwitchesSection";
 import { AdminRealtimeSettingsSection } from "../../components/admin/AdminRealtimeSettingsSection";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
@@ -340,6 +341,7 @@ export function AdminSettingsPage() {
         </div>
       </Card>
 
+      <AdminFeatureSwitchesSection />
       <AdminRealtimeSettingsSection />
 
       {settings.recent_audits.length > 0 ? (

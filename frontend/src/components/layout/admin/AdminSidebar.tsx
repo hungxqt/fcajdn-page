@@ -1,7 +1,8 @@
 import { useId, type MouseEventHandler } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
-import { adminNavGroups, getEventIdFromLocation, getEventSubNavKey } from './adminNav';
+import { useContributionAccess } from '../../../hooks/useContributionAccess';
+import { adminNavGroups, getEventIdFromLocation, getEventSubNavKey, type AdminNavItem } from './adminNav';
 
 interface AdminSidebarProps {
   onNavigate?: MouseEventHandler<HTMLAnchorElement>;
@@ -13,6 +14,9 @@ export function AdminSidebar({ onNavigate, labelled = true }: AdminSidebarProps)
   const eventPage = getEventSubNavKey(pathname);
   const hasScopedPage = eventPage && eventPage !== 'event-details' && getEventIdFromLocation(pathname, search);
   const groupId = useId();
+  const contributionAccess = useContributionAccess();
+  const isVisible = (item: AdminNavItem) =>
+    item.requires !== 'contributions' || contributionAccess.hasAny;
 
   return (
     <nav aria-label={labelled ? 'Admin navigation' : undefined} className="ui-flex ui-flex-col ui-gap-6">
@@ -25,7 +29,7 @@ export function AdminSidebar({ onNavigate, labelled = true }: AdminSidebarProps)
             {group.label}
           </h2>
           <ul className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-1 p-0">
-            {group.items.map((item) => {
+            {group.items.filter(isVisible).map((item) => {
               const isActive = item.match(pathname);
               const Icon = item.icon;
 

@@ -78,7 +78,23 @@ const INITIAL_SETTINGS: MemberProfileSettingsView = {
     expertise: ['aws-cdk'],
     technical_interests: ['aws-lambda'],
   },
+  leaderboard_opt_in: false,
+  leaderboard_available: false,
 };
+
+function settingsFetch(
+  initial: MemberProfileSettingsView,
+  onPatch: (body: Record<string, unknown>) => MemberProfileSettingsView,
+) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+    const method = (init?.method || 'GET').toUpperCase();
+    if (url.endsWith('/api/v1/me/member-profile') && method === 'PATCH') {
+      return jsonResponse(onPatch(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>));
+    }
+    return jsonResponse(initial);
+  });
+}
 
 describe('MemberProfileSettingsSection', () => {
   beforeEach(() => {
@@ -207,5 +223,103 @@ describe('MemberProfileSettingsSection', () => {
       await screen.findByText(/Community profile settings saved and published/i),
     ).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalled();
+  });
+
+  describe('community leaderboard opt-in (AC 37, AC 51)', () => {
+    const LEADERBOARD_SWITCH = 'Show me on the community leaderboard';
+
+    it('is hidden when leaderboard_available is false', async () => {
+      settingsFetch(INITIAL_SETTINGS, () => INITIAL_SETTINGS);
+      render(<MemoryRouter><MemberProfileSettingsSection user={TEST_USER} /></MemoryRouter>);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save community profile' })).toBeEnabled());
+      expect(screen.queryByRole('switch', { name: LEADERBOARD_SWITCH })).not.toBeInTheDocument();
+    });
+
+    it('defaults to off and is saved with the public profile in one PATCH', async () => {
+      const patches: Record<string, unknown>[] = [];
+      const available = { ...INITIAL_SETTINGS, leaderboard_available: true };
+      settingsFetch(available, (body) => {
+        patches.push(body);
+        return { ...available, public_profile_enabled: true, leaderboard_opt_in: true };
+      });
+      render(<MemoryRouter><MemberProfileSettingsSection user={TEST_USER} /></MemoryRouter>);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save community profile' })).toBeEnabled());
+
+      const optIn = screen.getByRole('switch', { name: LEADERBOARD_SWITCH });
+      expect(optIn).not.toBeChecked();
+      expect(optIn).toBeDisabled();
+      expect(optIn).toHaveAccessibleDescription(/Hidden while your profile is private/);
+      expect(optIn).toHaveAccessibleDescription(/event titles, topic titles and activity types/);
+
+      fireEvent.click(screen.getByRole('switch', { name: 'Make my community profile public' }));
+      expect(optIn).toBeEnabled();
+      expect(screen.queryByText('Hidden while your profile is private')).not.toBeInTheDocument();
+      fireEvent.click(optIn);
+      fireEvent.click(screen.getByRole('button', { name: 'Save community profile' }));
+
+      await waitFor(() => expect(patches).toHaveLength(1));
+      expect(patches[0]).toMatchObject({ public_profile_enabled: true, leaderboard_opt_in: true });
+      await waitFor(() => expect(optIn).toBeChecked());
+    });
+
+    it('shows the stored choice, disabled, while the profile is private and never sends it', async () => {
+      const patches: Record<string, unknown>[] = [];
+      const stored = {
+        ...INITIAL_SETTINGS,
+        public_profile_enabled: true,
+        leaderboard_available: true,
+        leaderboard_opt_in: true,
+      };
+      settingsFetch(stored, (body) => {
+        patches.push(body);
+        return { ...stored, public_profile_enabled: false };
+      });
+      render(<MemoryRouter><MemberProfileSettingsSection user={TEST_USER} /></MemoryRouter>);
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save community profile' })).toBeEnabled());
+      const optIn = screen.getByRole('switch', { name: LEADERBOARD_SWITCH });
+      expect(optIn).toBeChecked();
+      expect(optIn).toBeEnabled();
+
+      fireEvent.click(screen.getByRole('switch', { name: 'Make my community profile public' }));
+      expect(optIn).toBeChecked();
+      expect(optIn).toBeDisabled();
+      expect(screen.getByText('Hidden while your profile is private')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Save community profile' }));
+
+      await waitFor(() => expect(patches).toHaveLength(1));
+      expect(patches[0]).not.toHaveProperty('leaderboard_opt_in');
+      expect(patches[0]).toMatchObject({ public_profile_enabled: false });
+      await screen.findByText(/profile remains private/i);
+      expect(optIn).toBeChecked();
+      expect(optIn).toBeDisabled();
+    });
+
+    it('sends an opt-out while the profile is public', async () => {
+      const patches: Record<string, unknown>[] = [];
+      const stored = {
+        ...INITIAL_SETTINGS,
+        public_profile_enabled: true,
+        leaderboard_available: true,
+        leaderboard_opt_in: true,
+      };
+      settingsFetch(stored, (body) => {
+        patches.push(body);
+        return { ...stored, leaderboard_opt_in: false };
+      });
+      const onDirtyChange = vi.fn();
+      render(
+        <MemoryRouter>
+          <MemberProfileSettingsSection user={TEST_USER} onDirtyChange={onDirtyChange} />
+        </MemoryRouter>,
+      );
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Save community profile' })).toBeEnabled());
+      const optIn = screen.getByRole('switch', { name: LEADERBOARD_SWITCH });
+      fireEvent.click(optIn);
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Save community profile' }));
+      await waitFor(() => expect(patches).toHaveLength(1));
+      expect(patches[0]).toMatchObject({ leaderboard_opt_in: false });
+      await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    });
   });
 });

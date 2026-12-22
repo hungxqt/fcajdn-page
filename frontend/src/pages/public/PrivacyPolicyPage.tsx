@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { LEADERBOARD_SETTING_HREF } from '../../components/leaderboard/leaderboardFormat';
 import { Card } from '../../components/ui/Card';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
@@ -209,6 +210,46 @@ export function PrivacyPolicyPage() {
               . We may update this policy as security controls or community services evolve and will revise the
               effective date above when changes take effect.
             </p>
+          </section>
+
+          <section className="flex flex-col gap-2" aria-labelledby="privacy-community-leaderboard">
+            <h2 id="privacy-community-leaderboard" className="section-title m-0">
+              9. Community leaderboard
+            </h2>
+            <ul className="m-0 flex list-disc flex-col gap-1.5 pl-6 text-text-muted">
+              <li>
+                <strong>Contribution records:</strong> The platform keeps a points record of community
+                contributions for every member, such as checked-in attendance, approved Q&amp;A questions,
+                approved topic proposals, talks, completed volunteer tasks and organizer duties.
+              </li>
+              <li>
+                <strong>Public listing is opt-in:</strong> You appear on the public leaderboard and your
+                contribution page only when your community profile is public and you turn on &ldquo;Show me
+                on the community leaderboard&rdquo;. Then your name, avatar, total points, rank, number of
+                events contributed, points breakdown and contribution history (event titles, topic titles
+                and activity types) become public, even if you hide attendance or speaking history on your
+                profile.
+              </li>
+              <li>
+                <strong>Anonymous questions:</strong> Questions asked anonymously in live Q&amp;A never earn
+                points, and the text of a question is never shown on the leaderboard.
+              </li>
+              <li>
+                <strong>Admin access:</strong> Admins who hold a contribution role can see the internal
+                reasons and evidence recorded with manual awards and corrections. Everyone else sees only the
+                public description.
+              </li>
+              <li>
+                <strong>Leaving the leaderboard:</strong> Turning off the leaderboard setting or making your
+                profile private removes you from the leaderboard and contribution pages at once. Your points
+                stay in the record, and your leaderboard choice is kept, so making your profile public again
+                lists you again. Change it in{' '}
+                <Link to={LEADERBOARD_SETTING_HREF} className="text-primary underline">
+                  Profile settings
+                </Link>
+                .
+              </li>
+            </ul>
           </section>
         </div>
       </Card>
