@@ -2,6 +2,7 @@ import { ACCOUNT_PATHS, isAccountPath } from '@/lib/redirect';
 import { Award, LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
+import { useCommunityFeatures } from '@/hooks/useCommunityFeatures';
 import { cn } from '@/lib/utils';
 import { authReturnPathFor, withNextParam } from '@/lib/redirect';
 import { Button, buttonVariants } from '@/components/ui/Button';
@@ -68,7 +69,10 @@ export function TopNav() {
     { to: '/topic-bank', label: 'Topic bank' },
     { to: '/resources', label: 'Resources' },
     { to: '/impact', label: 'Impact' },
+    { to: '/leaderboard', label: 'Leaderboard' },
   ];
+  const { leaderboardEnabled } = useCommunityFeatures();
+  const visibleLinks = mainLinks.filter((link) => link.to !== '/leaderboard' || leaderboardEnabled);
 
   return (
     <header className="glass sticky top-0 z-40 h-(--layout-header-height-mobile) border-0 border-b border-solid border-glass-border md:h-(--layout-header-height)">
@@ -76,7 +80,7 @@ export function TopNav() {
         <div className="ui-flex h-full min-w-0 ui-items-center ui-gap-6">
           <BrandLogo className="shell-brand-link min-h-control-lg md:max-w-none" />
           <nav aria-label="Primary" className="hidden h-full ui-items-center ui-gap-2 md:flex">
-            {mainLinks.slice(1).map(({ to, label }) => {
+            {visibleLinks.slice(1).map(({ to, label }) => {
               const active = currentFor(location.pathname, location.search, to);
               return (
                 <Link
@@ -210,7 +214,7 @@ export function TopNav() {
                 <SheetDescription>Go to events, your events, and your account.</SheetDescription>
               </SheetHeader>
               <nav aria-label="Site navigation" className="flex min-h-0 flex-col gap-1 overflow-y-auto p-1 [&>*]:shrink-0">
-                {mainLinks.map((item) => (
+                {visibleLinks.map((item) => (
                   <SheetClose asChild key={item.to}>
                     <Link
                       to={item.to}

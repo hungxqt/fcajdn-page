@@ -62,6 +62,8 @@
   --layout-featured-media-min: 320px;
 
   --motion-instant: 150ms;
+  --motion-stagger: 60ms;
+  --motion-counter: 600ms;
 }
 
 /* Redeclared on the paper and stage scopes so the aliases resolve to their Light tokens there. */

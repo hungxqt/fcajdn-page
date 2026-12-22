@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { toSafeMemberAvatarUrl } from '../../lib/membersApi';
 
-export type MemberAvatarSize = 'sm' | 'md' | 'lg';
+export type MemberAvatarSize = 'sm' | 'md' | 'lg' | 'xl';
 
 function computeInitials(name: string): string {
   const parts = name
@@ -17,16 +17,22 @@ export interface MemberAvatarProps {
   name: string;
   avatarUrl?: string | null;
   size?: MemberAvatarSize;
+  /** All-time rank 1-3 adds the 2 px honor ring (ADR-056). Other values add nothing. */
+  honorRank?: number | null;
 }
 
-export function MemberAvatar({ name, avatarUrl, size = 'md' }: MemberAvatarProps) {
+export function MemberAvatar({ name, avatarUrl, size = 'md', honorRank }: MemberAvatarProps) {
   const safeSrc = toSafeMemberAvatarUrl(avatarUrl);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const showImage = Boolean(safeSrc) && failedSrc !== safeSrc;
   const initials = computeInitials(name);
+  const honorClass =
+    honorRank === 1 || honorRank === 2 || honorRank === 3
+      ? ` member-avatar--honor member-avatar--honor-${honorRank}`
+      : '';
 
   return (
-    <span className={`member-avatar member-avatar--${size}`} aria-hidden="true">
+    <span className={`member-avatar member-avatar--${size}${honorClass}`} aria-hidden="true">
       {showImage && safeSrc ? (
         <img
           src={safeSrc}

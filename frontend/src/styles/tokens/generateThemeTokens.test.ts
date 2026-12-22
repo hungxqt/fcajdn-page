@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import tokensJsonRaw from '../../../../docs/UI_DESIGN/tokens.json?raw';
 import tailwindCss from '../tailwind.css?raw';
+import tokensCss from '../tokens.css?raw';
 import themesCss from '../themes.generated.css?raw';
 import paletteTs from '../../lib/theme/palette.generated.ts?raw';
 import themeInitJs from '../../theme/theme-init.js?raw';
@@ -88,6 +89,9 @@ const NEW_TOKENS: Record<string, string> = {
   '--color-chart-series-2': '#0f766e',
   '--color-paper-qr-foreground': '#000000',
   '--color-paper-qr-background': '#ffffff',
+  '--color-honor-gold': '#8A6300',
+  '--color-honor-silver': '#5F6670',
+  '--color-honor-bronze': '#8F4F1F',
 };
 
 /** Theme-independent tokens (no Ink value by design). */
@@ -217,6 +221,36 @@ describe('theme token generator', () => {
     for (const cssVar of THEME_INDEPENDENT) {
       expect(inkBlock).not.toContain(`${cssVar}:`);
     }
+  });
+
+  it('honor colors meet 4.5:1 on base, muted and hover in Light and Ink', () => {
+    const light = (cssVar: string) => {
+      const value = byVar.get(cssVar)?.light;
+      expect(value, `${cssVar} has no Light value`).toBeDefined();
+      return value as string;
+    };
+    for (const honor of ['gold', 'silver', 'bronze']) {
+      const cssVar = `--color-honor-${honor}`;
+      for (const surface of ['base', 'muted', 'hover']) {
+        const bg = `--color-surface-${surface}`;
+        expect(contrastRatio(light(cssVar), light(bg)), `Light ${honor} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(ink(cssVar), ink(bg)), `Ink ${honor} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it('hand-written motion variables exist in tokens.css and tailwind.css and match tokens.json', () => {
+    const motion = (tokensJson as { motion: Record<string, { $value: string; $type: string }> }).motion;
+    for (const name of ['instant', 'stagger', 'counter']) {
+      const token = motion[name];
+      expect(token, `motion.${name} in tokens.json`).toBeDefined();
+      expect(token.$type).toBe('duration');
+      const declaration = `--motion-${name}: ${token.$value};`;
+      expect(lf(tokensCss), `tokens.css ${declaration}`).toContain(declaration);
+      expect(block(lf(tailwindCss), '@theme {'), `tailwind.css @theme ${declaration}`).toContain(declaration);
+    }
+    expect(motion.stagger.$value).toBe('60ms');
+    expect(motion.counter.$value).toBe('600ms');
   });
 
   it('normalizes rgba spelling', () => {

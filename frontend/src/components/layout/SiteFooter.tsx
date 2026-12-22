@@ -1,6 +1,8 @@
 import { Link } from 'react-router-dom';
+import { useCommunityFeatures } from '@/hooks/useCommunityFeatures';
 
 export function SiteFooter() {
+  const { leaderboardEnabled } = useCommunityFeatures();
   return (
     <footer className="border-t border-solid border-border-hairline bg-surface-base/95">
       <div className="mx-auto flex w-full max-w-(--layout-container-max) flex-col gap-3 px-ext-16 py-5 text-xs text-text-muted sm:flex-row sm:items-center sm:justify-between md:px-7 lg:px-ext-32">
@@ -13,6 +15,11 @@ export function SiteFooter() {
           <Link to="/impact" className="text-text-muted underline hover:text-text-strong">
             Community Impact
           </Link>
+          {leaderboardEnabled ? (
+            <Link to="/leaderboard" className="text-text-muted underline hover:text-text-strong">
+              Leaderboard
+            </Link>
+          ) : null}
           <Link to="/certificates" className="text-text-muted underline hover:text-text-strong">
             Verify certificate
           </Link>
