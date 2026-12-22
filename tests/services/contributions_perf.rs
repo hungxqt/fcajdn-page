@@ -98,9 +98,15 @@ async fn seed(ctx: &AppContext) -> i64 {
         vec![],
     )
     .await;
-    exec(ctx, "ANALYZE contribution_entries", vec![]).await;
-    exec(ctx, "ANALYZE users", vec![]).await;
-    exec(ctx, "ANALYZE member_leaderboard_settings", vec![]).await;
+    // Steady state, as autovacuum leaves a production table: hint bits and the visibility map
+    // set, statistics current. Measuring right after a 200,000-row insert instead times the first
+    // readers setting hint bits and heap fetches of index-only scans, and races autovacuum.
+    ctx.db
+        .execute_unprepared(
+            "VACUUM (ANALYZE) contribution_entries, users, member_leaderboard_settings",
+        )
+        .await
+        .unwrap();
     scalar_i64(
         ctx,
         "SELECT revision FROM contribution_ledger_state",
@@ -118,12 +124,18 @@ async fn time_ranking(
     limit: i64,
 ) -> Duration {
     let mut samples = Vec::with_capacity(RUNS);
-    for _ in 0..RUNS {
+    // One discarded warm-up run per group (connection statement cache, buffers).
+    for run in 0..=RUNS {
+        // The endpoints rank inside the public read transaction, with its planner settings.
         let started = Instant::now();
-        let r = ranking::rank(&ctx.db, period, revision, viewer, offset, limit)
+        let tx = ranking::begin_public_read(&ctx.db).await.unwrap();
+        let r = ranking::rank(&tx, period, revision, viewer, offset, limit)
             .await
             .unwrap();
-        samples.push(started.elapsed());
+        tx.commit().await.unwrap();
+        if run > 0 {
+            samples.push(started.elapsed());
+        }
         assert!(r.ranked_members > 0);
     }
     p95(samples)
@@ -190,8 +202,8 @@ async fn contribution_reads_and_batches_stay_within_their_budgets() {
     println!("member p95: breakdown {breakdown:?}, trend {trend:?}, latest badge {badge:?}");
 
     let (from, to) = Period::All.bounds();
-    let explain = ctx
-        .db
+    let tx = ranking::begin_public_read(&ctx.db).await.unwrap();
+    let explain = tx
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!("EXPLAIN (ANALYZE, BUFFERS) {}", ranking::ranking_sql()),
@@ -206,6 +218,7 @@ async fn contribution_reads_and_batches_stay_within_their_budgets() {
         ))
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     println!("EXPLAIN (ANALYZE, BUFFERS) ranking statement, all time:");
     for row in explain {
         let line: String = row.try_get_by_index(0).unwrap();

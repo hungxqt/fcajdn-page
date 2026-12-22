@@ -332,35 +332,59 @@ pub fn viewer_reason(
 /// (exclusive), `$3 as_of`, `$4 viewer id` (NULL for guests), `$5 offset` and `$6 limit` of the
 /// list (ranks 4 and up).
 ///
-/// It computes the design's definitions with two changes of form, measured against the 200,000-row
-/// budget (`tests/services/contributions_perf.rs`), and checked against a naive reference over
-/// crafted ledgers (`tests/services/contributions_ranking.rs`):
+/// It computes the design's definitions with three changes of form, measured against the
+/// 200,000-row budget (`tests/services/contributions_perf.rs`) and checked against a naive
+/// reference over crafted ledgers (`tests/services/contributions_ranking.rs`):
 ///
-/// - **Reached time from suffix sums.** Order a member's rows by `(contributed_at, id)`; let `S_k`
-///   be the sum of rows `k..n`. The running total after row `k - 1` is `T - S_k`, so "the first row
-///   after the last row whose running total is below `T`" is the last row with `S_k > 0`, and its
-///   `contributed_at` is the largest among rows with `S_k > 0`. One descending window pass and one
-///   grouped aggregate replace the draft's two window passes and the self-join on the position.
+/// - **Reached time without a window pass for most members.** Order a member's rows by
+///   `(contributed_at, id)`. Points are never 0. When the last row is positive, the running total
+///   before it is below the total, so the total was reached at the last row: `MAX(contributed_at)`.
+///   The last row is positive whenever the newest positive row is strictly newer than the newest
+///   negative one, which one plain, parallel-safe aggregate (`totals`) tells.
+/// - **Suffix sums for the rest.** For the other members (newest row negative, or a tie at the
+///   newest instant), let `S_k` be the sum of rows `k..n`. The running total after row `k - 1` is
+///   `T - S_k`, so "the first row after the last row whose running total is below `T`" is the last
+///   row with `S_k > 0`, and its `contributed_at` is the largest among rows with `S_k > 0`. One
+///   descending window pass over those members' rows only (`late`, through the
+///   `(member_user_id, contributed_at, id)` index) finds it.
 /// - **Events contributed for the returned rows only.** The grouped `HAVING SUM(points) > 0`
-///   aggregate runs over the podium, the list page and the viewer (at most `3 + limit + 1`
-///   members, through the `(member_user_id, contributed_at, id)` index) instead of every member.
-///   Ranking never depends on it.
+///   aggregate runs per returned member (at most `3 + limit + 1`) through the same index, instead
+///   of over every member. Ranking never depends on it.
+///
+/// Run it inside [`begin_public_read`], which turns JIT compilation off and plans with the actual
+/// parameters (custom plans).
 #[must_use]
 pub fn ranking_sql() -> String {
     format!(
-        "WITH suffix AS (
-           SELECT member_user_id, contributed_at, points,
-                  SUM(points) OVER (PARTITION BY member_user_id ORDER BY contributed_at DESC, id DESC
-                                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS suffix_total
+        "WITH totals AS (
+           SELECT member_user_id, SUM(points)::bigint AS total,
+                  MAX(contributed_at) AS last_at,
+                  MAX(contributed_at) FILTER (WHERE points > 0) AS last_positive_at,
+                  MAX(contributed_at) FILTER (WHERE points < 0) AS last_negative_at
              FROM contribution_entries
             WHERE revision <= $3
               AND ($1::timestamptz IS NULL OR contributed_at >= $1)
               AND ($2::timestamptz IS NULL OR contributed_at <  $2)
-         ), standing AS (
-           SELECT member_user_id, SUM(points)::bigint AS total,
+            GROUP BY member_user_id
+         ), suffix AS (
+           SELECT e.member_user_id, e.contributed_at,
+                  SUM(e.points) OVER (PARTITION BY e.member_user_id ORDER BY e.contributed_at DESC, e.id DESC
+                                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS suffix_total
+             FROM contribution_entries e
+            WHERE e.member_user_id IN (
+                    SELECT member_user_id FROM totals
+                     WHERE last_negative_at >= COALESCE(last_positive_at, '-infinity'::timestamptz))
+              AND e.revision <= $3
+              AND ($1::timestamptz IS NULL OR e.contributed_at >= $1)
+              AND ($2::timestamptz IS NULL OR e.contributed_at <  $2)
+         ), late AS (
+           SELECT member_user_id,
                   COALESCE(MAX(contributed_at) FILTER (WHERE suffix_total > 0), MIN(contributed_at))
                     AS reached_at
              FROM suffix GROUP BY member_user_id
+         ), standing AS (
+           SELECT t.member_user_id, t.total, COALESCE(l.reached_at, t.last_at) AS reached_at
+             FROM totals t LEFT JOIN late l ON l.member_user_id = t.member_user_id
          ), ranked AS MATERIALIZED (
            SELECT st.member_user_id, st.total, st.reached_at,
                   ROW_NUMBER() OVER (ORDER BY st.total DESC, st.reached_at ASC, st.member_user_id ASC) AS rank
@@ -376,25 +400,25 @@ pub fn ranking_sql() -> String {
            UNION ALL SELECT 'viewer'::text, st.member_user_id, st.total, st.reached_at, r.rank
              FROM standing st LEFT JOIN ranked r ON r.member_user_id = st.member_user_id
             WHERE st.member_user_id = $4
-         ), events AS (
-           SELECT n.member_user_id, COUNT(*)::bigint AS events_contributed
-             FROM (SELECT e.member_user_id, e.event_pid
-                     FROM contribution_entries e
-                    WHERE e.member_user_id IN (SELECT member_user_id FROM picked)
-                      AND e.event_pid IS NOT NULL
-                      AND e.revision <= $3
-                      AND ($1::timestamptz IS NULL OR e.contributed_at >= $1)
-                      AND ($2::timestamptz IS NULL OR e.contributed_at <  $2)
-                    GROUP BY e.member_user_id, e.event_pid HAVING SUM(e.points) > 0) n
-            GROUP BY n.member_user_id
          )
-         SELECT p.section, p.member_user_id, p.total, p.reached_at,
-                COALESCE(ev.events_contributed, 0)::bigint AS events_contributed, p.rank
-           FROM picked p LEFT JOIN events ev ON ev.member_user_id = p.member_user_id
+         SELECT p.section, p.member_user_id, p.total, p.reached_at, ev.events_contributed, p.rank
+           FROM picked p
+          CROSS JOIN LATERAL (
+            SELECT COUNT(*)::bigint AS events_contributed
+              FROM (SELECT e.event_pid
+                      FROM contribution_entries e
+                     WHERE e.member_user_id = p.member_user_id
+                       AND e.event_pid IS NOT NULL
+                       AND e.revision <= $3
+                       AND ($1::timestamptz IS NULL OR e.contributed_at >= $1)
+                       AND ($2::timestamptz IS NULL OR e.contributed_at <  $2)
+                     GROUP BY e.event_pid HAVING SUM(e.points) > 0) n
+          ) ev
          UNION ALL SELECT 'count'::text, NULL::bigint, COUNT(*)::bigint, NULL::timestamptz, NULL::bigint, NULL::bigint
            FROM ranked"
     )
 }
+
 /// One row of the ranking statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RankedRow {
@@ -798,18 +822,29 @@ pub async fn config<C: ConnectionTrait, T: TimeZone>(
 
 /// The public read transaction: `REPEATABLE READ READ ONLY` (design 4.10).
 ///
+/// Two planner settings are local to it, for the ranking statement's 150 ms budget (design 2.3):
+///
+/// - `jit = off`. The statement's estimated cost passes `jit_above_cost`, and compiling it took
+///   about 115 ms of a 245 ms run over 200,000 rows, more than it saved.
+/// - `plan_cache_mode = force_custom_plan`. Prepared statements are cached per connection, and the
+///   generic plan of the `$1 IS NULL OR ...` period filter cannot use the actual bounds, which
+///   made the all-time board about 1.7 times slower.
+///
 /// # Errors
 /// A database error.
 pub async fn begin_public_read(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<DatabaseTransaction, AppError> {
     use sea_orm::TransactionTrait;
-    Ok(db
+    let tx = db
         .begin_with_config(
             Some(sea_orm::IsolationLevel::RepeatableRead),
             Some(sea_orm::AccessMode::ReadOnly),
         )
-        .await?)
+        .await?;
+    tx.execute_unprepared("SET LOCAL jit = off; SET LOCAL plan_cache_mode = force_custom_plan")
+        .await?;
+    Ok(tx)
 }
 
 /// `GET /api/v1/community/leaderboard`: validate the query, then read in one public read
