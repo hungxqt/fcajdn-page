@@ -215,6 +215,8 @@ impl Hooks for App {
         // Server start only (Loco runs this hook when it builds the HTTP router): one warning per
         // runtime switch whose env value differs from the admin setting.
         crate::services::feature_switches::warn_env_mismatch(ctx);
+        // Server start only: the board and admin SSE notices for ledger writes from any process.
+        crate::services::contributions::notice_watcher::spawn(ctx.clone());
         // Every 503 and fallback 429 gets `Retry-After: 1`: Loco's `CustomError` cannot carry headers.
         Ok(router.layer(axum::middleware::map_response(
             crate::errors::retry_after_headers,

@@ -25,12 +25,14 @@ use crate::{
         event_check_ins::{
             self, UserAttendanceHistoryRow, UserAttendanceOutcomeFilter, UserAttendanceSummary,
         },
-        user_avatars as user_avatars_model,
+        member_leaderboard_settings, user_avatars as user_avatars_model,
         user_registration_history::{self, UserRegistrationHistoryRow},
         user_totp_credentials,
     },
     services::{
-        begin_locking_tx, email_ownership_policies, fetch_page, identity,
+        begin_locking_tx,
+        contributions::realtime as contributions_realtime,
+        email_ownership_policies, fetch_page, identity,
         realtime::{self, ControlSignal, EventAudience, RealtimeModule},
     },
     views::admin::VerificationAuditView,
@@ -515,6 +517,11 @@ pub async fn suspend_with_avatar(
         let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
         return Ok((target, avatar));
     }
+    let was_visible = contributions_realtime::publicly_visible(
+        true,
+        target.public_profile_enabled,
+        member_leaderboard_settings::Model::is_opted_in(&tx, target.id).await?,
+    );
     let updated = identity::suspend_in_tx(&tx, target.id, Some(fresh_actor.id), &reason).await?;
     admin_audit_logs::Model::record_in_tx(
         &tx,
@@ -538,6 +545,7 @@ pub async fn suspend_with_avatar(
     );
     realtime::notify_audit_logged(ctx);
     realtime::publish_control(ctx, ControlSignal::InvalidateUser(updated.id));
+    contributions_realtime::publish_visibility_changed(ctx, was_visible, false);
     tracing::info!(
         actor_pid = %fresh_actor.pid,
         target_pid = %updated.pid,
@@ -606,6 +614,11 @@ pub async fn reactivate_with_reason_and_avatar(
         let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
         return Ok((target, avatar));
     }
+    let now_visible = contributions_realtime::publicly_visible(
+        true,
+        target.public_profile_enabled,
+        member_leaderboard_settings::Model::is_opted_in(&tx, target.id).await?,
+    );
     let mut am = target.into_active_model();
     am.status = Set(AccountStatus::Active.as_str().to_string());
     am.status_reason = Set(None);
@@ -631,6 +644,7 @@ pub async fn reactivate_with_reason_and_avatar(
     );
     realtime::notify_audit_logged(ctx);
     realtime::publish_control(ctx, ControlSignal::RefreshPrincipal(updated.id));
+    contributions_realtime::publish_visibility_changed(ctx, false, now_visible);
     tracing::info!(actor_pid = %fresh_actor.pid, target_pid = %updated.pid, "user_reactivated");
     Ok((updated, avatar))
 }

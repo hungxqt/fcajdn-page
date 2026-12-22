@@ -16,6 +16,7 @@ use crate::{
     errors::AppError,
     models::{
         _entities::{event_participations, speaker_profiles, users},
+        member_leaderboard_settings,
         speaker_submission_files::Model as SubmissionFileModel,
         tags::{MAX_TAG_LENGTH, MIN_TAG_LENGTH},
         user_avatars,
@@ -23,6 +24,8 @@ use crate::{
     },
     services::{
         avatars, begin_locking_tx,
+        contributions::realtime as contributions_realtime,
+        feature_switches::{self, FeatureSwitch},
         identity::ensure_active_status,
         realtime::{self, EventAudience, RealtimeModule},
     },
@@ -187,9 +190,17 @@ fn suggest_tags_from_legacy(raw_items: &[String], max_items: usize) -> Vec<Strin
     out
 }
 
+/// Leaderboard fields of [`MemberProfileSettingsView`].
+#[derive(Debug, Clone, Copy)]
+struct LeaderboardSetting {
+    opted_in: bool,
+    available: bool,
+}
+
 async fn build_settings_view<C: ConnectionTrait>(
     db: &C,
     user: crate::models::_entities::users::Model,
+    leaderboard: LeaderboardSetting,
 ) -> Result<MemberProfileSettingsView, AppError> {
     let legacy_sp = speaker_profiles::Entity::find()
         .filter(speaker_profiles::Column::UserId.eq(user.id))
@@ -237,6 +248,8 @@ async fn build_settings_view<C: ConnectionTrait>(
         visibility,
         technical_interests,
         legacy_import_suggestion,
+        leaderboard_opt_in: leaderboard.opted_in,
+        leaderboard_available: leaderboard.available,
     })
 }
 
@@ -843,7 +856,11 @@ pub async fn get_my_member_profile(
         .await?
         .ok_or(AppError::NotFound)?;
     ensure_active_status(user.account_status()?)?;
-    build_settings_view(&ctx.db, user).await
+    let leaderboard = LeaderboardSetting {
+        opted_in: member_leaderboard_settings::Model::is_opted_in(&ctx.db, user.id).await?,
+        available: feature_switches::is_enabled(ctx, FeatureSwitch::CommunityLeaderboard).await,
+    };
+    build_settings_view(&ctx.db, user, leaderboard).await
 }
 
 /// Updates the authenticated user's opt-in status, member bio/tags, and section visibility
@@ -882,6 +899,28 @@ pub async fn update_my_member_profile(
         .ok_or(AppError::NotFound)?;
     ensure_active_status(user.account_status()?)?;
 
+    // Leaderboard opt-in (design 5.2): `true` needs the profile public after this request;
+    // `false` is always accepted, and turning the profile off never touches the stored value.
+    let stored_opt_in = member_leaderboard_settings::Model::is_opted_in(&tx, user.id).await?;
+    let public_after = patch
+        .public_profile_enabled
+        .unwrap_or(user.public_profile_enabled);
+    if params.leaderboard_opt_in == Some(true) && !public_after {
+        return Err(AppError::validation(
+            "leaderboard_opt_in",
+            "public_profile_required",
+            "Turn on your public profile before joining the community leaderboard.",
+        ));
+    }
+    let opt_in_after = params.leaderboard_opt_in.unwrap_or(stored_opt_in);
+    let opt_in_changed = opt_in_after != stored_opt_in;
+    if opt_in_changed {
+        member_leaderboard_settings::Model::set_opt_in(&tx, user.id, opt_in_after).await?;
+    }
+    let visible_before =
+        contributions_realtime::publicly_visible(true, user.public_profile_enabled, stored_opt_in);
+    let visible_after = contributions_realtime::publicly_visible(true, public_after, opt_in_after);
+
     let saved_id = user.id;
     let saved_pid = user.pid;
     let was_noop = patch.is_noop();
@@ -894,7 +933,7 @@ pub async fn update_my_member_profile(
     };
     tx.commit().await?;
 
-    if !was_noop {
+    if !was_noop || opt_in_changed {
         realtime::publish(
             ctx,
             RealtimeModule::Community,
@@ -914,8 +953,13 @@ pub async fn update_my_member_profile(
             EventAudience::AdminOnly,
         );
     }
+    contributions_realtime::publish_visibility_changed(ctx, visible_before, visible_after);
 
-    build_settings_view(&ctx.db, saved).await
+    let leaderboard = LeaderboardSetting {
+        opted_in: opt_in_after,
+        available: feature_switches::is_enabled(ctx, FeatureSwitch::CommunityLeaderboard).await,
+    };
+    build_settings_view(&ctx.db, saved, leaderboard).await
 }
 
 /// Returns the public community member profile or authenticated owner preview

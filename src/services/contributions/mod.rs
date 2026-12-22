@@ -14,6 +14,7 @@ pub mod evidence_sources;
 pub mod hooks;
 pub mod idempotency;
 pub mod locks;
+pub mod notice_watcher;
 pub mod profile;
 pub mod queue;
 pub mod ranking;

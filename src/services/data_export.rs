@@ -2,7 +2,8 @@
 //!
 //! Password-gated snapshot of the caller's own profile, participations, speaker activity,
 //! check-ins, certificates, feedback, Q&A questions, topic bank requests, badges, recaps,
-//! notification preferences, passkey metadata, and active sessions. Never exports secret hashes.
+//! notification preferences, passkey metadata, active sessions, and the community contribution
+//! ledger rows (public fields only). Never exports secret hashes.
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
@@ -19,7 +20,7 @@ use crate::{
             event_directory_opt_ins, notification_preferences, user_avatars, user_passkeys,
             user_sessions,
         },
-        user_oauth_identities,
+        member_leaderboard_settings, user_oauth_identities,
         user_passkeys::Model as PasskeyModel,
         users::Model as UserModel,
     },
@@ -73,6 +74,19 @@ pub struct ExportNotificationPreferenceView {
     pub updated_at: String,
 }
 
+/// The member's own contribution ledger rows and leaderboard opt-in (design 4.14). Public fields
+/// only: no internal reasons, actors, operations or evidence.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+pub struct ExportCommunityContributionsView {
+    pub leaderboard_opt_in: bool,
+    pub leaderboard_opted_in_at: Option<String>,
+    /// `{ id, kind, entry_type, points, contributed_at, recorded_at, public_description,
+    /// event_title, topic_title, status }`, newest first. `status` is `counted`, `reversed` or
+    /// `replaced`.
+    #[ts(type = "Array<Record<string, unknown>>")]
+    pub entries: Vec<Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PersonalDataExportView {
     pub exported_at: String,
@@ -123,6 +137,7 @@ pub struct PersonalDataExportView {
     pub passkeys: Vec<PasskeyView>,
     pub linked_oauth_identities: Vec<LinkedOAuthIdentityView>,
     pub personalization_enabled: bool,
+    pub community_contributions: ExportCommunityContributionsView,
 }
 
 async fn query_json_rows(
@@ -195,6 +210,9 @@ pub async fn export_personal_data(
         .filter(user_avatars::Column::Status.eq("active"))
         .one(&ctx.db)
         .await?;
+
+    let leaderboard_setting =
+        member_leaderboard_settings::Model::find_by_user(&ctx.db, user.id).await?;
 
     let registrations = query_json_rows(
         ctx,
@@ -578,6 +596,44 @@ pub async fn export_personal_data(
         user.id,
     )
     .await?;
+    let community_contributions = ExportCommunityContributionsView {
+        leaderboard_opt_in: leaderboard_setting
+            .as_ref()
+            .is_some_and(|row| row.opted_in),
+        leaderboard_opted_in_at: leaderboard_setting
+            .as_ref()
+            .and_then(|row| row.opted_in_at)
+            .map(rfc3339),
+        entries: query_json_rows(
+            ctx,
+            "SELECT jsonb_build_object(
+               'id', e.pid,
+               'kind', e.kind,
+               'entry_type', e.entry_type,
+               'points', e.points,
+               'contributed_at', e.contributed_at,
+               'recorded_at', e.recorded_at,
+               'public_description', e.public_description,
+               'event_title', e.event_title_snapshot,
+               'topic_title', t.title,
+               'status', CASE
+                 WHEN EXISTS (SELECT 1 FROM contribution_entries rp WHERE rp.replaces_entry_id = e.id)
+                   THEN 'replaced'
+                 WHEN EXISTS (SELECT 1 FROM contribution_entries rv WHERE rv.reverses_entry_id = e.id)
+                   THEN 'reversed'
+                 ELSE 'counted'
+               END
+             ) AS item
+             FROM contribution_entries e
+             LEFT JOIN community_topic_requests t
+                    ON e.source_type = 'topic_request' AND t.id = e.source_id
+             WHERE e.member_user_id = $1
+             ORDER BY e.contributed_at DESC, e.id DESC",
+            user.id,
+        )
+        .await?,
+    };
+
     let pref_rows = ctx
         .db
         .query_all_raw(Statement::from_sql_and_values(
@@ -711,5 +767,6 @@ pub async fn export_personal_data(
         passkeys,
         linked_oauth_identities,
         personalization_enabled: user.personalization_enabled,
+        community_contributions,
     })
 }

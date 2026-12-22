@@ -46,6 +46,10 @@ pub struct MemberProfileSettingsView {
     pub visibility: MemberProfileVisibilityView,
     pub technical_interests: Vec<String>,
     pub legacy_import_suggestion: Option<LegacySpeakerImportSuggestionView>,
+    /// Stored community leaderboard opt-in (kept while the public profile is off, design 3.9).
+    pub leaderboard_opt_in: bool,
+    /// The community leaderboard runtime switch; the settings UI hides the opt-in while it is off.
+    pub leaderboard_available: bool,
 }
 
 /// Nested visibility patch inside `PATCH /api/v1/me/member-profile`.
@@ -97,6 +101,11 @@ pub struct UpdateMemberProfileParams {
     #[ts(optional)]
     #[serde(default)]
     pub visibility: Option<MemberVisibilityPatchParams>,
+    /// Community leaderboard opt-in. `true` needs a public profile (already on, or turned on in
+    /// the same request); `false` is always accepted (design 5.2).
+    #[ts(optional)]
+    #[serde(default)]
+    pub leaderboard_opt_in: Option<bool>,
 }
 
 /// Opt-in public professional summary (`school_name` is intentionally omitted).

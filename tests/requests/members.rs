@@ -16,18 +16,25 @@ use std::sync::Arc;
 use axum::http::header;
 use event_platform::{
     app::App,
-    models::{_entities::event_participations, events::EventStatus},
+    models::{_entities::event_participations, events::EventStatus, member_leaderboard_settings},
+    services::{
+        feature_switches::{FeatureSwitch, FeatureSwitches},
+        realtime::{hub::ReplayResult, RealtimeFeatureConfig, RealtimeHub},
+    },
     settings::{AppSettings, BucketRule, HttpRateLimitSettings},
 };
-use loco_rs::{app::AppContext, testing::prelude::*};
+use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{
-    create_admin, create_user, execute, insert_event, login, reload, row as event_row,
-    TestRequestSessionExt, TEST_PASSWORD,
+use crate::{
+    services::contributions_ranking::{at, award, list},
+    support::{
+        create_admin, create_user, execute, insert_event, login, reload, row as event_row,
+        TestRequestSessionExt, TEST_PASSWORD,
+    },
 };
 
 fn json_body(text: &str) -> Value {
@@ -745,6 +752,371 @@ async fn member_profile_rate_limit_returns_429_with_retry_after_and_no_store() {
         assert_no_store_vary_cookie(&blocked);
         assert!(blocked.headers().contains_key(header::RETRY_AFTER));
         assert_eq!(json_body(&blocked.text())["error"], "rate_limited");
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Community leaderboard opt-in (ADR-056, FEAT-006; design 3.9, 5.2; AC 37 backend, 51 backend)
+// and public member avatar caching (AC 47).
+// ---------------------------------------------------------------------------------------------
+
+const BOARD: &str = "/api/v1/community/leaderboard";
+
+async fn enable_community_realtime(ctx: &AppContext) {
+    execute(
+        ctx,
+        "INSERT INTO system_feature_flags (key, enabled, description)
+         VALUES ('realtime.enabled', TRUE, 'Realtime'), ('realtime.community', TRUE, 'Community')
+         ON CONFLICT (key) DO UPDATE SET enabled = TRUE",
+        vec![],
+    )
+    .await;
+    ctx.shared_store
+        .get::<Arc<RealtimeFeatureConfig>>()
+        .expect("RealtimeFeatureConfig")
+        .reload_from_db(&ctx.db)
+        .await
+        .expect("reload realtime config");
+}
+
+/// Board notices published since `version`.
+fn board_notices_since(ctx: &AppContext, version: u64) -> usize {
+    let hub = ctx
+        .shared_store
+        .get::<Arc<RealtimeHub>>()
+        .expect("RealtimeHub");
+    match hub.replay_since(version) {
+        ReplayResult::Events(ev) => ev
+            .iter()
+            .filter(|n| n.wire.topic == "community:leaderboard")
+            .count(),
+        ReplayResult::ResyncRequired { .. } => panic!("replay buffer overflowed"),
+    }
+}
+
+fn hub_version(ctx: &AppContext) -> u64 {
+    let hub = ctx
+        .shared_store
+        .get::<Arc<RealtimeHub>>()
+        .expect("RealtimeHub");
+    match hub.replay_since(0) {
+        ReplayResult::Events(ev) => ev.last().map_or(0, |n| n.wire.version),
+        ReplayResult::ResyncRequired { latest_version } => latest_version,
+    }
+}
+
+async fn stored_opt_in(ctx: &AppContext, user_id: i64) -> Option<bool> {
+    member_leaderboard_settings::Model::find_by_user(&ctx.db, user_id)
+        .await
+        .unwrap()
+        .map(|row| row.opted_in)
+}
+
+async fn board_member_ids(request: &TestServer) -> Vec<String> {
+    let res = request.get(BOARD).await;
+    assert_eq!(res.status_code(), 200, "{}", res.text());
+    let body = json_body(&res.text());
+    body["podium"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(body["items"].as_array().unwrap())
+        .map(|e| e["member"]["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn ac37_leaderboard_opt_in_needs_a_public_profile_and_survives_a_private_profile() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_community_realtime(&ctx).await;
+        let alice = create_user(&ctx, "lb-optin-alice@example.test", TEST_PASSWORD, true).await;
+        let session = login(&request, &alice.email, TEST_PASSWORD).await;
+        award(&ctx, alice.id, 40, at(2026, 1, 5), None).await;
+        let alice_id = alice.pid.to_string();
+
+        let settings = request
+            .get("/api/v1/me/member-profile")
+            .with_session(&session)
+            .await;
+        let settings = json_body(&settings.text());
+        assert_eq!(settings["leaderboard_opt_in"], false);
+        assert_eq!(settings["leaderboard_available"], true);
+
+        // `true` needs a public profile, already on or turned on in the same request.
+        let refused = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "leaderboard_opt_in": true }))
+            .await;
+        assert_eq!(refused.status_code(), 400, "{}", refused.text());
+        let refused = json_body(&refused.text());
+        assert_eq!(
+            refused["errors"]["leaderboard_opt_in"][0]["code"],
+            "public_profile_required"
+        );
+        assert_eq!(stored_opt_in(&ctx, alice.id).await, None);
+        let refused_off = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "public_profile_enabled": false, "leaderboard_opt_in": true }))
+            .await;
+        assert_eq!(refused_off.status_code(), 400);
+
+        // Joining: public profile and opt-in in one request. The board notice fires (R3-6).
+        let v0 = hub_version(&ctx);
+        let joined = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "public_profile_enabled": true, "leaderboard_opt_in": true }))
+            .await;
+        assert_eq!(joined.status_code(), 200, "{}", joined.text());
+        let joined = json_body(&joined.text());
+        assert_eq!(joined["leaderboard_opt_in"], true);
+        assert_eq!(joined["public_profile_enabled"], true);
+        assert_eq!(stored_opt_in(&ctx, alice.id).await, Some(true));
+        assert!(board_notices_since(&ctx, v0) >= 1);
+        assert_eq!(board_member_ids(&request).await, vec![alice_id.clone()]);
+
+        // A private profile keeps the stored opt-in and leaves the board at once.
+        let private = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "public_profile_enabled": false }))
+            .await;
+        assert_eq!(private.status_code(), 200, "{}", private.text());
+        assert_eq!(json_body(&private.text())["leaderboard_opt_in"], true);
+        assert_eq!(stored_opt_in(&ctx, alice.id).await, Some(true));
+        assert!(board_member_ids(&request).await.is_empty());
+        let still_refused = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "leaderboard_opt_in": true }))
+            .await;
+        assert_eq!(still_refused.status_code(), 400);
+        let settings = request
+            .get("/api/v1/me/member-profile")
+            .with_session(&session)
+            .await;
+        assert_eq!(json_body(&settings.text())["leaderboard_opt_in"], true);
+
+        // Turning the profile back on lists the member again without a new opt-in.
+        let public = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "public_profile_enabled": true }))
+            .await;
+        assert_eq!(public.status_code(), 200, "{}", public.text());
+        assert_eq!(board_member_ids(&request).await, vec![alice_id.clone()]);
+
+        // `false` is always accepted, also while the profile is private.
+        request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "public_profile_enabled": false }))
+            .await;
+        let opted_out = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "leaderboard_opt_in": false }))
+            .await;
+        assert_eq!(opted_out.status_code(), 200, "{}", opted_out.text());
+        assert_eq!(json_body(&opted_out.text())["leaderboard_opt_in"], false);
+        assert_eq!(stored_opt_in(&ctx, alice.id).await, Some(false));
+        request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "public_profile_enabled": true }))
+            .await;
+        assert!(board_member_ids(&request).await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn ac51_the_opt_in_is_stored_while_the_leaderboard_switch_is_off() {
+    request::<App, _, _>(|request, ctx| async move {
+        execute(
+            &ctx,
+            "UPDATE system_feature_flags SET enabled = FALSE WHERE key = 'community_leaderboard_enabled'",
+            vec![],
+        )
+        .await;
+        let switches = ctx
+            .shared_store
+            .get::<Arc<FeatureSwitches>>()
+            .expect("FeatureSwitches");
+        switches.refresh_now(&ctx.db).await.unwrap();
+        assert!(!switches.snapshot().value(FeatureSwitch::CommunityLeaderboard));
+
+        let bob = create_user(&ctx, "lb-optin-off@example.test", TEST_PASSWORD, true).await;
+        let session = login(&request, &bob.email, TEST_PASSWORD).await;
+        let settings = request
+            .get("/api/v1/me/member-profile")
+            .with_session(&session)
+            .await;
+        let settings = json_body(&settings.text());
+        assert_eq!(settings["leaderboard_available"], false);
+        assert_eq!(settings["leaderboard_opt_in"], false);
+
+        let saved = request
+            .patch("/api/v1/me/member-profile")
+            .with_session(&session)
+            .json(&json!({ "public_profile_enabled": true, "leaderboard_opt_in": true }))
+            .await;
+        assert_eq!(saved.status_code(), 200, "{}", saved.text());
+        let saved = json_body(&saved.text());
+        assert_eq!(saved["leaderboard_opt_in"], true);
+        assert_eq!(saved["leaderboard_available"], false);
+        assert_eq!(stored_opt_in(&ctx, bob.id).await, Some(true));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn suspending_a_listed_member_publishes_the_board_notice() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_community_realtime(&ctx).await;
+        let admin = create_admin(&ctx, "lb-suspend-admin@example.test").await;
+        let admin_session = login(&request, &admin.email, TEST_PASSWORD).await;
+        let unlisted = create_user(
+            &ctx,
+            "lb-suspend-unlisted@example.test",
+            TEST_PASSWORD,
+            true,
+        )
+        .await;
+        let listed = create_user(&ctx, "lb-suspend-listed@example.test", TEST_PASSWORD, true).await;
+        list(&ctx, listed.id).await;
+
+        // Suspending a member who is not publicly visible publishes nothing.
+        let v0 = hub_version(&ctx);
+        let res = request
+            .post(&format!("/api/v1/admin/users/{}/suspend", unlisted.pid))
+            .with_session(&admin_session)
+            .json(&json!({ "reason": "Moderation hold." }))
+            .await;
+        assert_eq!(res.status_code(), 200, "{}", res.text());
+        assert_eq!(board_notices_since(&ctx, v0), 0);
+
+        let res = request
+            .post(&format!("/api/v1/admin/users/{}/suspend", listed.pid))
+            .with_session(&admin_session)
+            .json(&json!({ "reason": "Moderation hold." }))
+            .await;
+        assert_eq!(res.status_code(), 200, "{}", res.text());
+        assert_eq!(board_notices_since(&ctx, v0), 1);
+    })
+    .await;
+}
+
+#[test]
+fn ac47_nginx_passes_the_member_avatar_cache_headers_through() {
+    let template = std::fs::read_to_string(format!(
+        "{}/deploy/nginx/nginx.conf.template",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let start = template
+        .find("location ~ ^/api/v1/members/[^/]+/avatar/[^/]+$ {")
+        .expect("member avatar location");
+    let block = &template[start..start + template[start..].find("\n    }").unwrap()];
+    for directive in [
+        "limit_req zone=api burst=${PROXY_API_BURST} nodelay;",
+        "error_page 429 = @rate_limited;",
+        "proxy_pass http://api_upstream;",
+    ] {
+        assert!(block.contains(directive), "missing {directive}: {block}");
+    }
+    assert!(!block.contains("api-headers.conf"), "{block}");
+    assert!(!block.contains("add_header"), "{block}");
+    // Placed next to the speaker-avatar location (design 4.13).
+    let speaker = template
+        .find("location ~ ^/api/v1/speakers/[^/]+/avatar/[^/]+$ {")
+        .expect("speaker avatar location");
+    assert!(
+        speaker < start,
+        "the member location sits next to the speaker one"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn ac47_member_avatars_answer_public_immutable_or_private_no_store() {
+    request::<App, _, _>(|request, ctx| async move {
+        let carol = create_user(&ctx, "lb-avatar-carol@example.test", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "UPDATE users SET public_profile_enabled = TRUE WHERE id = $1",
+            vec![carol.id.into()],
+        )
+        .await;
+        let object_key = format!("avatars/test-member-cache/{}.webp", Uuid::new_v4());
+        let bytes: &[u8] = b"RIFF\x1a\x00\x00\x00WEBPVP8L\x0d\x00\x00\x00/\x00\x00\x00\x10\x07\x10\x11\x11\x88\x88\xfe\x07\x00";
+        ctx.storage
+            .upload(
+                std::path::Path::new(&object_key),
+                &axum::body::Bytes::copy_from_slice(bytes),
+            )
+            .await
+            .expect("upload the avatar object");
+        let avatar_pid = Uuid::new_v4();
+        execute(
+            &ctx,
+            "INSERT INTO user_avatars (pid, user_id, attempt_id, object_key, content_type, size_bytes,
+                                       width, height, sha256, status, base_version,
+                                       upload_expires_at, activated_at)
+             VALUES ($1, $2, gen_random_uuid(), $3, 'image/webp', $4, 1, 1, repeat('a', 64),
+                     'active', 0, now() + interval '5 minutes', now())",
+            vec![
+                avatar_pid.into(),
+                carol.id.into(),
+                object_key.clone().into(),
+                i64::try_from(bytes.len()).unwrap().into(),
+            ],
+        )
+        .await;
+        let url = format!("/api/v1/members/{}/avatar/{avatar_pid}", carol.pid);
+
+        let public = request.get(&url).await;
+        assert_eq!(public.status_code(), 200, "{}", public.text());
+        assert_eq!(
+            public
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400, immutable")
+        );
+
+        execute(
+            &ctx,
+            "UPDATE users SET public_profile_enabled = FALSE WHERE id = $1",
+            vec![carol.id.into()],
+        )
+        .await;
+        let session = login(&request, &carol.email, TEST_PASSWORD).await;
+        let preview = request.get(&url).with_session(&session).await;
+        assert_eq!(preview.status_code(), 200, "{}", preview.text());
+        assert_eq!(
+            preview
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, no-store")
+        );
+        assert!(preview
+            .headers()
+            .get(header::VARY)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.to_ascii_lowercase().contains("cookie")));
+        let guest = request.get(&url).await;
+        assert_eq!(guest.status_code(), 404);
+        assert_no_store_vary_cookie(&guest);
+
+        let _ = ctx.storage.delete(std::path::Path::new(&object_key)).await;
     })
     .await;
 }

@@ -382,6 +382,14 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Public member avatar binary: omit api-headers.conf so the app's own
+    # `Cache-Control: public, max-age=86400, immutable` on 200 OK (and `no-store` on errors) passes through.
+    location ~ ^/api/v1/members/[^/]+/avatar/[^/]+$ {
+        limit_req zone=api burst=${PROXY_API_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        proxy_pass http://api_upstream;
+    }
+
     # Sponsor logo upload route-scoped limit (P3-F01): 2 MiB image + 64 KiB multipart overhead.
     location ~ ^/api/v1/admin/sponsors/[^/]+/logo$ {
         client_max_body_size 2162688;

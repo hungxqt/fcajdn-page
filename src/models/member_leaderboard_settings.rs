@@ -32,4 +32,29 @@ impl Model {
             .await?
             .is_some_and(|row| row.opted_in))
     }
+
+    /// Store the member's choice (upsert). `opted_in_at` records the latest opt-in and is kept
+    /// when the member opts out. Call inside the transaction that holds the `users` row.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn set_opt_in<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        opted_in: bool,
+    ) -> std::result::Result<(), DbErr> {
+        db.execute_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DbBackend::Postgres,
+            "INSERT INTO member_leaderboard_settings (user_id, opted_in, opted_in_at, updated_at)
+             VALUES ($1, $2, CASE WHEN $2 THEN now() END, now())
+             ON CONFLICT (user_id) DO UPDATE
+                SET opted_in = EXCLUDED.opted_in,
+                    opted_in_at = CASE WHEN EXCLUDED.opted_in THEN now()
+                                       ELSE member_leaderboard_settings.opted_in_at END,
+                    updated_at = now()",
+            [user_id.into(), opted_in.into()],
+        ))
+        .await?;
+        Ok(())
+    }
 }
