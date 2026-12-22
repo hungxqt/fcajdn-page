@@ -56,7 +56,8 @@ Every shot needs the same data on both sides of a diff. Before the first run, th
 - a pending registration for `dev.user` on the in-person event, and an approved registration with a ticket on the online event;
 - a speaker submission by `dev.user`;
 - a series with a slug, and a topic in the topic bank;
-- for the presenter routes, an open poll and a lucky-draw prize on the online event.
+- for the presenter routes, an open poll and a lucky-draw prize on the online event;
+- for the leaderboard routes, the "Community leaderboard" switch on, several members with a public profile and the leaderboard opt-in who have points (for example after `contributions_backfill dry_run:false`), no contribution rows in January 2001, and exactly two opted-in members with rows in February 2001 (two `special_contribution` awards recorded through the admin API, which needs an admin with `contributions.manage`). `member-contributions` shoots the all-time Top 1 and is skipped while the board answers 404.
 
 `global-setup.ts` finds these ids through the API. A route whose id is missing is reported as skipped (`no seed record for <path>`), so check the skip count after a run. Routes needing an emailed token, an issued certificate or a kiosk session are not shot (see `SKIPPED` in `routes.ts`).
 

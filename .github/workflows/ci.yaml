@@ -787,6 +787,12 @@ jobs:
             -b "$CSRF_COOKIE_JAR" \
             -d "{\"token\":\"${ADMIN_VERIFY_TOKEN}\"}" >/dev/null
           ./target/debug/event_platform-cli task create_admin email:e2e-admin@example.test
+          for capability in contributions.view contributions.manage contributions.configure; do
+            ./target/debug/event_platform-cli task contribution_access action:grant \
+              email:e2e-admin@example.test "capability:${capability}" "reason:CI e2e"
+          done
+          ./target/debug/event_platform-cli task contributions_backfill dry_run:false
+          ./target/debug/event_platform-cli task contributions_reconcile mode:report scope:all
 
           npm --prefix frontend run test:e2e
       - name: Upload Playwright report and traces

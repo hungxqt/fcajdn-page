@@ -148,7 +148,12 @@ test.describe('P2-F03 Pre-Event Lab / Setup Checklist E2E', () => {
       ).toBeVisible();
 
       const itemCheckbox = attendeePage.getByRole('checkbox', { name: /Install AWS CLI v2/ });
+      // The UI updates before the save finishes; reload only after the PUT has answered.
+      const progressSaved = attendeePage.waitForResponse(
+        (res) => res.request().method() === 'PUT' && res.url().includes('/lab-checklist/items/') && res.url().endsWith('/progress'),
+      );
       await itemCheckbox.click();
+      expect((await progressSaved).ok()).toBeTruthy();
       await expect(attendeePage.getByText('All required setup complete!')).toBeVisible();
 
       await attendeePage.reload();

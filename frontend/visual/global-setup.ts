@@ -61,6 +61,8 @@ export interface VisualState {
     /** dev.user, shown on the public speaker and member pages. */
     speaker: string | null;
     member: string | null;
+    /** Top 1 of the all-time community leaderboard (contribution page). */
+    leaderMember: string | null;
   };
 }
 
@@ -186,6 +188,10 @@ export default async function globalSetup() {
   const series = await api<{ data: Array<Row & { slug?: string }> }>('/api/v1/admin/series', { headers: auth });
   const topics = await api<{ data: Row[] }>('/api/v1/topic-bank', { headers: userAuth });
   const devUser = users.data.find((u) => u.email === ACCOUNTS.user)?.id ?? null;
+  // The board answers 404 while the leaderboard switch is off; the contribution route is then skipped.
+  const board = await fetch(`${API_URL}/api/v1/community/leaderboard`)
+    .then((res) => (res.ok ? (res.json() as Promise<{ podium: Array<{ member: { id: string } }> }>) : null))
+    .catch(() => null);
 
   const state: VisualState = {
     sessions,
@@ -202,6 +208,7 @@ export default async function globalSetup() {
       topic: topics.data[0]?.id ?? null,
       speaker: devUser,
       member: devUser,
+      leaderMember: board?.podium[0]?.member.id ?? null,
     },
   };
   fs.mkdirSync(cacheDir, { recursive: true });
