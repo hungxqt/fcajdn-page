@@ -141,6 +141,11 @@ This document captures the exhaustive codebase audit, business-action realtime m
   - Emits heartbeats (`event: heartbeat` comment/keep-alive) every `settings.realtime.heartbeat_seconds` (default 20s) and caps individual stream lifetimes (`max_stream_lifetime_seconds`, default 600s, or earlier at `session.expires_at`) so long-lived clients periodically re-validate session cookies on reconnect.
   - Replays missed authorized events on reconnect via `Last-Event-ID`, or sends `event: resync` when the client lagged beyond the ring buffer.
 
+- **Account context on the stream (Multi-account Switch, ADR-056)**:
+  - `EventSource` cannot send headers, so the SPA declares the identity it renders as `GET /api/v1/events/stream?account_context=<user pid | anonymous>`. The session guard (`src/middleware/auth_security.rs`) reads that single query value for this route only and answers `409 account_context_mismatch` when it differs from the cookie's identity, exactly like `X-Account-Context` on other requests (`400 invalid_account_context` for a malformed or repeated value). The query is not logged (Nginx logs `$uri`; `SafeRequestLog` drops the query).
+  - Streams are bound to the session they were opened with. Every multi-account operation that ends a browser's use of a session publishes `ControlSignal::InvalidateSession(session_id)` after commit (`account_sessions::publish_invalidations`): every switch (for the departing session, whether it stays valid as an ordinary member or is revoked as a privileged one), Remove, Sign out of all accounts on this browser, Regroup (the abandoned members), Logout Current, the flag-off dissolution at the next sign-in or sign-out, and a sign-in that replaces a member's session (re-authentication or `login_replaced`). The hub closes the matching streams at once, so no stream keeps delivering a departed or revoked account's events.
+  - A switch keeps the departing ordinary account's session valid, but its streams close. In another tab that still renders that account, the stream's error handler fetches `/api/v1/config/realtime` with the old `X-Account-Context`, gets `409 account_context_mismatch`, and the tab shows the transition overlay and reloads as the new account; the new document connects with the new `account_context`.
+
 ---
 
 ## 5. Frontend Architecture & UX Guarantees
@@ -157,6 +162,10 @@ This document captures the exhaustive codebase audit, business-action realtime m
   - When SSE is `live`, periodic timer polling is paused to eliminate duplicate network traffic.
   - When SSE drops (`reconnecting`), fallback polling engages automatically using ETag / `If-None-Match` (`304 Not Modified`).
   - When realtime is disabled globally or for that module, surfaces with `fallbackOnlyWhenRealtimeEnabled: true` cease background polling while preserving normal REST loads and manual refresh.
+
+- **Account switches (ADR-056)**:
+  - `buildEventStreamUrl()` adds `?account_context=` on every (re)connect from `lib/accountContext.ts`; before the first bootstrap the tab connects without it.
+  - When the tab learns that the browser now holds another account (a `409`, a broadcast, a focus refresh), the transition handler calls `eventStreamManager.suspend()` before showing the overlay, so nothing more is received as the previous account; the reload as the new account opens a fresh stream. "Switch back" in place calls `resume()`.
 
 ---
 
@@ -183,7 +192,7 @@ When placing Cloudflare in front of Nginx:
 - **Incident Mitigation**: Toggle `Enable Realtime Updates` OFF (or toggle an individual noisy module OFF) in Admin Settings. All connected SSE clients receive `config_changed` and close their connections immediately without redeploying or disabling REST APIs.
 - **Persistence**: Flag states live in PostgreSQL (`system_feature_flags`) and survive backend restarts. Every change writes an append-only row to `admin_audit_logs` (`policy.realtime_feature_flags_updated`).
 
-## 7. Community Contribution Topics (ADR-056)
+## 7. Community Contribution Topics (ADR-057)
 
 The hub lives inside each process. Ledger writes from task processes (event completion, `contributions_backfill`, `contributions_reconcile`) therefore can't publish to browsers, so the api process runs `ContributionNoticeWatcher` (`src/services/contributions/notice_watcher.rs`, started from `Hooks::after_routes`). Every `notice_watch_interval_seconds` (15 s in production, 3 s in development, 300 s in test) it reads `revision` and `public_revision` of `contribution_ledger_state`, which every ledger writer bumps in its own transaction. It runs no query while neither `realtime.community` nor `realtime.admin_dashboard` is effective, takes a baseline on its first effective tick (and again when the counters go down after a truncate), and logs one `warn` per streak of failed reads.
 

@@ -1,4 +1,4 @@
-//! `contribution_access` operator task (ADR-056, design 3.5, 4.8).
+//! `contribution_access` operator task (ADR-057, design 3.5, 4.8).
 
 use event_platform::app::App;
 use loco_rs::{app::AppContext, boot::run_task, task, testing::prelude::*};

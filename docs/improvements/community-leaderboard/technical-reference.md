@@ -1,6 +1,6 @@
 # Community Contribution System and Global Community Leaderboard: technical reference
 
-> **Status (2026-12-22):** implemented on `feat/community-leaderboard`, not merged or deployed. The business rules are in `business-spec.md` (next to this file), the decision in ADR-056 (`docs/SYSTEM_DESIGN.md` section 17), and the operator steps in `docs/runbooks/community-leaderboard-rollout.md`. This file describes the code as built.
+> **Status (2026-12-22):** implemented on `feat/community-leaderboard`, not merged or deployed. The business rules are in `business-spec.md` (next to this file), the decision in ADR-057 (`docs/SYSTEM_DESIGN.md` section 17), and the operator steps in `docs/runbooks/community-leaderboard-rollout.md`. This file describes the code as built.
 
 ## 1. Code map
 

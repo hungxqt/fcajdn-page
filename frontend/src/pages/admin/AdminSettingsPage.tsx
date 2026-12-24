@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AdminFeatureSwitchesSection } from "../../components/admin/AdminFeatureSwitchesSection";
 import { AdminRealtimeSettingsSection } from "../../components/admin/AdminRealtimeSettingsSection";
+import { AdminMultiAccountSettingsSection } from "../../components/admin/AdminMultiAccountSettingsSection";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import {
@@ -343,6 +344,8 @@ export function AdminSettingsPage() {
 
       <AdminFeatureSwitchesSection />
       <AdminRealtimeSettingsSection />
+
+      <AdminMultiAccountSettingsSection />
 
       {settings.recent_audits.length > 0 ? (
         <section className="ui-flex-col ui-gap-4">

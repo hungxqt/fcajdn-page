@@ -272,7 +272,7 @@ async fn build_snapshot_from_db<C: ConnectionTrait>(
     let mut latest_actor_pid: Option<Uuid> = None;
 
     for row in db_rows {
-        // Other runtime switches share the table (feature switches, ADR-056): they must not
+        // Other runtime switches share the table (feature switches, ADR-057): they must not
         // count as realtime changes.
         if row.key != GLOBAL_REALTIME_FLAG_KEY && RealtimeModule::from_key(&row.key).is_none() {
             continue;

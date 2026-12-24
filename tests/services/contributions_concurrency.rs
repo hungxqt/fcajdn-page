@@ -1,4 +1,4 @@
-//! Concurrency of the contribution hooks (ADR-056, design 2.4 AC 7, 4.6): two connections
+//! Concurrency of the contribution hooks (ADR-057, design 2.4 AC 7, 4.6): two connections
 //! completing the same event, syncing the same check-in or moderating the same question produce
 //! one award; a topic moderation racing an event deletion never deadlocks.
 

@@ -113,6 +113,21 @@ export function PrivacyPolicyPage() {
               <code className="font-mono">localStorage</code> or <code className="font-mono">sessionStorage</code>.
             </p>
             <p className="m-0 text-text-muted">
+              When you add another account on the same browser, we also set a group cookie,{' '}
+              <code className="font-mono">__Host-eh_session_group</code> (<code className="font-mono">HttpOnly</code>),
+              that holds a random token and no personal data. It points to the list of accounts signed in on that
+              browser, which we keep on our servers and delete when you choose &ldquo;Sign out of all accounts on this
+              browser&rdquo;. A sign-in security log records the sign-ins and sign-outs of every account, including
+              adding, switching and removing accounts on a browser. We keep it for 90 days and store the IP address only
+              as a keyed hash, never the address itself.
+            </p>
+            <p className="m-0 text-text-muted">
+              For check-in staff: attendee lists downloaded for offline check-in are deleted from the device when the
+              staff session ends. Check-ins recorded offline and not yet synced (the ticket code and scan time, no
+              attendee name) stay encrypted on that device and can be used only by the staff account that recorded them,
+              until they are synced, deleted by that account, or 24 hours after the event ends.
+            </p>
+            <p className="m-0 text-text-muted">
               When you arrive at an event link containing first-party campaign or referral query parameters (such as{' '}
               <code className="font-mono">?ref=</code> or <code className="font-mono">?utm_*</code>), we temporarily
               keep those sanitized campaign labels in <code className="font-mono">sessionStorage</code> and a compact

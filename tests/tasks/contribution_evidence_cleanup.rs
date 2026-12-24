@@ -1,4 +1,4 @@
-//! `contribution_evidence_cleanup` (ADR-056, FEAT-003; design 4.9; revised AC 50 of plan R3-2;
+//! `contribution_evidence_cleanup` (ADR-057, FEAT-003; design 4.9; revised AC 50 of plan R3-2;
 //! the claim-then-delete sweep of R3-5), through `ctx.storage`.
 
 use std::path::Path;

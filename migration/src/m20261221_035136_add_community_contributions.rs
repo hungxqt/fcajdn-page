@@ -1,12 +1,12 @@
-//! Community contribution ledger and leaderboard (ADR-056, design 4.2).
+//! Community contribution ledger and leaderboard (ADR-057, design 4.2).
 //!
 //! Adds the effective-dated scoring rules (seeded with SPEC Part C section 2), the insert-only
 //! ledger and its writer-lock/revision row, admin operations, backfill and reconcile runs, the
 //! repair queue, evidence, the leaderboard opt-in and per-admin capability grants. Redefines the
-//! `admin_audit_logs` action and action/target pair CHECKs with the full `m20262105_000001` lists
-//! plus the contribution actions and `policy.feature_switch_updated`, and the target type CHECK
+//! `admin_audit_logs` action and action/target pair CHECKs with the `m20261218_061301` lists
+//! (multi-account) plus the contribution actions and `policy.feature_switch_updated`, and the target type CHECK
 //! with the `m20261206_060300` list plus `contribution_member` and `contribution_rule`. `down` drops
-//! the new objects and restores those three CHECKs.
+//! the new objects and restores those three CHECKs to the `m20261218_061301` state.
 
 use sea_orm_migration::prelude::*;
 
@@ -340,6 +340,7 @@ ALTER TABLE admin_audit_logs
       'participation_restriction.lifted',
       'policy.email_ownership_updated',
       'policy.realtime_feature_flags_updated',
+      'policy.multi_account_updated',
       'event_series.created',
       'event_series.updated',
       'topic_request.moderated',
@@ -347,6 +348,7 @@ ALTER TABLE admin_audit_logs
       'qa.moderated',
       'venue_map.updated',
       'check_in.recorded',
+      'check_in.offline_discarded',
       'event_photo.uploaded',
       'event_photo.updated',
       'event_photo.reordered',
@@ -410,10 +412,10 @@ ALTER TABLE admin_audit_logs
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
     (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'event.prep_template_applied', 'event.prep_task_created', 'event.prep_task_updated', 'event.prep_task_deleted', 'event.prep_tasks_reordered', 'event.sponsors_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded', 'kiosk.config_updated', 'kiosk.session_locked', 'kiosk.session_unlocked', 'badge.roster_exported') AND target_type = 'event')
+    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'event.prep_template_applied', 'event.prep_task_created', 'event.prep_task_updated', 'event.prep_task_deleted', 'event.prep_tasks_reordered', 'event.sponsors_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded', 'check_in.offline_discarded', 'kiosk.config_updated', 'kiosk.session_locked', 'kiosk.session_unlocked', 'badge.roster_exported') AND target_type = 'event')
     OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.rejected', 'attendee.revoked', 'attendee.rsvp_auto_released') AND target_type = 'registration')
     OR (action IN ('speaker.rejected', 'speaker.revoked', 'slide.public_access_updated') AND target_type = 'speaker_submission')
-    OR (action IN ('policy.email_ownership_updated', 'policy.realtime_feature_flags_updated', 'policy.feature_switch_updated') AND target_type = 'policy')
+    OR (action IN ('policy.email_ownership_updated', 'policy.realtime_feature_flags_updated', 'policy.multi_account_updated', 'policy.feature_switch_updated') AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
     OR (action IN ('topic_request.moderated', 'topic_request.merged') AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')
@@ -505,6 +507,7 @@ ALTER TABLE admin_audit_logs
       'participation_restriction.lifted',
       'policy.email_ownership_updated',
       'policy.realtime_feature_flags_updated',
+      'policy.multi_account_updated',
       'event_series.created',
       'event_series.updated',
       'topic_request.moderated',
@@ -512,6 +515,7 @@ ALTER TABLE admin_audit_logs
       'qa.moderated',
       'venue_map.updated',
       'check_in.recorded',
+      'check_in.offline_discarded',
       'event_photo.uploaded',
       'event_photo.updated',
       'event_photo.reordered',
@@ -566,10 +570,10 @@ ALTER TABLE admin_audit_logs
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
     (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'event.prep_template_applied', 'event.prep_task_created', 'event.prep_task_updated', 'event.prep_task_deleted', 'event.prep_tasks_reordered', 'event.sponsors_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded', 'kiosk.config_updated', 'kiosk.session_locked', 'kiosk.session_unlocked', 'badge.roster_exported') AND target_type = 'event')
+    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized', 'event.staff_assigned', 'event.staff_revoked', 'event.rsvp_reconfirmation_policy_updated', 'event.prep_template_applied', 'event.prep_task_created', 'event.prep_task_updated', 'event.prep_task_deleted', 'event.prep_tasks_reordered', 'event.sponsors_updated', 'lab_checklist.updated', 'participation_restriction.lifted', 'qa.moderated', 'venue_map.updated', 'check_in.recorded', 'check_in.offline_discarded', 'kiosk.config_updated', 'kiosk.session_locked', 'kiosk.session_unlocked', 'badge.roster_exported') AND target_type = 'event')
     OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.rejected', 'attendee.revoked', 'attendee.rsvp_auto_released') AND target_type = 'registration')
     OR (action IN ('speaker.rejected', 'speaker.revoked', 'slide.public_access_updated') AND target_type = 'speaker_submission')
-    OR (action IN ('policy.email_ownership_updated', 'policy.realtime_feature_flags_updated') AND target_type = 'policy')
+    OR (action IN ('policy.email_ownership_updated', 'policy.realtime_feature_flags_updated', 'policy.multi_account_updated') AND target_type = 'policy')
     OR (action IN ('event_series.created', 'event_series.updated') AND target_type = 'event_series')
     OR (action IN ('topic_request.moderated', 'topic_request.merged') AND target_type = 'topic_request')
     OR (action IN ('event_photo.uploaded', 'event_photo.updated', 'event_photo.reordered', 'event_photo.retired', 'event_photo.album_updated', 'event_photo.takedown_resolved') AND target_type = 'event_photo')

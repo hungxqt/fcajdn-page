@@ -83,6 +83,7 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "qa.moderated", label: "Q&A moderated" },
   { value: "venue_map.updated", label: "Venue map updated" },
   { value: "check_in.recorded", label: "Check-in recorded" },
+  { value: "check_in.offline_discarded", label: "Offline check-ins discarded" },
   { value: "lucky_draw.prize_created", label: "Lucky draw prize created" },
   { value: "lucky_draw.prize_updated", label: "Lucky draw prize updated" },
   { value: "lucky_draw.prize_archived", label: "Lucky draw prize archived" },
@@ -96,6 +97,10 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   {
     value: "policy.realtime_feature_flags_updated",
     label: "Realtime feature flags updated",
+  },
+  {
+    value: "policy.multi_account_updated",
+    label: "Multi-account setting updated",
   },
   { value: "chatops.endpoint_created", label: "ChatOps webhook created" },
   { value: "chatops.endpoint_updated", label: "ChatOps webhook updated" },
@@ -151,6 +156,7 @@ function actionBadgeTone(
     case "speaker.revoked":
     case "event.staff_revoked":
     case "chatops.endpoint_deleted":
+    case "check_in.offline_discarded":
       return "destructive";
     case "event.published":
     case "user.verified_by_admin":
@@ -161,6 +167,7 @@ function actionBadgeTone(
     case "chatops.endpoint_created":
     case "chatops.test_sent":
     case "policy.realtime_feature_flags_updated":
+    case "policy.multi_account_updated":
       return "ink";
     default:
       return "neutral";
@@ -249,6 +256,14 @@ function formatMetadataEntries(metadata: Record<string, unknown>): MetadataEntry
       });
     } else if (key === "request_id") {
       entries.push({ label: "Request ID", value: String(val) });
+    } else if (key === "old_value" && typeof val === "boolean" && typeof metadata.new_value === "boolean") {
+      // A single policy switch (`policy.multi_account_updated`).
+      entries.push({
+        label: "Change",
+        value: `${val ? "On" : "Off"} → ${metadata.new_value ? "On" : "Off"}`,
+      });
+    } else if (key === "new_value" && typeof val === "boolean" && typeof metadata.old_value === "boolean") {
+      continue;
     } else if (key === "changes" && Array.isArray(val)) {
       for (const item of val) {
         if (!item || typeof item !== "object") continue;

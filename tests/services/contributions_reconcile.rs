@@ -1,4 +1,4 @@
-//! Contribution ledger core (ADR-056, FEAT-001): automatic awards from the hooked flows, reversal
+//! Contribution ledger core (ADR-057, FEAT-001): automatic awards from the hooked flows, reversal
 //! and re-award, skip reasons, reruns, hook failure markers, event deletion, the READ COMMITTED
 //! guard and test isolation (design 2.4 AC 1-9, 29, 36, 38).
 

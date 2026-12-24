@@ -7,13 +7,26 @@ use aws_lc_rs::{
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use event_platform::app::App;
-use loco_rs::testing::prelude::*;
-use sea_orm::ConnectionTrait;
+use event_platform::{
+    app::App,
+    models::_entities::{users, webauthn_challenges},
+};
+use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
+use uuid::Uuid;
 
-use crate::support::{create_user, guest_post, login, TestRequestSessionExt, TEST_PASSWORD};
+use crate::{
+    requests::multi_account::{
+        assert_error, assert_ok, audits, disable_multi_account, enable_multi_account,
+        member_of_user, seed_group, session_of, sets, Browser, SESSION,
+    },
+    support::{
+        create_admin, create_session_for_user, create_user, execute, guest_post, login,
+        TestRequestSessionExt, TEST_PASSWORD,
+    },
+};
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
@@ -438,6 +451,511 @@ async fn passkey_login_endpoints_enforce_csrf_and_bootstrap_attempt_correlation(
             .add_header("x-login-attempt-id", "passkey-attempt-mismatch-999")
             .await;
         assert_eq!(json_body(&boot_other.text())["attempt_matched"], false);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Multi-account Switch: passkey sign-in placed in the browser's account group
+// (ADR-multi-account 3.5.1, 3.7). Tests are named after the THREAT-MODEL cases they prove.
+// ---------------------------------------------------------------------------------------------
+
+const PASSKEY_OPTIONS: &str = "/api/v1/auth/passkeys/login/options";
+const PASSKEY_FINISH: &str = "/api/v1/auth/passkeys/login/finish";
+
+/// An ES256 passkey stored for a user; assertions are signed here, with or without the UV flag.
+pub(crate) struct TestPasskey {
+    keypair: EcdsaKeyPair,
+    cred_id: Vec<u8>,
+    user_handle: String,
+    sign_count: u32,
+}
+
+impl TestPasskey {
+    pub(crate) async fn insert(ctx: &AppContext, user: &users::Model, tag: &str) -> Self {
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).unwrap();
+        let keypair =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref()).unwrap();
+        let cred_id = format!("ma-passkey-{tag}").into_bytes();
+        let cose = encode_cose_es256(keypair.public_key().as_ref());
+        execute(
+            ctx,
+            "INSERT INTO user_passkeys \
+               (pid, user_id, credential_id, credential_id_b64url, public_key_cose, nickname) \
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, 'Test key')",
+            vec![
+                user.id.into(),
+                cred_id.clone().into(),
+                URL_SAFE_NO_PAD.encode(&cred_id).into(),
+                cose.into(),
+            ],
+        )
+        .await;
+        Self {
+            keypair,
+            cred_id,
+            user_handle: URL_SAFE_NO_PAD.encode(user.pid.as_bytes()),
+            sign_count: 0,
+        }
+    }
+
+    fn id(&self) -> String {
+        URL_SAFE_NO_PAD.encode(&self.cred_id)
+    }
+
+    /// A signed assertion for `challenge_b64` (`UP`, plus `UV` when `uv`).
+    fn assertion(&mut self, challenge_b64: &str, uv: bool) -> Value {
+        self.sign_count += 1;
+        let client_data = json!({
+            "type": "webauthn.get",
+            "challenge": challenge_b64,
+            "origin": "http://localhost:3000",
+            "crossOrigin": false
+        })
+        .to_string();
+        let mut auth_data = digest(&SHA256, b"localhost").as_ref().to_vec();
+        auth_data.push(if uv { 0x05 } else { 0x01 });
+        auth_data.extend_from_slice(&self.sign_count.to_be_bytes());
+        let mut signed = auth_data.clone();
+        signed.extend_from_slice(digest(&SHA256, client_data.as_bytes()).as_ref());
+        let sig = self.keypair.sign(&SystemRandom::new(), &signed).unwrap();
+        json!({
+            "id": self.id(),
+            "rawId": self.id(),
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": URL_SAFE_NO_PAD.encode(client_data.as_bytes()),
+                "authenticatorData": URL_SAFE_NO_PAD.encode(&auth_data),
+                "signature": URL_SAFE_NO_PAD.encode(sig.as_ref()),
+                "userHandle": self.user_handle
+            }
+        })
+    }
+}
+
+/// `(challenge_id, challenge)` of an options response.
+fn challenge_of(resp: &axum_test::TestResponse) -> (String, String) {
+    assert_eq!(resp.status_code(), 200, "{}", resp.text());
+    let body = json_body(&resp.text());
+    (
+        body["challenge_id"]
+            .as_str()
+            .expect("challenge_id")
+            .to_string(),
+        body["options"]["challenge"]
+            .as_str()
+            .expect("challenge")
+            .to_string(),
+    )
+}
+
+async fn passkey_finish(
+    browser: &mut Browser,
+    server: &TestServer,
+    challenge_id: &str,
+    credential: Value,
+    intent: Option<&str>,
+    reauth: Option<Uuid>,
+) -> axum_test::TestResponse {
+    let mut body = json!({ "challenge_id": challenge_id, "credential": credential });
+    if let Some(intent) = intent {
+        body["intent"] = json!(intent);
+    }
+    if let Some(reauth) = reauth {
+        body["reauth_account_id"] = json!(reauth);
+    }
+    browser.post(server, PASSKEY_FINISH, body).await
+}
+
+/// Discoverable options, then an assertion of `passkey` (with UV when `uv`).
+pub(crate) async fn passkey_sign_in(
+    browser: &mut Browser,
+    server: &TestServer,
+    passkey: &mut TestPasskey,
+    uv: bool,
+    intent: Option<&str>,
+    reauth: Option<Uuid>,
+) -> axum_test::TestResponse {
+    let opts = browser.post(server, PASSKEY_OPTIONS, json!({})).await;
+    let (challenge_id, challenge) = challenge_of(&opts);
+    let credential = passkey.assertion(&challenge, uv);
+    passkey_finish(browser, server, &challenge_id, credential, intent, reauth).await
+}
+
+/// MA-T1-05 (passkey): a plain passkey sign-in that presents a valid session revokes it as
+/// `login_replaced` and issues a different session.
+#[tokio::test]
+#[serial]
+async fn ma_t1_05_passkey_login_replaces_the_presented_session() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "ma-t1-05-pk@example.test", TEST_PASSWORD, true).await;
+        let mut key = TestPasskey::insert(&ctx, &user, "t1-05").await;
+        let other = create_user(&ctx, "ma-t1-05-pk-other@example.test", TEST_PASSWORD, true).await;
+        let presented = create_session_for_user(&ctx, &other).await;
+        let mut browser = Browser::with(Some(&presented.secret), None);
+        assert_ok(&passkey_sign_in(&mut browser, &request, &mut key, true, None, None).await);
+        let replaced = session_of(&ctx, &presented.secret).await;
+        assert_eq!(replaced.revoked_reason.as_deref(), Some("login_replaced"));
+        let fresh = browser.session.clone().expect("new session");
+        assert_ne!(fresh, presented.secret);
+        assert_eq!(session_of(&ctx, &fresh).await.user_id, user.id);
+    })
+    .await;
+}
+
+/// MA-T1-06 (passkey): Add Account and the re-authentication of that member by passkey each
+/// issue a session whose cookie differs from every presented value.
+#[tokio::test]
+#[serial]
+async fn ma_t1_06_passkey_add_and_reauth_issue_fresh_sessions() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t1-06-pk-a@example.test", TEST_PASSWORD, true).await;
+        let b = create_user(&ctx, "ma-t1-06-pk-b@example.test", TEST_PASSWORD, true).await;
+        let mut key = TestPasskey::insert(&ctx, &b, "t1-06").await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+
+        let presented = browser.cookie_header();
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut key,
+            false,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_ok(&resp);
+        let added = browser.session.clone().expect("session");
+        assert!(!presented.contains(&added), "{presented}");
+        let added_session = session_of(&ctx, &added).await;
+        assert_eq!(added_session.user_id, b.id);
+        let member = member_of_user(&ctx, &b).await.expect("member");
+        assert_eq!(member.session_id, Some(added_session.id));
+
+        let presented = browser.cookie_header();
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut key,
+            false,
+            Some("add_account"),
+            Some(member.pid),
+        )
+        .await;
+        assert_ok(&resp);
+        let renewed = browser.session.clone().expect("session");
+        assert!(!presented.contains(&renewed), "{presented}");
+        let renewed_session = session_of(&ctx, &renewed).await;
+        assert_ne!(renewed_session.pid, added_session.pid);
+        let again = member_of_user(&ctx, &b).await.expect("member");
+        assert_eq!(
+            (again.id, again.session_id),
+            (member.id, Some(renewed_session.id))
+        );
+    })
+    .await;
+}
+
+/// MA-T3-12 (passkey): re-authenticating member B with C's passkey answers 409
+/// `reauth_account_mismatch`; no session, B's member row unchanged, C not added.
+#[tokio::test]
+#[serial]
+async fn ma_t3_12_passkey_reauth_with_another_accounts_passkey_is_409() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t3-12-pk-a@example.test", TEST_PASSWORD, true).await;
+        let b = create_user(&ctx, "ma-t3-12-pk-b@example.test", TEST_PASSWORD, true).await;
+        let c = create_user(&ctx, "ma-t3-12-pk-c@example.test", TEST_PASSWORD, true).await;
+        let mut c_key = TestPasskey::insert(&ctx, &c, "t3-12").await;
+        let seeded = seed_group(&ctx, &[&a, &b]).await;
+        let b_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut c_key,
+            true,
+            Some("add_account"),
+            Some(b_id),
+        )
+        .await;
+        assert_error(&resp, 409, "reauth_account_mismatch");
+        assert!(!sets(&resp, SESSION));
+        assert_eq!(
+            member_of_user(&ctx, &b).await.expect("member").session_id,
+            Some(seeded.members[1].session.id)
+        );
+        assert!(member_of_user(&ctx, &c).await.is_none());
+        let rows = audits(&ctx, "account_add_denied").await;
+        assert_eq!(
+            rows.last().and_then(|r| r.reason.as_deref()),
+            Some("reauth_account_mismatch")
+        );
+        assert_eq!(rows.last().and_then(|r| r.target_user_id), Some(b.id));
+    })
+    .await;
+}
+
+/// MA-T5-12: adding a privileged member's account again by passkey without the UV flag answers
+/// 409 `account_reauth_required {reason: privileged, account_id}` and rolls the sign-in back; with
+/// UV it succeeds and the member is repointed (A4).
+#[tokio::test]
+#[serial]
+async fn ma_t5_12_passkey_add_into_a_privileged_member_needs_uv() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t5-12-a@example.test", TEST_PASSWORD, true).await;
+        let m = create_admin(&ctx, "ma-t5-12-admin@example.test").await;
+        let mut key = TestPasskey::insert(&ctx, &m, "t5-12").await;
+        let seeded = seed_group(&ctx, &[&a, &m]).await;
+        let m_id = seeded.members[1].member.pid;
+        let mut browser = seeded.browser(0);
+
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut key,
+            false,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_error(&resp, 409, "account_reauth_required");
+        let errors = &json_body(&resp.text())["errors"];
+        assert_eq!(errors["reason"], "privileged", "{errors}");
+        assert_eq!(errors["account_id"], m_id.to_string(), "{errors}");
+        assert!(!sets(&resp, SESSION));
+        assert_eq!(
+            member_of_user(&ctx, &m).await.expect("member").session_id,
+            Some(seeded.members[1].session.id)
+        );
+
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut key,
+            true,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_ok(&resp);
+        let active = session_of(&ctx, browser.session.as_deref().expect("session")).await;
+        assert_eq!(active.user_id, m.id);
+        assert_eq!(
+            member_of_user(&ctx, &m).await.expect("member").session_id,
+            Some(active.id)
+        );
+    })
+    .await;
+}
+
+/// MA-T10-05, MA-T15-06 (passkey part): a member locked out by failed passwords cannot be
+/// switched to (403 `{locked}`), but a passkey re-authentication still works (passkey sign-in
+/// does not check `locked_until`, existing policy).
+#[tokio::test]
+#[serial]
+async fn ma_t10_05_ma_t15_06_locked_member_reauthenticates_by_passkey() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t10-05-pk-a@example.test", TEST_PASSWORD, true).await;
+        let v = create_user(&ctx, "ma-t10-05-pk-v@example.test", TEST_PASSWORD, true).await;
+        let mut key = TestPasskey::insert(&ctx, &v, "t10-05").await;
+        let seeded = seed_group(&ctx, &[&a, &v]).await;
+        let v_id = seeded.members[1].member.pid;
+        execute(
+            &ctx,
+            "UPDATE users SET locked_until = now() + interval '15 minutes' WHERE id = $1",
+            vec![v.id.into()],
+        )
+        .await;
+        let mut browser = seeded.browser(0);
+        let resp = browser.switch_to(&request, v_id).await;
+        assert_error(&resp, 403, "account_reauth_required");
+        assert_eq!(json_body(&resp.text())["errors"]["reason"], "locked");
+
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut key,
+            false,
+            Some("add_account"),
+            Some(v_id),
+        )
+        .await;
+        assert_ok(&resp);
+        let active = session_of(&ctx, browser.session.as_deref().expect("session")).await;
+        assert_eq!(active.user_id, v.id);
+        assert_eq!(
+            member_of_user(&ctx, &v).await.expect("member").session_id,
+            Some(active.id)
+        );
+    })
+    .await;
+}
+
+/// MA-T10-07, MA-T11-09 (passkey): options for a privileged member bind the challenge to its
+/// user with UV required and list its passkeys; an assertion without UV is 400
+/// `invalid_webauthn_response` (one `account_add_denied` row); a discoverable challenge finished
+/// with `reauth_account_id` is 401 `webauthn_challenge_invalid`; neither creates a session. An
+/// ordinary member accepts a discoverable challenge.
+#[tokio::test]
+#[serial]
+async fn ma_t10_07_ma_t11_09_privileged_reauth_needs_a_bound_uv_challenge() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t10-07-a@example.test", TEST_PASSWORD, true).await;
+        let m = create_admin(&ctx, "ma-t10-07-admin@example.test").await;
+        let b = create_user(&ctx, "ma-t10-07-b@example.test", TEST_PASSWORD, true).await;
+        let mut m_key = TestPasskey::insert(&ctx, &m, "t10-07-m").await;
+        let mut b_key = TestPasskey::insert(&ctx, &b, "t10-07-b").await;
+        let seeded = seed_group(&ctx, &[&a, &m, &b]).await;
+        let m_id = seeded.members[1].member.pid;
+        let b_id = seeded.members[2].member.pid;
+        let mut browser = seeded.browser(0);
+
+        let opts = browser
+            .post(
+                &request,
+                PASSKEY_OPTIONS,
+                json!({ "reauth_account_id": m_id }),
+            )
+            .await;
+        let (challenge_id, challenge) = challenge_of(&opts);
+        let options = &json_body(&opts.text())["options"];
+        assert_eq!(options["userVerification"], "required", "{options}");
+        let allowed: Vec<&str> = options["allowCredentials"]
+            .as_array()
+            .expect("allowCredentials")
+            .iter()
+            .filter_map(|d| d["id"].as_str())
+            .collect();
+        assert_eq!(allowed, vec![m_key.id().as_str()]);
+        let row = webauthn_challenges::Entity::find()
+            .filter(
+                webauthn_challenges::Column::ChallengeId
+                    .eq(Uuid::parse_str(&challenge_id).unwrap()),
+            )
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .expect("challenge row");
+        assert_eq!(row.user_id, Some(m.id));
+        assert_eq!(row.user_verification, "required");
+        assert_eq!(row.kind, "authentication");
+
+        let credential = m_key.assertion(&challenge, false);
+        let resp = passkey_finish(
+            &mut browser,
+            &request,
+            &challenge_id,
+            credential,
+            Some("add_account"),
+            Some(m_id),
+        )
+        .await;
+        assert_error(&resp, 400, "invalid_webauthn_response");
+        assert!(!sets(&resp, SESSION));
+        let rows = audits(&ctx, "account_add_denied").await;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].reason.as_deref(), Some("invalid_webauthn_response"));
+        assert_eq!(rows[0].actor_user_id, Some(a.id));
+        assert_eq!(rows[0].target_user_id, None);
+
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut m_key,
+            true,
+            Some("add_account"),
+            Some(m_id),
+        )
+        .await;
+        assert_error(&resp, 401, "webauthn_challenge_invalid");
+        assert!(!sets(&resp, SESSION));
+        assert_eq!(
+            member_of_user(&ctx, &m).await.expect("member").session_id,
+            Some(seeded.members[1].session.id)
+        );
+
+        let resp = passkey_sign_in(
+            &mut browser,
+            &request,
+            &mut b_key,
+            false,
+            Some("add_account"),
+            Some(b_id),
+        )
+        .await;
+        assert_ok(&resp);
+        assert_eq!(
+            session_of(&ctx, browser.session.as_deref().expect("session"))
+                .await
+                .user_id,
+            b.id
+        );
+    })
+    .await;
+}
+
+/// MA-T14-01 (passkey): with the flag off, options with `reauth_account_id` and a finish with
+/// `intent = add_account` answer 403 `multi_account_disabled` before the assertion is checked:
+/// the challenge stays usable for a plain sign-in.
+#[tokio::test]
+#[serial]
+async fn ma_t14_01_flag_off_refuses_passkey_add_before_the_assertion() {
+    request::<App, _, _>(|request, ctx| async move {
+        disable_multi_account(&ctx).await;
+        let a = create_user(&ctx, "ma-t14-01-pk-a@example.test", TEST_PASSWORD, true).await;
+        let b = create_user(&ctx, "ma-t14-01-pk-b@example.test", TEST_PASSWORD, true).await;
+        let mut key = TestPasskey::insert(&ctx, &b, "t14-01").await;
+        let a_session = create_session_for_user(&ctx, &a).await;
+        let mut browser = Browser::with(Some(&a_session.secret), None);
+
+        let resp = browser
+            .post(
+                &request,
+                PASSKEY_OPTIONS,
+                json!({ "reauth_account_id": Uuid::new_v4() }),
+            )
+            .await;
+        assert_error(&resp, 403, "multi_account_disabled");
+
+        let opts = browser.post(&request, PASSKEY_OPTIONS, json!({})).await;
+        let (challenge_id, challenge) = challenge_of(&opts);
+        let credential = key.assertion(&challenge, true);
+        let resp = passkey_finish(
+            &mut browser,
+            &request,
+            &challenge_id,
+            credential,
+            Some("add_account"),
+            None,
+        )
+        .await;
+        assert_error(&resp, 403, "multi_account_disabled");
+        assert!(!sets(&resp, SESSION));
+
+        let credential = key.assertion(&challenge, true);
+        let resp = passkey_finish(
+            &mut browser,
+            &request,
+            &challenge_id,
+            credential,
+            None,
+            None,
+        )
+        .await;
+        assert_ok(&resp);
+        assert_eq!(
+            session_of(&ctx, browser.session.as_deref().expect("session"))
+                .await
+                .user_id,
+            b.id
+        );
     })
     .await;
 }

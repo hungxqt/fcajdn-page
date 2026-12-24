@@ -1,4 +1,4 @@
-//! Integration checks for `m20261221_035136_add_community_contributions` (ADR-056):
+//! Integration checks for `m20261221_035136_add_community_contributions` (ADR-057):
 //!
 //! 1. The nine tables exist with their CHECKs, the eight seed rules and the ledger state row.
 //! 2. The audit CHECKs accept the contribution actions with their target types and
@@ -109,6 +109,16 @@ async fn tc_contributions_schema_seed_audit_checks_and_round_trip() {
     )
     .await
     .expect("seed an admin");
+    // Rows written under develop's schema (Multi-account Switch, ADR-056) must survive the
+    // CHECK rewrite and its VALIDATE.
+    for (action, target) in [
+        ("policy.multi_account_updated", "policy"),
+        ("check_in.offline_discarded", "event"),
+    ] {
+        insert_audit(&db, action, target)
+            .await
+            .unwrap_or_else(|e| panic!("develop's {action}/{target} must be accepted: {e}"));
+    }
 
     Migrator::up(&db, Some(1))
         .await
@@ -226,6 +236,8 @@ async fn tc_contributions_schema_seed_audit_checks_and_round_trip() {
         ("contribution.rescored", "contribution_rule"),
         ("policy.feature_switch_updated", "policy"),
         ("policy.realtime_feature_flags_updated", "policy"),
+        ("policy.multi_account_updated", "policy"),
+        ("check_in.offline_discarded", "event"),
         ("event.deleted", "event"),
     ] {
         insert_audit(&db, action, target)
@@ -233,6 +245,8 @@ async fn tc_contributions_schema_seed_audit_checks_and_round_trip() {
             .unwrap_or_else(|e| panic!("{action}/{target} must be accepted: {e}"));
     }
     for (action, target) in [
+        ("policy.multi_account_updated", "event"),
+        ("check_in.offline_discarded", "policy"),
         ("contribution.recorded", "event"),
         ("contribution.bulk_awarded", "contribution_member"),
         ("contribution.rescored", "policy"),
@@ -258,10 +272,10 @@ async fn tc_contributions_schema_seed_audit_checks_and_round_trip() {
     assert_eq!(
         query_scalar_i64(
             &db,
-            "SELECT COUNT(*)::bigint FROM admin_audit_logs WHERE action IN ('policy.realtime_feature_flags_updated', 'event.deleted')"
+            "SELECT COUNT(*)::bigint FROM admin_audit_logs WHERE action IN ('policy.realtime_feature_flags_updated', 'event.deleted', 'policy.multi_account_updated', 'check_in.offline_discarded')"
         )
         .await,
-        2,
+        6,
         "down removes only the new actions"
     );
     Migrator::up(&db, Some(1))

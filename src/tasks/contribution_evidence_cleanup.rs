@@ -1,5 +1,5 @@
 //! Scheduled contribution evidence cleanup and daily `contribution-evidence/` inventory sweep
-//! (ADR-056; design 4.9; plan R3-2, R3-5).
+//! (ADR-057; design 4.9; plan R3-2, R3-5).
 
 use loco_rs::prelude::*;
 

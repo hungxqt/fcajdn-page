@@ -2,13 +2,16 @@
 //! endpoints (`RFC 9700`, `RFC 7636`, `OIDC Core 1.0`).
 
 use axum::{
-    extract::Query,
+    extract::{Extension, Query},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::IntoResponse,
     routing::{delete, get, post},
     Json as AxumJson,
 };
-use loco_rs::{controller::middleware::remote_ip::RemoteIP, prelude::*};
+use loco_rs::{
+    controller::middleware::{remote_ip::RemoteIP, request_id::LocoRequestId},
+    prelude::*,
+};
 use serde::Deserialize;
 use validator::Validate;
 
@@ -18,9 +21,12 @@ use crate::{
     extractors::{current_user::CurrentUser, valid_json::OptionalValidJson},
     models::oauth_transactions,
     services::{
+        account_sessions::{AuditContext, GroupCookieChange},
         cookies, csrf,
         http_rate_limit::{self, RateLimitScope},
-        identity, oidc, step_up, tokens,
+        identity,
+        moderation::extract_request_id,
+        oidc, step_up,
     },
     settings::AppSettings,
     views::auth::{LoginResponse, OAuthStartResponse},
@@ -35,6 +41,9 @@ pub struct StartGoogleOAuthParams {
     #[serde(default)]
     #[validate(length(max = 256))]
     pub redirect_after: Option<String>,
+    /// Member to re-authenticate; only with `intent = add_account` (ADR-multi-account 3.7).
+    #[serde(default)]
+    pub reauth_account_id: Option<Uuid>,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +93,7 @@ async fn start_google_auth(
     State(ctx): State<AppContext>,
     ip: RemoteIP,
     headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     OptionalValidJson(params): OptionalValidJson<StartGoogleOAuthParams>,
 ) -> Result<Response> {
     if let Some(resp) =
@@ -95,27 +105,51 @@ async fn start_google_auth(
     let operation = match params.intent.as_deref().map(str::trim) {
         None | Some("") | Some("login") => oauth_transactions::OP_LOGIN,
         Some("register") => oauth_transactions::OP_REGISTER,
+        Some("add_account") => oauth_transactions::OP_ADD_ACCOUNT,
         Some(_) => {
             return Err(AppError::validation(
                 "intent",
                 "invalid_oauth_intent",
-                "OAuth intent must be 'login' or 'register'.",
+                "OAuth intent must be 'login', 'register' or 'add_account'.",
             )
             .into());
         }
     };
+    if params.reauth_account_id.is_some() && operation != oauth_transactions::OP_ADD_ACCOUNT {
+        return Err(AppError::validation(
+            "reauth_account_id",
+            "invalid_auth_intent",
+            "reauth_account_id requires the add_account intent.",
+        )
+        .into());
+    }
     let attempt_hash = csrf::parse_login_attempt_hash(&headers);
-    let started = oidc::start_google_authorization(
-        &ctx,
-        operation,
-        params.redirect_after.as_deref(),
-        None,
-        None,
-        attempt_hash,
-        None,
-        None,
-    )
-    .await?;
+    let started = if operation == oauth_transactions::OP_ADD_ACCOUNT {
+        let audit =
+            AuditContext::from_request(&settings, &headers, ip, extract_request_id(maybe_req_id));
+        oidc::start_google_add_account(
+            &ctx,
+            &headers,
+            audit,
+            params.redirect_after.as_deref(),
+            attempt_hash,
+            params.reauth_account_id,
+        )
+        .await?
+    } else {
+        oidc::start_google_authorization(
+            &ctx,
+            operation,
+            params.redirect_after.as_deref(),
+            None,
+            None,
+            attempt_hash,
+            None,
+            None,
+            None,
+        )
+        .await?
+    };
 
     let bind_cookie = cookies::build_set_cookie(
         &started.cookie_name,
@@ -141,12 +175,13 @@ async fn start_google_auth(
 }
 
 /// `GET /api/v1/auth/oauth/google/callback`: complete authorization code exchange, verify ID token
-/// server-side, apply link/reclaim/login/step-up/MFA rules, and redirect back to SPA via `303`.
+/// server-side, apply link/reclaim/login/add/step-up/MFA rules, and redirect back to SPA via `303`.
 #[debug_handler]
 async fn google_callback(
     State(ctx): State<AppContext>,
     ip: RemoteIP,
     headers: HeaderMap,
+    maybe_req_id: Option<Extension<LocoRequestId>>,
     Query(query): Query<GoogleCallbackQuery>,
 ) -> Result<Response> {
     if let Some(resp) =
@@ -155,11 +190,8 @@ async fn google_callback(
         return Ok(resp);
     }
     let settings = AppSettings::get(&ctx)?;
-    let replaced_hash = cookies::read_cookie(&headers, &settings.auth_session.cookie_name)
-        .ok()
-        .flatten()
-        .filter(|v| !v.is_empty())
-        .map(|raw| tokens::hash(&raw));
+    let audit =
+        AuditContext::from_request(&settings, &headers, ip, extract_request_id(maybe_req_id));
     let device_label = identity::parse_device_label(
         headers
             .get(header::USER_AGENT)
@@ -186,10 +218,10 @@ async fn google_callback(
     let outcome = match oidc::handle_google_callback(
         &ctx,
         &headers,
+        audit,
         query.state.as_deref(),
         query.code.as_deref(),
         query.error.as_deref(),
-        replaced_hash.as_deref(),
         device_label.as_deref(),
     )
     .await
@@ -233,6 +265,15 @@ async fn google_callback(
                 session.expires_in,
             )?;
             res_headers.append(header::SET_COOKIE, session_cookie);
+            match &session.group_cookie {
+                GroupCookieChange::None => {}
+                GroupCookieChange::Set(token) => {
+                    cookies::attach_group_cookie(&mut response, &settings.auth_session, token)?;
+                }
+                GroupCookieChange::Clear(deleted) => {
+                    cookies::attach_group_clear(&mut response, &settings.auth_session, deleted)?;
+                }
+            }
             cookies::attach_clear_cookie_if_present(
                 &mut response,
                 &headers,
@@ -246,6 +287,7 @@ async fn google_callback(
             mfa_cookie_name: cookie_name,
             mfa_ttl_seconds,
             redirect_after,
+            add_account,
         } => {
             let mfa_cookie = cookies::build_set_cookie(
                 &cookie_name,
@@ -258,20 +300,26 @@ async fn google_callback(
             response
                 .headers_mut()
                 .append(header::SET_COOKIE, mfa_cookie);
-            cookies::attach_clear_cookie_if_present(
-                &mut response,
-                &headers,
-                &settings.auth_session.cookie_name,
-                &settings.auth_session,
-            )?;
-            cookies::attach_clear_cookie_if_present(
-                &mut response,
-                &headers,
-                step_up_cookie_name,
-                &settings.auth_session,
-            )?;
             let encoded_next = percent_encode_query_component(&redirect_after);
-            format!("{base_url}/login?mfa=pending&next={encoded_next}")
+            if add_account {
+                // Adding an account keeps this browser's active session and its step-up cookie;
+                // the second factor completes at `/accounts/add` (ADR-multi-account 3.7).
+                format!("{base_url}/accounts/add?mfa=pending&next={encoded_next}")
+            } else {
+                cookies::attach_clear_cookie_if_present(
+                    &mut response,
+                    &headers,
+                    &settings.auth_session.cookie_name,
+                    &settings.auth_session,
+                )?;
+                cookies::attach_clear_cookie_if_present(
+                    &mut response,
+                    &headers,
+                    step_up_cookie_name,
+                    &settings.auth_session,
+                )?;
+                format!("{base_url}/login?mfa=pending&next={encoded_next}")
+            }
         }
         oidc::OAuthCallbackOutcome::Linked { redirect_after } => redirect_after,
         oidc::OAuthCallbackOutcome::StepUpReady {

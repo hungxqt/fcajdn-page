@@ -1,3 +1,4 @@
+mod account_switch_concurrency;
 mod auth_timing;
 mod avatar_concurrency;
 mod check_in_concurrency;

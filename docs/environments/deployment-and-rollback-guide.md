@@ -8,6 +8,8 @@ Cả Dev (`deploy-dev.yml`) và Production (`deploy.yml`) đều sử dụng [re
 2. **Per-Environment Lock (`flock`)**: trước khi `docker pull` cho tới khi hoàn tất cleanup image, `run-deploy.sh` giữ khóa độc quyền trong thư mục riêng của từng môi trường tại `${DEPLOY_DIR}/.deploy-state/.deploy.lock` (`umask 077`, mode `0600`, timeout mặc định `900s`). Hai môi trường chạy trên daemon tách biệt (rootless `devci` vs rootful `hungqt`) và không dùng lock chung trong `/tmp`.
 3. **Dọn Image an toàn theo Namespace**: khi dọn dẹp image cũ, script chỉ thao tác trong namespace tag của chính môi trường (`dev-*` cho Dev, `<sha12>` cho Production), luôn bảo vệ `:latest`, toàn bộ container đang tồn tại trong Docker context hiện tại, và tối thiểu 3 bản gần nhất trong state hiện tại (`KEEP_IMAGES >= 3`, `image_ref`, `previous_image_ref`, `retained_images`).
 
+4. **Checklist trước khi release: khung giờ check-in**: chỉ deploy (và rollback) ngoài khung giờ check-in của mọi sự kiện, tức từ lúc mở check-in (2 giờ trước `starts_at`) đến hạn đồng bộ offline (24 giờ sau `ends_at`). Bản cập nhật có thể chuyển dữ liệu offline cũ sang kho mới và tải lại danh sách người tham dự; làm việc đó ngay tại địa điểm trước khi mất mạng sẽ khiến bàn check-in mất khả năng xác minh offline cho đến khi tải lại. Nếu không tránh được, yêu cầu nhân viên check-in đồng bộ (Sync) trên mọi thiết bị trước khi tải lại trang (ADR-056, `docs/runbooks/ticket-check-in.md` mục 5.2).
+
 ---
 
 ## 2. Quy trình Rollback
@@ -50,11 +52,27 @@ Thực hiện độc lập hoàn toàn giữa Dev và Production qua GitHub Acti
 
 Dùng khi giao diện Ink gặp lỗi hiển thị trên Production. Không có migration và không đụng dữ liệu người dùng.
 
-1. Đăng nhập bằng tài khoản admin, mở `/admin/settings` (mục Feature switches) và tắt công tắc "Ink theme" (ADR-056). Thay đổi có hiệu lực ở request kế tiếp, không cần sửa `deploy/.env.prod` hay khởi động lại; `INK_THEME_ENABLED` chỉ là giá trị khởi tạo khi dòng công tắc chưa tồn tại.
+1. Đăng nhập bằng tài khoản admin, mở `/admin/settings` (mục Feature switches) và tắt công tắc "Ink theme" (ADR-057). Thay đổi có hiệu lực ở request kế tiếp, không cần sửa `deploy/.env.prod` hay khởi động lại; `INK_THEME_ENABLED` chỉ là giá trị khởi tạo khi dòng công tắc chưa tồn tại.
 2. Thay đổi được ghi vào nhật ký audit (`policy.feature_switch_updated`).
 3. Kiểm tra: `curl -s https://dn.awsfcaj.tech/theme-init.js | grep "@server-flag"` phải in `var inkTheme = 'disabled';`.
 4. Mỗi trình duyệt chuyển về Light ở lần tải trang đầy đủ kế tiếp (tab đang mở giữ giao diện cũ cho tới khi reload). Mọi nút chọn theme bị ẩn; lựa chọn `fcaj:theme` trong `localStorage` được giữ nguyên.
 5. Bật lại: bật công tắc "Ink theme" trên `/admin/settings`, rồi lặp lại bước 3 (kỳ vọng `'enabled'`). Người dùng đã chọn Ink sẽ thấy lại Ink.
+
+### 2.4. Multi-account Switch (`multi_account_enabled`): bật, kill switch và rollback
+
+Migration `m20261218_061301_add_account_session_groups` chỉ thêm (3 bảng mới, nới CHECK, cột `event_check_ins.synced_at`, dòng cờ `multi_account_enabled = false`), nên rollback image được phép với cảnh báo "schema forward-only".
+
+1. **Bật**: deploy với cờ tắt. Ít nhất một ngày sau (để bundle cũ đã được tải lại), Admin bật ở **Admin → Settings → Multiple accounts per browser** (`PATCH /api/v1/admin/settings/multi-account`, ghi audit `policy.multi_account_updated`). Theo dõi `event_platform_auth_account_context_mismatch_total` sau deploy và `event_platform_auth_account_ops_total` theo `outcome`/`reason` sau khi bật.
+2. **Kill switch (không cần rollback image)**: tắt cùng công tắc đó. Có hiệu lực ngay vì mọi thao tác đọc dòng cờ trong transaction. Không đăng xuất hàng loạt: tài khoản đang dùng vẫn làm việc; nhóm tài khoản của mỗi trình duyệt bị đóng băng và được giải thể ở lần đăng nhập hoặc đăng xuất kế tiếp của trình duyệt đó. Check-in offline chưa đồng bộ không bị ảnh hưởng.
+3. **Rollback image** (theo 2.1): mọi người vẫn đăng nhập bằng tài khoản đang hoạt động; cookie nhóm bị bỏ qua; các tài khoản khác trong nhóm không còn truy cập được từ trình duyệt đó nhưng phiên của chúng vẫn hợp lệ đến khi hết hạn (tối đa 24 giờ không hoạt động, 7 ngày tuyệt đối) và hiện trong Active sessions của chủ tài khoản. Check-in offline chưa đồng bộ nằm trong kho `eventhub-offline-check-in-v2` mà bản cũ không đọc; chúng được đồng bộ sau khi roll-forward nếu còn trong hạn (24 giờ sau sự kiện). Vì vậy không rollback trong khung giờ check-in; nếu buộc phải làm, cho nhân viên đồng bộ trước.
+4. **Bước tùy chọn của operator sau rollback** (chỉ khi phải hủy ngay mọi phiên thuộc nhóm; lệnh này cũng đăng xuất tài khoản đang hoạt động của mỗi trình duyệt có nhiều tài khoản, không thuộc kế hoạch mặc định):
+   ```sql
+   UPDATE user_sessions SET revoked_at = now(), revoked_reason = 'multi_account_rollback'
+    WHERE revoked_at IS NULL
+      AND id IN (SELECT session_id FROM account_session_group_members WHERE session_id IS NOT NULL);
+   ```
+5. **Roll-forward lại**: các thành viên có phiên bị bản cũ thu hồi hiện "Sign in again"; phiên đang hoạt động do bản cũ tạo xuất hiện với `"id": null` và được nhận vào nhóm ở thao tác nhóm kế tiếp.
+6. Chỉ restore từ bản dump trước migration (2.2) khi chính migration làm hỏng dữ liệu (không dự kiến với DDL chỉ thêm).
 
 ---
 

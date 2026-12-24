@@ -13,7 +13,7 @@ import {
 } from './helpers';
 
 /**
- * Admin contribution tools (ADR-056, design 4.7 and 4.13): a capability holder records an
+ * Admin contribution tools (ADR-057, design 4.7 and 4.13): a capability holder records an
  * adjustment through step-up, runs a bulk award with its preview, and reverses a row, which the
  * owner sees struck through and the public doesn't see.
  */

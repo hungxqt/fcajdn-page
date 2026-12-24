@@ -1,4 +1,5 @@
-import { ApiError, notifyUnauthorized } from './api';
+import { AccountContextBlockedError } from './requestIdentity';
+import { ApiError, fetchWithAccountContext, notifyUnauthorized } from './api';
 import type { ErrorDetailBody } from '../types/api';
 
 async function parseErrorDetail(res: Response): Promise<ErrorDetailBody | null> {
@@ -33,14 +34,13 @@ async function downloadIcsFromUrl(
 
   let res: Response;
   try {
-    res = await fetch(url, {
-      method: 'GET',
-      credentials: 'include',
-      headers,
-      signal,
-    });
+    // Sends the tab's identity (`X-Account-Context`) like every other API call site.
+    res = await fetchWithAccountContext(url, { credentials: 'include', headers }, signal);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    if (err instanceof AccountContextBlockedError) {
       throw err;
     }
     throw new ApiError({

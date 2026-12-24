@@ -428,10 +428,13 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(screen.getByText('Published')).toBeInTheDocument();
 
     const actions = within(screen.getByLabelText('Filter by action')).getAllByRole('option');
-    // 38 actions plus "All actions"; ADR-056 adds policy.feature_switch_updated for every admin.
-    expect(actions).toHaveLength(39);
+    // 39 base actions (including the multi-account pair) plus "All actions"; ADR-057 adds
+    // policy.feature_switch_updated for every admin.
+    expect(actions).toHaveLength(41);
     expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.recorded', textContent: 'Check-in recorded' }));
+    expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.offline_discarded', textContent: 'Offline check-ins discarded' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'policy.realtime_feature_flags_updated', textContent: 'Realtime feature flags updated' }));
+    expect(actions).toContainEqual(expect.objectContaining({ value: 'policy.multi_account_updated', textContent: 'Multi-account setting updated' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'topic_request.moderated', textContent: 'Topic request moderated' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'topic_request.merged', textContent: 'Topic request merged' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'lucky_draw.executed', textContent: 'Lucky draw executed' }));
@@ -640,5 +643,34 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     fireEvent.click(within(bottom).getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(top.parentElement).toHaveFocus());
     await waitFor(() => expect(requested.at(-1)).toContain('page=2'));
+  });
+
+  it('labels the multi-account setting change and discarded offline check-ins', async () => {
+    const logs: AdminAuditLogView[] = [
+      makeAuditLog({
+        id: 'multi-account-audit',
+        action: 'policy.multi_account_updated',
+        target: { type: 'policy', id: '00000000-0000-0000-0000-000000000003', display_name: 'Multi-account policy', exists: true },
+        metadata: { old_value: false, new_value: true },
+      }),
+      makeAuditLog({
+        id: 'offline-discard-audit',
+        action: 'check_in.offline_discarded',
+        target: { type: 'event', id: '33333333-3333-4333-8333-333333333333', display_name: 'Rust Meetup', exists: true },
+        metadata: { count: 3 },
+      }),
+    ];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ data: logs, meta: { page: 1, page_size: 25, total_pages: 1, total_items: 2 } }),
+    );
+    render(<MemoryRouter><AdminAuditLogsPage /></MemoryRouter>);
+
+    expect((await screen.findAllByText('Multi-account setting updated')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Offline check-ins discarded').length).toBeGreaterThanOrEqual(1);
+    const policyRow = screen.getByText('Change').closest('details');
+    expect(policyRow).not.toBeNull();
+    fireEvent.click(within(policyRow!).getByText('Details'));
+    expect(within(policyRow!).getByText('Off → On')).toBeInTheDocument();
+    expect(within(policyRow!).queryByText('new_value')).toBeNull();
   });
 });

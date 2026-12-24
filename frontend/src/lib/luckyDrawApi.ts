@@ -1,10 +1,6 @@
-import { apiFetch, syncEventCheckIns } from './api';
-import {
-  applyOfflineSyncOutcome,
-  getOfflinePackSummary,
-  loadOfflineOutbox,
-  type OfflinePackSummary,
-} from './offlineCheckInStore';
+import { apiFetch } from './api';
+import { getOfflinePackSummary, type OfflinePackSummary } from './offlineCheckInStore';
+import { syncOwnPendingCheckIns } from './offlineSync';
 import type { StatusTone } from './statusTone';
 import type {
   ForfeitAndRedrawResultView,
@@ -180,28 +176,20 @@ export function formatLuckyDrawTime(iso: string | null | undefined): string {
   });
 }
 
+/**
+ * The lucky-draw pages' "Sync N offline check-ins": the active owner's own records of this event,
+ * through the owner-scoped sync (ADR-multi-account 3.10.5). Rejects with the request's error.
+ */
 export async function syncLocalOfflineCheckIns(
   eventId: string,
 ): Promise<{ syncedCount: number; summary: OfflinePackSummary | null }> {
-  let outbox = await loadOfflineOutbox(eventId);
-  let totalSynced = 0;
-  while (outbox.length > 0) {
-    const prevLen = outbox.length;
-    const batch = outbox.slice(0, 500);
-    const report = await syncEventCheckIns(eventId, {
-      entries: batch.map((entry) => ({
-        ticket_id: entry.ticket_id,
-        method: entry.method,
-        scanned_at: entry.scanned_at,
-      })),
-    });
-    await applyOfflineSyncOutcome(eventId, batch.length, report);
-    totalSynced += batch.length;
-    outbox = await loadOfflineOutbox(eventId);
-    if (outbox.length >= prevLen) break;
+  const run = await syncOwnPendingCheckIns({ eventId });
+  const result = run.events.find((event) => event.eventId === eventId);
+  if (result?.error && result.error.kind !== 'offline') {
+    throw result.error.cause ?? new Error(result.error.message);
   }
   const summary = await getOfflinePackSummary(eventId);
-  return { syncedCount: totalSynced, summary };
+  return { syncedCount: result?.answered ?? 0, summary };
 }
 
 export function generateDrawRequestId(): string {

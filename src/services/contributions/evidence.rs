@@ -1,4 +1,4 @@
-//! Evidence files of contribution operations (ADR-056; design 4.7 "Upload", 4.9, 5.2, 5.3;
+//! Evidence files of contribution operations (ADR-057; design 4.7 "Upload", 4.9, 5.2, 5.3;
 //! plan R3-2 and R3-5).
 //!
 //! - **Upload** (`POST /api/v1/admin/contributions/evidence`, capability `manage`, no step-up):

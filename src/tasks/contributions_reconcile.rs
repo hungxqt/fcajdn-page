@@ -1,4 +1,4 @@
-//! `contributions_reconcile` (ADR-056; design 4.9; FR-PTS-32): the consistency task.
+//! `contributions_reconcile` (ADR-057; design 4.9; FR-PTS-32): the consistency task.
 //!
 //! Order of work: (1) the repair queue, (2) the orphan sweep, (3) the window of recent (or all)
 //! events and topics, (4) the ledger invariants. Report mode reads every batch in one

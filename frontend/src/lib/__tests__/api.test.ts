@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, ApiError, setUnauthorizedHandler, uploadEventBanner } from '../api';
+import { apiFetch, ApiError, uploadEventBanner } from '../api';
 import { clearCsrfToken, getCachedCsrfToken, setCsrfToken } from '../csrf';
 import { classifyAuthFailure, extractFieldErrors, getFriendlyErrorMessage, getRateLimitRetrySeconds } from '../errors';
+import { setTransitionHandler } from '../requestIdentity';
 import { purgeLegacyAuthStorage } from '../storage';
 
 describe('apiFetch HttpOnly cookie, CSRF & resilient transport handling', () => {
   beforeEach(() => {
     clearCsrfToken();
     purgeLegacyAuthStorage();
-    setUnauthorizedHandler(null);
+    setTransitionHandler(null);
   });
 
   afterEach(() => {
@@ -304,10 +305,12 @@ describe('apiFetch HttpOnly cookie, CSRF & resilient transport handling', () => 
     ).toBe('timeout');
   });
 
-  it('clears CSRF state and triggers unauthorized handler on 401 for non-login requests', async () => {
+  it('clears only the CSRF cache and requests an account transition on 401 for non-login requests', async () => {
     setCsrfToken('a.csrf-token');
-    const onUnauth = vi.fn();
-    setUnauthorizedHandler(onUnauth);
+    // Superseded behavior (PLAN.md D11): the 401 no longer clears local state itself; the
+    // transition handler's bootstrap decides what happened (ADR-multi-account 3.9.2).
+    const onTransition = vi.fn(async () => 'in_place' as const);
+    setTransitionHandler(onTransition);
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
@@ -317,7 +320,9 @@ describe('apiFetch HttpOnly cookie, CSRF & resilient transport handling', () => 
     );
 
     await expect(apiFetch('/api/v1/me')).rejects.toBeInstanceOf(ApiError);
-    expect(onUnauth).toHaveBeenCalledTimes(1);
+    expect(onTransition).toHaveBeenCalledTimes(1);
+    expect(onTransition).toHaveBeenCalledWith('unauthorized');
+    expect(getCachedCsrfToken()).toBeNull();
     expect(window.sessionStorage.getItem('eventhub_access_token')).toBeNull();
   });
 });

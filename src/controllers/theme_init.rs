@@ -3,7 +3,7 @@
 //! `frontend/index.html` loads it as a classic same-origin script before first paint, so it
 //! satisfies `script-src 'self'` without an inline script. The body is
 //! `frontend/src/theme/theme-init.js` with its single flag line rewritten from the admin runtime
-//! switch `ink_theme_enabled` (`services::feature_switches`, ADR-056 decision 13). The config value
+//! switch `ink_theme_enabled` (`services::feature_switches`, ADR-057 decision 13). The config value
 //! `settings.theme.ink_theme_enabled` (env `INK_THEME_ENABLED`) is only the initial value of the
 //! admin switch.
 

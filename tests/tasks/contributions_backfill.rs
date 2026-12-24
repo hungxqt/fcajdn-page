@@ -1,4 +1,4 @@
-//! `contributions_backfill` (ADR-056, FEAT-004; design 4.9; AC 16, 31, 49 on fixtures): a dry run
+//! `contributions_backfill` (ADR-057, FEAT-004; design 4.9; AC 16, 31, 49 on fixtures): a dry run
 //! writes only stats, an apply run writes the rows, `max_batches` and failures resume from the
 //! cursor, a rerun writes nothing, a stale run is taken over, source tables stay unchanged.
 

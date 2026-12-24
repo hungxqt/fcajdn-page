@@ -1,6 +1,6 @@
 # Runbook: Community Leaderboard Rollout
 
-Turns on the public community leaderboard (ADR-056) on an environment that already runs a release with the contribution system. The ledger, the hooks and the admin tools work from the moment the release is deployed; only the public pages wait for this runbook. Business rules: `docs/improvements/community-leaderboard/business-spec.md`. Technical detail: `docs/improvements/community-leaderboard/technical-reference.md`.
+Turns on the public community leaderboard (ADR-057) on an environment that already runs a release with the contribution system. The ledger, the hooks and the admin tools work from the moment the release is deployed; only the public pages wait for this runbook. Business rules: `docs/improvements/community-leaderboard/business-spec.md`. Technical detail: `docs/improvements/community-leaderboard/technical-reference.md`.
 
 In production the "Community leaderboard" switch starts **off** (`COMMUNITY_LEADERBOARD_ENABLED` defaults to `false` in `config/production.yaml` and `deploy/docker-compose.prod.yml`). The variable only sets the switch's first value; after the first boot the row in `system_feature_flags` decides, and the switch on `/admin/settings` changes it. The "Ink theme" switch on the same page is not part of this rollout.
 

@@ -3,8 +3,10 @@
  * in `sessionStorage` while the applicant leaves to complete the profile, and cleared once the
  * application is submitted. Only this tab sees it; nothing is sent anywhere.
  *
- * The key holds the user id, so another account signed in on the same tab never reads it, and
- * every draft is removed when the session ends (`clearAllRegistrationDrafts`, called by AuthContext).
+ * The key holds the user id, so another account on the same tab never reads it, and a switch
+ * back to the owner finds it again (ADR-multi-account 3.9.6). Drafts of users who are no longer
+ * signed in on this browser are removed by `pruneRegistrationDrafts` after each bootstrap, and a
+ * sign-out removes the signed-out user's drafts (`clearRegistrationDraftsForUser`).
  */
 export type RegistrationAnswerDraft = string | string[] | boolean;
 
@@ -31,11 +33,15 @@ function draftKeys(): string[] {
   return keys;
 }
 
-/** Remove drafts that belong to someone else or have no owner (the pre-owner key format). */
-function dropForeignDrafts(userId: string): void {
-  const ownPrefix = `${KEY_PREFIX}${encodeURIComponent(userId)}:`;
-  for (const key of draftKeys()) {
-    if (!key.startsWith(ownPrefix)) window.sessionStorage.removeItem(key);
+/** The owner encoded in a draft key, or `null` for the pre-owner format `<prefix><eventId>`. */
+function draftOwner(key: string): string | null {
+  const rest = key.slice(KEY_PREFIX.length);
+  const separator = rest.indexOf(':');
+  if (separator < 0) return null;
+  try {
+    return decodeURIComponent(rest.slice(0, separator));
+  } catch {
+    return null;
   }
 }
 
@@ -50,7 +56,6 @@ function isAnswer(value: unknown): value is RegistrationAnswerDraft {
 export function loadRegistrationDraft(userId: string, eventId: string): RegistrationDraft | null {
   if (!userId || !eventId) return null;
   try {
-    dropForeignDrafts(userId);
     const raw = window.sessionStorage.getItem(storageKey(userId, eventId));
     if (!raw || raw.length > MAX_DRAFT_CHARS) return null;
     const parsed: unknown = JSON.parse(raw);
@@ -105,7 +110,35 @@ export function clearRegistrationDraft(userId: string, eventId: string): void {
   }
 }
 
-/** Remove every registration draft of every account (sign-out or a session for another user). */
+/**
+ * Keeps only the drafts of users still signed in on this browser; drafts without an owner
+ * (the pre-owner key format) are removed too.
+ */
+export function pruneRegistrationDrafts(signedInUserIds: string[]): void {
+  const keep = new Set(signedInUserIds);
+  try {
+    for (const key of draftKeys()) {
+      const owner = draftOwner(key);
+      if (owner === null || !keep.has(owner)) window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+/** Removes every draft of one user (that user signed out of this browser). */
+export function clearRegistrationDraftsForUser(userId: string): void {
+  if (!userId) return;
+  try {
+    for (const key of draftKeys()) {
+      if (draftOwner(key) === userId) window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+/** Remove every registration draft of every account. */
 export function clearAllRegistrationDrafts(): void {
   try {
     for (const key of draftKeys()) window.sessionStorage.removeItem(key);

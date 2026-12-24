@@ -161,6 +161,8 @@ pub struct CheckInHistoryItemView {
     #[ts(type = "'qr' | 'manual' | 'manual_search'")]
     pub method: &'static str,
     pub checked_in_by: CheckInActorView,
+    /// Server time of the offline sync that recorded this row; `null` for online admissions.
+    pub synced_at: Option<String>,
 }
 
 impl CheckInHistoryItemView {
@@ -182,6 +184,7 @@ impl CheckInHistoryItemView {
                 id: row.checked_in_by_pid,
                 name: row.checked_in_by_name,
             },
+            synced_at: row.check_in.synced_at.map(rfc3339),
         }
     }
 }

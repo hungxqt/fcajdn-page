@@ -3,7 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::users::UserView;
+use super::{accounts::MultiAccountBootstrapView, users::UserView};
 use crate::services::{
     identity::{LoginOutcome, LoginResult},
     totp_mfa::{TotpEnableResult, TotpSetupDetails},
@@ -174,6 +174,13 @@ pub struct AuthBootstrapResponse {
     pub mfa_pending: Option<bool>,
     #[serde(default)]
     pub kiosk_locked_event_id: Option<uuid::Uuid>,
+    /// Multi-account Switch state of this browser (ADR-multi-account 3.7).
+    #[serde(default)]
+    pub multi_account: MultiAccountBootstrapView,
+    /// Seconds until the session's `expires_at` (authenticated responses only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub session_expires_in: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]

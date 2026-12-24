@@ -1,4 +1,4 @@
-//! Public contribution endpoints (ADR-056, FEAT-004; design 4.10, 5.2; AC 20-23 backend half,
+//! Public contribution endpoints (ADR-057, FEAT-004; design 4.10, 5.2; AC 20-23 backend half,
 //! 34, plan R3-9, R3-11): `GET /api/v1/community/contributions/config`,
 //! `GET /api/v1/community/leaderboard`, `GET /api/v1/members/{id}/contributions` and
 //! `GET /api/v1/members/{id}/contributions/history`.

@@ -17,7 +17,7 @@ export interface MemberAvatarProps {
   name: string;
   avatarUrl?: string | null;
   size?: MemberAvatarSize;
-  /** All-time rank 1-3 adds the 2 px honor ring (ADR-056). Other values add nothing. */
+  /** All-time rank 1-3 adds the 2 px honor ring (ADR-057). Other values add nothing. */
   honorRank?: number | null;
 }
 

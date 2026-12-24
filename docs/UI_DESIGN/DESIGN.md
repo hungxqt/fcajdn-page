@@ -50,7 +50,7 @@ colors:
     format-hybrid-surface: "#f0fdfa"
     text-past: "#737373"
   honor:
-    # Leaderboard ranks 1-3 only: avatar ring, rank numeral, honor mark (owner request, ADR-056); never decorative.
+    # Leaderboard ranks 1-3 only: avatar ring, rank numeral, honor mark (owner request, ADR-057); never decorative.
     gold: "#8A6300"
     silver: "#5F6670"
     bronze: "#8F4F1F"
@@ -175,7 +175,7 @@ Source oklch values are converted to hex (checked with `ui color convert`). Use 
 | `status.error-ring` | `#fb2c36` | oklch(0.637 0.237 25.331) | Error ring/border, icons. Never as small text |
 | `status.error-text` | `#c10007` | extension | Error text (6.4:1 on white) |
 | `status.error-surface` | `#fef2f2` | extension | Error banner fill |
-| `honor.gold` / `honor.silver` / `honor.bronze` | `#8A6300` / `#5F6670` / `#8F4F1F` | extension (ADR-056) | Community leaderboard ranks 1 / 2 / 3 only: avatar ring, rank numeral, honor mark. See "Community leaderboard exception" |
+| `honor.gold` / `honor.silver` / `honor.bronze` | `#8A6300` / `#5F6670` / `#8F4F1F` | extension (ADR-057) | Community leaderboard ranks 1 / 2 / 3 only: avatar ring, rank numeral, honor mark. See "Community leaderboard exception" |
 
 The capture named the grays "text.primary/secondary/tertiary" in an order that does not match their meaning (its "primary" is the lightest gray). Do not carry those names forward; use the table above.
 
@@ -188,7 +188,7 @@ Contrast rules (WCAG 2.2 AA, measured):
 
 Two themes share every component, token name and layout. Light is the palette above. Ink is a dark theme with its own surfaces, not an inversion: an ink-colored canvas, light text, a three-step surface hierarchy and subtle borders. The brand stays monochrome in both.
 
-**Modes.** `System` (default) follows `prefers-color-scheme` live; `Light`; `Ink`. The choice is saved in this browser only (`localStorage` key `fcaj:theme`, values `system|light|ink`) and synced to other tabs. It is never sent to the server. The "Ink theme" switch on `/admin/settings` (runtime switch `ink_theme_enabled`, any admin, audited; ADR-056) turns Ink and every theme control off; the page then renders Light on its next full load and the stored choice is kept. `INK_THEME_ENABLED` (default on, `settings.theme.ink_theme_enabled`) is only the switch's initial value.
+**Modes.** `System` (default) follows `prefers-color-scheme` live; `Light`; `Ink`. The choice is saved in this browser only (`localStorage` key `fcaj:theme`, values `system|light|ink`) and synced to other tabs. It is never sent to the server. The "Ink theme" switch on `/admin/settings` (runtime switch `ink_theme_enabled`, any admin, audited; ADR-057) turns Ink and every theme control off; the page then renders Light on its next full load and the stored choice is kept. `INK_THEME_ENABLED` (default on, `settings.theme.ink_theme_enabled`) is only the switch's initial value.
 
 **How it is applied.** `GET /theme-init.js`, a same-origin classic script in `<head>`, sets `<html data-theme="light|ink">`, `data-ink-theme="enabled|disabled"`, `<meta name="color-scheme">` and `<meta name="theme-color">` (`#ffffff` / `#111315`) before the first paint, so there is no flash of the wrong theme. Each theme sets `color-scheme`, so scrollbars, form controls and date pickers match. Ink overrides the Layer 1 variables on `:root[data-theme='ink']`; every Tailwind utility reads them, so components never branch on the theme. `light-dark()` is not used: the build target (Chrome 107, Safari 16, Firefox 104) predates it.
 
@@ -243,7 +243,7 @@ Theme-independent (no Ink value): `glass.dark-*` (they sit over photos and video
 
 ## Community leaderboard exception
 
-The community leaderboard (`/leaderboard`) and the member contribution page (`/members/:id/contributions`) carry the only color and motion exceptions of this system (owner request, ADR-056). Everything else on those pages follows the monochrome rules.
+The community leaderboard (`/leaderboard`) and the member contribution page (`/members/:id/contributions`) carry the only color and motion exceptions of this system (owner request, ADR-057). Everything else on those pages follows the monochrome rules.
 
 **Honor colors.** `honor.gold`, `honor.silver` and `honor.bronze` (Light `#8A6300` / `#5F6670` / `#8F4F1F`, Ink `#E2C46A` / `#C3C9D1` / `#D99A66`). The color exception is "(owner request); never decorative": they appear only on the 2px avatar ring, the rank numeral and the small honor mark (lucide `Trophy` for rank 1, `Medal` for 2 and 3, `aria-hidden` plus visually hidden "Rank N") of ranks 1-3, on the podium and in the contribution page header. Ranks 4 and up use `text.strong`. Every value is at least 4.5:1 on `surface.base`, `surface.muted` and `surface.hover` in both themes (generator contrast test).
 
@@ -448,7 +448,7 @@ Testable pass/fail checks for every screen:
 
 ## Change log
 
-- **2026-12-22:** Added the community leaderboard exception (ADR-056): `honor.*` tokens with Light and Ink values, limited to ranks 1-3; the podium layout; three motion exceptions with `motion.stagger` and `motion.counter`; the forbidden effects. The Ink theme is now the "Ink theme" runtime switch on `/admin/settings`; `INK_THEME_ENABLED` is only its initial value.
+- **2026-12-22:** Added the community leaderboard exception (ADR-057): `honor.*` tokens with Light and Ink values, limited to ranks 1-3; the podium layout; three motion exceptions with `motion.stagger` and `motion.counter`; the forbidden effects. The Ink theme is now the "Ink theme" runtime switch on `/admin/settings`; `INK_THEME_ENABLED` is only its initial value.
 - **2026-12-18:** Added the Ink theme (section "Themes: Light and Ink"): System / Light / Ink modes, Ink token values, paper and stage scopes, Light-only print, the ink-spread switch, selector placement, the Ink logo rule, and the `npm run tokens` generator that replaces `ui tokens compile`.
 - **2026-11-21:** Synced the binding screen resolutions: `UpcomingTicketBanner` uses 72h; the header is 52px desktop and 48px mobile; the full logo remains at 28px on mobile because no compact mark exists; `EventSubNav` omits Feedback because there is no route.
 

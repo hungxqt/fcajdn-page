@@ -1,4 +1,4 @@
-//! Contribution views (ADR-056).
+//! Contribution views (ADR-057).
 //!
 //! The `AdminContribution*` and `AdminFeatureSwitch*` views (design 4.7, 4.15) are
 //! capability-gated: they carry internal reasons, actors, operations and evidence, and never

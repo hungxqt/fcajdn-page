@@ -24,7 +24,7 @@ function counterDurationMs(): number {
 
 export interface AnimatedPointsProps {
   value: number;
-  /** Count up from 0 once on mount (ADR-056 motion 2). Ignored under reduced motion. */
+  /** Count up from 0 once on mount (ADR-057 motion 2). Ignored under reduced motion. */
   animate?: boolean;
   className?: string;
 }

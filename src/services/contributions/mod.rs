@@ -1,4 +1,4 @@
-//! Community contribution ledger (ADR-056, design 4.4).
+//! Community contribution ledger (ADR-057, design 4.4).
 //!
 //! The ledger (`contribution_entries`) is insert-only and is the only source of truth for points.
 //! Every automatic award comes from the reconciler ([`reconcile`]), which compares the verified

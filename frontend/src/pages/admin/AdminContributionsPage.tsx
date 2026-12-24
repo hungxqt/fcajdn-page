@@ -37,7 +37,7 @@ function isTab(value: string | null): value is TabValue {
   return TABS.some((t) => t.value === value);
 }
 
-/** `/admin/contributions` (ADR-056, design 4.13 Admin page). Needs a `contributions.*` capability. */
+/** `/admin/contributions` (ADR-057, design 4.13 Admin page). Needs a `contributions.*` capability. */
 export function AdminContributionsPage() {
   useDocumentTitle("Contributions");
   const user = useSafeAuthUser();

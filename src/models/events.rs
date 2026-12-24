@@ -1526,7 +1526,7 @@ impl Model {
             }
         }
 
-        // Points for the verified activities of the completed events (ADR-056). The hook runs in
+        // Points for the verified activities of the completed events (ADR-057). The hook runs in
         // a savepoint; a failure leaves a repair marker and the completion still commits.
         let contribution_changes =
             crate::services::contributions::hooks::on_events_completed(&tx, &transitioned_ids)

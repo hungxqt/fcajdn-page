@@ -16,7 +16,7 @@ To keep operational decisions transparent, this runbook distinguishes the **expl
 | Delivery channel | Tickets are viewed in-app (`/me/participations` and `/me/submissions/:submissionId` → `/me/participations/:participationId/ticket`). Screenshots and printed pages scan normally; server-side PDF generation and email QR attachments are not included in this release. | **Proposed default** |
 | Event location types | All event location types (`offline`, `online`, `hybrid`) issue tickets and support admin check-in. Automatic meeting-platform attendance sync is out of scope. | **Proposed default** |
 | Check-in window | Check-in opens **2 hours before `starts_at`** and closes **at `ends_at`**: half-open UTC interval `[starts_at - 2 hours, ends_at)` evaluated against live event dates on a `published` event. No per-event window configuration or late-admission override in this release. | **Proposed default** |
-| Single admission per person per event | At most one check-in record per `(event_id, user_id)` across roles and reapplication history. No checkout, undo, bulk check-in, ticket transfer, guest pass, offline write queue, or participant self-check-in. | **Proposed default** |
+| Single admission per person per event | At most one check-in record per `(event_id, user_id)` across roles and reapplication history. No checkout, undo, bulk check-in, ticket transfer, guest pass, or participant self-check-in. Scans recorded offline against the downloaded check-in pack wait in an encrypted queue on the device and are admitted only when the server accepts the sync (section 5.2, ADR-056). | **Proposed default** (offline queue: 2026-11-18 plan, ownership rules: ADR-056) |
 | Immediate admission & visual verification | Valid QR scan or manual ID submission records admission immediately (`201` new / `200` duplicate) and displays the participant's **name** and **role** for staff to compare with the person present. | **Proposed default** |
 
 ---
@@ -76,7 +76,7 @@ To keep operational decisions transparent, this runbook distinguishes the **expl
 
 ---
 
-## 5. Duplicate Handling, Timeouts & No Offline Queue
+## 5. Duplicate Handling, Timeouts & the Offline Queue
 
 ### 5.1 Duplicate Scans & Multi-Admin Races
 - **First valid admission**: Inserts one row in `event_check_ins` and returns **`201 Created`** with `result: "checked_in"` → UI shows **"Check-in thành công"**.
@@ -84,15 +84,24 @@ To keep operational decisions transparent, this runbook distinguishes the **expl
 - **Cross-ticket / reapplication deduplication**: If a participant checked in, cancelled, reapplied, and received a second approved ticket for the same event, scanning the new valid ticket still returns `200 already_checked_in` referencing their original event attendance.
 - **Wrong-event ticket**: Scanning a valid ticket from Event A while Event B is selected returns `404 ticket_not_found` — identical to an unknown code, leaking zero information about Event A or its participant.
 
-### 5.2 Network Timeouts & No Offline Queue Policy
-- **No offline write queue / no optimistic admission**: `/admin/check-in` never caches admissions offline and never shows a fake "checked in" state before PostgreSQL commits.
-- **Timeout / dropped connection recovery**:
+### 5.2 Network Timeouts & the Offline Queue
+- **Online, no optimistic admission**: while the device is online, `/admin/check-in` never shows a "checked in" state before PostgreSQL commits.
+- **Timeout / dropped connection recovery (online)**:
   - `POST /api/v1/admin/events/{event_id}/check-ins` runs with `retryOnTransient: false` so staff remain in explicit control at the door.
   - If mobile data drops or requests time out, the UI displays: **"Chưa xác nhận kết quả. Thử lại cùng mã vé."** while keeping the selected event and ticket credential ready.
   - Staff simply taps retry with the **same ticket**:
     - If the first request never reached commit, the retry records the admission (`201 checked_in`).
     - If the first request committed just before the response was lost, server idempotency returns `200 already_checked_in` with the exact timestamp just recorded.
   - If the proxy/server returns `429` or `503` with `Retry-After`, wait the indicated seconds before retrying.
+- **Offline (check-in pack downloaded)**: with **Download offline pack**, the desk verifies codes against the encrypted attendee list on the device and queues the scan ("Queued offline · pending sync"). It does this when the browser is offline, and also when an online request ends without a confirmed result while the pack is on the device. The queue is the account's own (ADR-056):
+  - Each pending check-in is encrypted for the account that scanned it and holds only the ticket credential, its hash, the method and the scan time; no attendee name or email.
+  - It syncs (`POST /api/v1/admin/events/{event_id}/check-ins/sync`) only through a currently valid session of that account, with the account's current check-in permission and an open sync window. The server records `checked_in_by` = that account, `checked_in_at` = the scan time and `synced_at` = the sync time.
+  - It leaves the device in exactly three ways: the server answered it in a sync, its owner discarded it, or its sync deadline passed (24 h after the event ends, measured on the server's clock: offline, a record past its deadline is hidden from sync and deleted after the next server answer; the server answering `check_in_window_closed` from the sync endpoint ends it too). Signing out, switching accounts, a session that expired or was revoked, a browser restart, a kiosk "Clear attendee list & sign out" and another account signing in never delete it.
+  - After a sign-out, a switch or a session end, the records wait. They sync as soon as the same account signs in again on this device (admins and event staff sign in at full strength). No other account sees how many there are, and none can sync, discard or take them over.
+  - The attendee list itself is session-bound: it is deleted when the session ends, when the account signs out or switches away, and when check-in closes. Download it again after signing in.
+- **Before signing out or switching with pending check-ins**: the account menu asks first. Online, **Sync now and sign out** (or **Sync now and switch**) is the default; **Sign out and keep them** / **Switch and keep them** keeps them for later; **Discard and sign out** deletes them. Offline, syncing and discarding are unavailable.
+- **Discard (owner only, online)**: **Discard check-ins** on the desk asks twice; the second dialog states the count ("Permanently delete N check-ins recorded offline for <event>?"). The server records `check_in.offline_discarded {count}` in the admin audit log and the device deletes the records only after it answers `204`. Discarded attendees are not checked in.
+- **Deploy timing**: deploy (or roll back) outside every event's window from check-in opening until its sync deadline. If that cannot be avoided, sync every device before it reloads the new version.
 
 ---
 
@@ -292,4 +301,4 @@ Only registered attendee participations and approved speaker participations have
 | 12 | **Browser background / phone lock & restore** | Locking phone or switching tabs stops active video tracks immediately; returning requires explicit resume tap. | *Not yet executed* | *Pending* | [ ] |
 | 13 | **Event switch, route departure & logout shutdown** | Changing selected event, leaving `/admin/check-in`, or logging out destroys scanner instance/worker and turns off camera indicator immediately. | *Not yet executed* | *Pending* | [ ] |
 | 14 | **Production CSP + fallback decoder (`BarcodeDetector` absent)** | Built `frontend/dist` under production CSP decodes QR via bundled same-origin worker when `BarcodeDetector` is absent; DevTools Network shows zero external requests. | *Not yet executed* | *Pending* | [ ] |
-| 15 | **Interrupted network followed by retry** | Dropping connection mid-POST shows `"Chưa xác nhận kết quả. Thử lại cùng mã vé."` (no optimistic success, no offline queue); retrying after reconnect resolves idempotently. | *Not yet executed* | *Pending* | [ ] |
+| 15 | **Interrupted network followed by retry** | Dropping connection mid-POST shows `"Chưa xác nhận kết quả. Thử lại cùng mã vé."` (no optimistic success; without a downloaded check-in pack nothing is queued, with a pack the desk verifies the code offline and queues it, section 5.2); retrying after reconnect resolves idempotently. | *Not yet executed* | *Pending* | [ ] |

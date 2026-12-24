@@ -166,7 +166,7 @@ async fn get_avatar(
     Ok(response)
 }
 
-/// `GET /api/v1/members/{member_id}/contributions?months=12|24` — Contribution summary (ADR-056,
+/// `GET /api/v1/members/{member_id}/contributions?months=12|24` — Contribution summary (ADR-057,
 /// design 4.10). No `as_of`: it always answers for the current revision. 404 while the
 /// leaderboard switch is off.
 #[debug_handler]
@@ -195,7 +195,7 @@ async fn get_contributions(
 }
 
 /// `GET /api/v1/members/{member_id}/contributions/history?page=&page_size=` — Contribution
-/// history, newest first (ADR-056, design 4.10). 404 while the leaderboard switch is off.
+/// history, newest first (ADR-057, design 4.10). 404 while the leaderboard switch is off.
 #[debug_handler]
 async fn get_contribution_history(
     State(ctx): State<AppContext>,

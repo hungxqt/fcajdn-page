@@ -15,7 +15,10 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_user, execute, reload, TEST_PASSWORD};
+use crate::{
+    requests::multi_account::{assert_error, audits, enable_multi_account, Browser},
+    support::{create_session_for_user, create_user, execute, reload, TEST_PASSWORD},
+};
 
 fn register_params(email: &str) -> RegisterParams {
     RegisterParams {
@@ -361,6 +364,49 @@ async fn tc_auth_timing_01_http_bodies_identical_and_503_on_saturation() {
         assert_eq!(identity::argon2_call_counts(), (0, 0));
         assert_eq!(count_rows(&ctx, "users").await, users_before);
         assert_eq!(reload(&ctx, active.id).await.failed_login_attempts, active_before.failed_login_attempts);
+    })
+    .await;
+}
+
+/// MA-T11-10: `TC-AUTH-TIMING-01` in add mode. With a valid context (a signed-in browser, the
+/// flag on), an unknown email and a known email with a wrong password each run exactly one
+/// Argon2 verification, answer the identical 401 body, and write one `account_add_denied` row
+/// (`invalid_credentials`, no target) on the same code path.
+#[tokio::test]
+#[serial]
+async fn ma_t11_10_add_mode_unknown_email_and_wrong_password_do_the_same_work() {
+    request::<App, _, _>(|request, ctx| async move {
+        enable_multi_account(&ctx).await;
+        let active = create_user(&ctx, "ma-t11-10-active@example.test", TEST_PASSWORD, true).await;
+        let known = create_user(&ctx, "ma-t11-10-known@example.test", TEST_PASSWORD, true).await;
+        let session = create_session_for_user(&ctx, &active).await;
+        let mut browser = Browser::with(Some(&session.secret), None);
+
+        // Warm dummy_hash before counting.
+        let _ = identity::login(&ctx, "ma-t11-10-warmup@example.test", TEST_PASSWORD, None).await;
+
+        let mut bodies = Vec::new();
+        for (email, password) in [
+            ("ma-t11-10-missing@example.test", TEST_PASSWORD),
+            (known.email.as_str(), "wrong horse battery staple"),
+        ] {
+            identity::reset_argon2_call_counts();
+            let resp = browser
+                .login_with(&request, email, password, Some("add_account"), None)
+                .await;
+            assert_error(&resp, 401, "invalid_credentials");
+            assert_eq!(identity::argon2_call_counts(), (0, 1), "{email}");
+            bodies.push(resp.text());
+        }
+        assert_eq!(bodies[0], bodies[1], "add-mode 401 bodies must match");
+
+        let rows = audits(&ctx, "account_add_denied").await;
+        assert_eq!(rows.len(), 2, "one denial row each");
+        for row in &rows {
+            assert_eq!(row.reason.as_deref(), Some("invalid_credentials"));
+            assert_eq!(row.actor_user_id, Some(active.id));
+            assert_eq!(row.target_user_id, None);
+        }
     })
     .await;
 }

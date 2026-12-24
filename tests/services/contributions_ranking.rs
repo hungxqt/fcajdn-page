@@ -1,4 +1,4 @@
-//! The ranking statement (ADR-056, FEAT-004; design 3.3, 4.11; AC 17-19) over crafted ledgers:
+//! The ranking statement (ADR-057, FEAT-004; design 3.3, 4.11; AC 17-19) over crafted ledgers:
 //! the reached-time table, ties, business-month boundaries, reversals attributed to the original
 //! month, and equality with a naive reference computation.
 

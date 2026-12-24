@@ -1,4 +1,4 @@
-//! Community contribution ledger and leaderboard settings (`settings.contributions`, ADR-056).
+//! Community contribution ledger and leaderboard settings (`settings.contributions`, ADR-057).
 
 use serde::Deserialize;
 

@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from 'react-router-dom';
 import { AccountRoute, AppDataRoot, RouteGroup } from './components/layout/AppRouteShell';
 import {
   GuestOnly,
+  RequireAccountsContext,
   RequireAdmin,
   RequireAuth,
   RequireEventStaffOrAdmin,
@@ -112,6 +113,15 @@ const ResetPasswordPage = lazyNamed(
 const AccountSuspendedPage = lazyNamed(
   () => import('./pages/auth/AccountSuspendedPage'),
   'AccountSuspendedPage',
+);
+const AddAccountPage = lazyNamed(() => import('./pages/auth/AddAccountPage'), 'AddAccountPage');
+const AccountChooserPage = lazyNamed(
+  () => import('./pages/auth/AccountChooserPage'),
+  'AccountChooserPage',
+);
+const ManageAccountsPage = lazyNamed(
+  () => import('./pages/me/ManageAccountsPage'),
+  'ManageAccountsPage',
 );
 const AccountPage = lazyNamed(() => import('./pages/me/AccountPage'), 'AccountPage');
 const ApplyToSpeakPage = lazyNamed(
@@ -289,6 +299,9 @@ export const pageRoutes: RouteObject[] = [
       { path: '/forgot-password', element: <ForgotPasswordPage /> },
       { path: '/reset-password', element: <ResetPasswordPage /> },
       { path: '/account-suspended', element: <AccountSuspendedPage /> },
+      { path: '/accounts/add', element: <RequireAccountsContext><AddAccountPage /></RequireAccountsContext> },
+      { path: '/accounts/choose', element: <RequireAccountsContext><AccountChooserPage /></RequireAccountsContext> },
+      { path: '/accounts', element: <RequireAccountsContext><ManageAccountsPage /></RequireAccountsContext> },
 
       { path: '/me', element: <RequireAuth><MyEventsPage /></RequireAuth> },
       { path: '/me/engagement', element: <RequireAuth><MyEngagementPage /></RequireAuth> },

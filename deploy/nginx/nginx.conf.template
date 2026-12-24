@@ -358,7 +358,7 @@ server {
         proxy_pass http://api_upstream;
     }
 
-    # Contribution evidence upload route-scoped limit (ADR-056): 10 MiB file + 64 KiB multipart overhead.
+    # Contribution evidence upload route-scoped limit (ADR-057): 10 MiB file + 64 KiB multipart overhead.
     location = /api/v1/admin/contributions/evidence {
         client_max_body_size 10551296;
         proxy_request_buffering on;

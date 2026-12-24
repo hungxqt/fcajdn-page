@@ -1,4 +1,4 @@
-//! Admin contribution operations (ADR-056, design 4.7; R3-4, R3-5 and R3-11 of the plan).
+//! Admin contribution operations (ADR-057, design 4.7; R3-4, R3-5 and R3-11 of the plan).
 //!
 //! Every write runs in one `begin_locking_tx` (READ COMMITTED, `lock_timeout` 3 s) in the global
 //! lock order of SYSTEM_DESIGN 5.6, events before users (R3-4):

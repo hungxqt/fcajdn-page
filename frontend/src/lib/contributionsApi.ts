@@ -33,7 +33,7 @@ export interface LeaderboardQuery {
   month?: number | null;
   page?: number;
   pageSize?: number;
-  /** Revision of the first page; keeps ranks stable across page changes (ADR-056, 3.6). */
+  /** Revision of the first page; keeps ranks stable across page changes (ADR-057, 3.6). */
   asOf?: number | null;
 }
 
@@ -94,7 +94,7 @@ export function getMemberContributionHistory(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Admin (ADR-056, design 4.7, 4.13 Admin page, 4.15). Every route answers `Cache-Control: no-store`.
+// Admin (ADR-057, design 4.7, 4.13 Admin page, 4.15). Every route answers `Cache-Control: no-store`.
 // Writes carry an idempotency key that the dialog creates when it opens and reuses on retries. The
 // step-up proof travels in the HttpOnly step-up cookie that `POST /api/v1/me/step-up/verify` sets;
 // the backend reads it when no `X-Step-Up-Token` header is sent.

@@ -719,7 +719,7 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
     )
     .await?;
     let orphaned_files = Model::hard_delete_with_relations_in_tx(&tx, event_id).await?;
-    // Reverse the event's sourced contribution awards (ADR-056). No savepoint: a lock timeout
+    // Reverse the event's sourced contribution awards (ADR-057). No savepoint: a lock timeout
     // fails the deletion with 503 and nothing is deleted.
     let contribution_changes =
         crate::services::contributions::hooks::on_event_deleted(&tx, event_pid).await?;

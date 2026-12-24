@@ -814,7 +814,18 @@ test.describe('Ink theme', () => {
     });
     const x = box!.x + box!.width / 2;
     const y = box!.y + box!.height / 2;
-    for (let i = 0; i < 5; i += 1) await page.mouse.click(x, y);
+    // Real input events through the browser's input pipeline, sent back to back: awaiting
+    // page.mouse.click five times adds a protocol round trip per click (60-150 ms on a loaded
+    // machine), which alone can exceed the 300 ms budget while the page handles each click in ~1 ms.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    const clicks: Promise<unknown>[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      clicks.push(cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }));
+      clicks.push(cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 }));
+    }
+    await Promise.all(clicks);
+    await cdp.detach();
     const times = await page.evaluate(() => (window as Window & { __clickTimes?: number[] }).__clickTimes ?? []);
     expect(times).toHaveLength(5);
     expect(times[4] - times[0], 'five clicks within 300ms').toBeLessThan(300);
@@ -1012,7 +1023,7 @@ test.describe('Ink theme', () => {
   });
 
   test.describe('with the Ink switch off', () => {
-    // The Ink theme is a runtime switch on /admin/settings (ADR-056 Addendum 1): turn it off for
+    // The Ink theme is a runtime switch on /admin/settings (ADR-057 Addendum 1): turn it off for
     // this scenario and restore the previous value afterwards.
     let inkWasOn = true;
     test.beforeAll(async ({ request }) => {

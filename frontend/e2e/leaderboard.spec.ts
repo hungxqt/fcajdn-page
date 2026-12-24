@@ -16,7 +16,7 @@ import {
 } from './helpers';
 
 /**
- * Community leaderboard (ADR-056, design section 6): the guest and empty boards, podium geometry
+ * Community leaderboard (ADR-057, design section 6): the guest and empty boards, podium geometry
  * with long names, the contribution page by click and keyboard with focus on its <h1>, back
  * navigation, the opt-in setting, the SSE notice, and 375 px overflow.
  */

@@ -542,6 +542,45 @@ pub fn format_prometheus(
         );
     }
 
+    // Multi-account Switch. Only series that were incremented are rendered: the label set is
+    // closed (10 ops x 2 outcomes x 20 reasons) but mostly empty.
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_account_ops_total",
+        "Total account operations (sign-in, add, switch, remove, sign-outs, regroup, list) by outcome and reason.",
+    );
+    for &(op, op_idx) in &crate::services::auth_metrics::AccountOpMetric::ALL {
+        for &(outcome, outcome_idx) in &crate::services::auth_metrics::AccountOpOutcomeMetric::ALL {
+            for &(reason, reason_idx) in &crate::services::auth_metrics::AccountOpReasonMetric::ALL
+            {
+                let value = auth.account_ops[crate::services::auth_metrics::account_op_index(
+                    op_idx,
+                    outcome_idx,
+                    reason_idx,
+                )];
+                if value > 0 {
+                    let _ = writeln!(
+                        out,
+                        "event_platform_auth_account_ops_total{{op=\"{op}\",outcome=\"{outcome}\",reason=\"{reason}\"}} {value}"
+                    );
+                }
+            }
+        }
+    }
+
+    push_counter_header(
+        &mut out,
+        "event_platform_auth_account_context_mismatch_total",
+        "Total requests refused because X-Account-Context differed from the session identity.",
+    );
+    for &(reason, idx) in &crate::services::auth_metrics::AccountContextMismatchMetric::ALL {
+        let _ = writeln!(
+            out,
+            "event_platform_auth_account_context_mismatch_total{{reason=\"{reason}\"}} {}",
+            auth.account_context_mismatches[idx]
+        );
+    }
+
     let _ = writeln!(
         out,
         "# HELP event_platform_auth_login_duration_seconds Auth login latency histogram in seconds."

@@ -27,7 +27,7 @@ function renderSidebar() {
   );
 }
 
-describe('AdminSidebar contribution capability gating (ADR-056, R3-3)', () => {
+describe('AdminSidebar contribution capability gating (ADR-057, R3-3)', () => {
   beforeEach(() => {
     resetContributionAccessForTests();
     authUser.current = ADMIN;

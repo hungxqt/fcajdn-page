@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod admin;
 pub mod admin_analytics;
 pub mod announcements;

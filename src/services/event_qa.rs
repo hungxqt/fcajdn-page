@@ -503,7 +503,7 @@ pub async fn admin_moderate(
         },
     )
     .await?;
-    // Points for answered questions on completed events (ADR-056). A repeated `answered` sets
+    // Points for answered questions on completed events (ADR-057). A repeated `answered` sets
     // `answered_by` again, which can make the question self-verified.
     let contribution_changes = if event.status == "completed"
         && (updated.status != previous_status || updated.answered_by != previous_answered_by)

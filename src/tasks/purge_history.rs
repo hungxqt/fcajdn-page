@@ -1,7 +1,10 @@
 use loco_rs::prelude::*;
 use sea_orm::{ConnectionTrait, DbBackend, DbErr, Statement};
 
-use crate::settings::{AppSettings, NotificationSettings};
+use crate::{
+    models::account_session_audit_logs,
+    settings::{AppSettings, NotificationSettings},
+};
 
 /// Rows deleted per statement, so a large backlog never holds one long transaction.
 pub const PURGE_BATCH_SIZE: i64 = 1000;
@@ -13,6 +16,9 @@ pub struct PurgeReport {
     pub email_notifications: u64,
     pub user_notifications: u64,
     pub http_rate_limits: u64,
+    /// `account_session_audit_logs` rows past `auth_session.account_audit_retention_days`,
+    /// filled by the task run (the retention lives in the auth session settings).
+    pub account_session_audit_logs: u64,
 }
 
 /// Hard-delete technical history past its retention (design 6.12): `processed` outbox rows older
@@ -92,6 +98,7 @@ pub async fn purge<C: ConnectionTrait>(
         email_notifications: emails,
         user_notifications: in_app_read.saturating_add(in_app_unread),
         http_rate_limits,
+        account_session_audit_logs: 0,
     })
 }
 
@@ -154,8 +161,8 @@ pub async fn purge_chatops_deliveries<C: ConnectionTrait>(
     .await
 }
 
-/// Scheduler job `purge_history` (daily, 03:00): retention of `outbox_events` and
-/// `email_notifications`.
+/// Scheduler job `purge_history` (daily, 03:00): retention of `outbox_events`,
+/// `email_notifications` and `account_session_audit_logs`.
 pub struct PurgeHistory;
 
 #[async_trait]
@@ -172,7 +179,7 @@ cargo loco task purge_history"
 
     async fn run(&self, app_context: &AppContext, _vars: &task::Vars) -> Result<()> {
         let settings = AppSettings::get(app_context)?;
-        let report = purge(&app_context.db, &settings.notifications, PURGE_BATCH_SIZE)
+        let mut report = purge(&app_context.db, &settings.notifications, PURGE_BATCH_SIZE)
             .await
             .map_err(|e| {
                 Error::string(&format!(
@@ -180,6 +187,18 @@ cargo loco task purge_history"
                     crate::services::email_notifications::error_code(&e)
                 ))
             })?;
+        report.account_session_audit_logs = account_session_audit_logs::purge_older_than_batches(
+            &app_context.db,
+            settings.auth_session.account_audit_retention_days,
+            PURGE_BATCH_SIZE,
+        )
+        .await
+        .map_err(|e| {
+            Error::string(&format!(
+                "purge_history account audit cleanup failed: {}",
+                crate::services::email_notifications::error_code(&e)
+            ))
+        })?;
         let chatops_deliveries = purge_chatops_deliveries(
             &app_context.db,
             settings.chatops.delivery_retention_days,
@@ -198,6 +217,7 @@ cargo loco task purge_history"
             email_notifications = report.email_notifications,
             user_notifications = report.user_notifications,
             http_rate_limits = report.http_rate_limits,
+            account_session_audit_logs = report.account_session_audit_logs,
             chatops_deliveries,
             "purge_history finished"
         );

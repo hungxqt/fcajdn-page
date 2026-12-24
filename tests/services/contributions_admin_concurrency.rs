@@ -1,4 +1,4 @@
-//! Concurrency of the admin contribution operations (ADR-056, FEAT-002; design 2.4 AC 46, R3-4):
+//! Concurrency of the admin contribution operations (ADR-057, FEAT-002; design 2.4 AC 46, R3-4):
 //! the no-negative check and idempotency are race-free under the ledger lock, an admin write and
 //! a hook serialize, an admin reversal racing a hard delete never deadlocks in either lock order,
 //! and an admin adjustment racing an account deactivation keeps the global lock order.

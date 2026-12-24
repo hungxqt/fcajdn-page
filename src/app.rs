@@ -118,6 +118,8 @@ impl Hooks for App {
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
             .add_route(controllers::community_leaderboard::routes())
+            .add_route(controllers::offline_check_ins::routes())
+            .add_route(controllers::accounts::routes())
             .add_route(controllers::metrics::routes())
             .add_route(controllers::seo::routes())
             .add_route(controllers::theme_init::routes())
@@ -315,7 +317,7 @@ impl Hooks for App {
             Ok(())
         }
 
-        // Community contribution tables (ADR-056), child first. The eight seed rules
+        // Community contribution tables (ADR-057), child first. The eight seed rules
         // (`created_by IS NULL`) and the ledger state row stay; the counters go back to 0/0.
         let contributions_exist = ctx
             .db
@@ -628,6 +630,18 @@ impl Hooks for App {
             crate::models::_entities::oauth_transactions::Entity,
         )
         .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "account_session_group_members",
+            crate::models::_entities::account_session_group_members::Entity,
+        )
+        .await?;
+        truncate_if_exists(
+            &ctx.db,
+            "account_session_groups",
+            crate::models::_entities::account_session_groups::Entity,
+        )
+        .await?;
         truncate_if_exists(&ctx.db, "user_sessions", user_sessions::Entity).await?;
         truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
@@ -698,6 +712,12 @@ impl Hooks for App {
         .await?;
         truncate_table(&ctx.db, user_recovery_codes::Entity).await?;
         truncate_table(&ctx.db, user_totp_credentials::Entity).await?;
+        truncate_if_exists(
+            &ctx.db,
+            "account_session_audit_logs",
+            crate::models::_entities::account_session_audit_logs::Entity,
+        )
+        .await?;
         truncate_table(&ctx.db, users::Entity).await?;
         crate::models::smtp_rate_limits::Model::reset_singleton(&ctx.db, 1.0).await?;
         Ok(())

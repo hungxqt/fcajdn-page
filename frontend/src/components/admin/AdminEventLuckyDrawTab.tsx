@@ -695,7 +695,7 @@ export function AdminEventLuckyDrawTab({
           <div className="mt-4">
             <Alert
               tone="warning"
-              title="Unsynced offline check-ins in this browser"
+              title="Your offline check-ins are not synced yet"
               action={
                 <Button
                   size="sm"
@@ -709,7 +709,7 @@ export function AdminEventLuckyDrawTab({
               }
             >
               {offlineSummary.pendingSyncCount} check-in
-              {offlineSummary.pendingSyncCount === 1 ? '' : 's'} queued locally have not been
+              {offlineSummary.pendingSyncCount === 1 ? '' : 's'} you recorded offline on this device have not been
               uploaded to the verified pool yet.
             </Alert>
           </div>

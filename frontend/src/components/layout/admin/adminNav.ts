@@ -24,7 +24,7 @@ export interface AdminNavItem {
   path: string;
   icon: LucideIcon;
   match: (pathname: string) => boolean;
-  /** Shown only to admins who hold at least one capability of this kind (ADR-056, R3-3). */
+  /** Shown only to admins who hold at least one capability of this kind (ADR-057, R3-3). */
   requires?: 'contributions';
 }
 

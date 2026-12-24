@@ -1,4 +1,4 @@
-//! `contributions_reconcile` (ADR-056, FEAT-004; design 4.9; AC 29, 30, 31, 49): queue repair on
+//! `contributions_reconcile` (ADR-057, FEAT-004; design 4.9; AC 29, 30, 31, 49): queue repair on
 //! an event completed 90 days ago, the orphan sweep, stale and live runs, report snapshots,
 //! points mismatches reported but not repaired, and zero drift after a backfill.
 

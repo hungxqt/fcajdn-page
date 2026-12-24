@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 /// `settings.theme`: the initial value of the admin switch `ink_theme_enabled` (plan D1, D14;
-/// ADR-056 decision 13).
+/// ADR-057 decision 13).
 ///
 /// The value is used only when the switch row is missing at boot; after that, admins flip it on
 /// `/admin/settings` and the row wins. `GET /theme-init.js` bakes the switch into the pre-render

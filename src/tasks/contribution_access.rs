@@ -1,4 +1,4 @@
-//! Operator CLI for contribution capabilities (ADR-056, design 3.5, 4.8).
+//! Operator CLI for contribution capabilities (ADR-057, design 3.5, 4.8).
 //!
 //! `cargo loco task contribution_access action:grant email:<admin e-mail>
 //! capability:contributions.manage reason:"..."`; `action:revoke` takes the same vars, and

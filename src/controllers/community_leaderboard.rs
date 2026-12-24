@@ -1,4 +1,4 @@
-//! Public community leaderboard endpoints (ADR-056, design 4.10, FR-LB-34).
+//! Public community leaderboard endpoints (ADR-057, design 4.10, FR-LB-34).
 //!
 //! Every handler takes the `PublicImpactIp` rate limit, reads in one `REPEATABLE READ READ ONLY`
 //! transaction and answers `Cache-Control: no-store` with `Vary: Cookie`, errors and 429

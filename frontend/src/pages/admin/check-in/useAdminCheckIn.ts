@@ -3,21 +3,26 @@ import { useSearchParams } from 'react-router-dom';
 import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { useEventStream } from '../../../hooks/useEventStream';
 import {
+  ApiError,
   apiFetch,
   getEventCheckInPack,
-  syncEventCheckIns,
+  renewCurrentSession,
 } from '../../../lib/api';
 import { getCheckInErrorMessage, getFriendlyErrorMessage, isUncertainCheckInError } from '../../../lib/errors';
 import {
-  applyOfflineSyncOutcome,
   deleteOfflinePack,
-  loadOfflineOutbox,
+  getOwnPendingSummary,
+  listOwnQuarantined,
   loadOfflinePack,
   saveOfflinePack,
+  subscribeOfflineCheckIns,
   verifyOfflineCredential,
   type OfflinePackSummary,
-  type QueuedOfflineCheckIn,
 } from '../../../lib/offlineCheckInStore';
+import { runLegacyMoveWithFreshBootstrap } from '../../../lib/offlineLegacyMove';
+import { offlineNow } from '../../../lib/offlineClock';
+import { getOwnSessionEndsAt, noteOwnerSessionExpiry } from '../../../lib/offlineSession';
+import { syncOwnPendingCheckIns, type OfflineSyncError } from '../../../lib/offlineSync';
 import { computeCheckInWindowBounds, normalizeTicketIdInput } from '../../../lib/tickets';
 import type {
   AdminEventSummaryView,
@@ -41,6 +46,27 @@ export type CheckInEventOption = AdminEventSummaryView | StaffEventSummaryView;
 
 const SCAN_MODE_KEY = 'admin-check-in-scan-mode';
 type ScanMode = 'standard' | 'express';
+/** `sliding_renewal_threshold_seconds`: "Extend session" shows within this of the session's end. */
+const SESSION_RENEWAL_WINDOW_MS = 6 * 60 * 60 * 1000;
+
+/** What the owner sees after a sync that did not get through (ADR-multi-account 3.10.5, A1). */
+function offlineSyncErrorMessage(error: OfflineSyncError, eventTitle: string | null, remaining: number): string {
+  const records = `${remaining} ${remaining === 1 ? 'check-in' : 'check-ins'}`;
+  switch (error.kind) {
+    case 'access_lost':
+      return `You no longer have check-in access to ${eventTitle ?? 'this event'}; ${records} cannot be synced.`;
+    case 'window_closed':
+      return 'The sync window for this event has closed, so its check-ins recorded offline can no longer be synced.';
+    case 'transition':
+      return 'This browser changed account. Sign in again as yourself to sync these check-ins.';
+    case 'offline':
+      return 'Syncing needs a connection. The check-ins stay on this device.';
+    case 'transient':
+      return `${error.message} The check-ins stay on this device and sync again automatically.`;
+    default:
+      return error.message;
+  }
+}
 
 function readScanMode(): ScanMode {
   try {
@@ -107,7 +133,14 @@ export function useAdminCheckIn() {
   );
   const [apiUnavailable, setApiUnavailable] = useState(false);
   const [offlinePackSummary, setOfflinePackSummary] = useState<OfflinePackSummary | null>(null);
-  const [offlineOutbox, setOfflineOutbox] = useState<QueuedOfflineCheckIn[]>([]);
+  // The active owner's own pending check-ins of this event, never another account's (R2).
+  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingDeadline, setPendingDeadline] = useState<string | null>(null);
+  const [quarantinedCount, setQuarantinedCount] = useState(0);
+  const [sessionEndsAt, setSessionEndsAt] = useState<number | null>(null);
+  const [sessionEndsSoon, setSessionEndsSoon] = useState(false);
+  const [renewingSession, setRenewingSession] = useState(false);
+  const [renewError, setRenewError] = useState<string | null>(null);
   const [downloadingPack, setDownloadingPack] = useState(false);
   const [packError, setPackError] = useState<string | null>(null);
   const [syncingOutbox, setSyncingOutbox] = useState(false);
@@ -411,25 +444,76 @@ export function useAdminCheckIn() {
   const refreshOfflineState = useCallback(async (targetEventId: string) => {
     if (!targetEventId) {
       setOfflinePackSummary(null);
-      setOfflineOutbox([]);
+      setPendingCount(0);
+      setPendingDeadline(null);
+      setQuarantinedCount(0);
       return;
     }
     try {
-      const [packData, outbox] = await Promise.all([
+      const [packData, pending, quarantined] = await Promise.all([
         loadOfflinePack(targetEventId),
-        loadOfflineOutbox(targetEventId),
+        getOwnPendingSummary(targetEventId),
+        listOwnQuarantined(targetEventId),
       ]);
       if (selectedEventIdRef.current !== targetEventId || !mountedRef.current) return;
       setOfflinePackSummary(packData?.summary ?? null);
-      setOfflineOutbox(outbox);
+      setPendingCount(pending.count);
+      setPendingDeadline(pending.syncClosesAt);
+      setQuarantinedCount(quarantined.count);
+      setSessionEndsAt(getOwnSessionEndsAt());
     } catch {
       if (selectedEventIdRef.current === targetEventId && mountedRef.current) {
         setOfflinePackSummary(null);
-        setOfflineOutbox([]);
+        setPendingCount(0);
+        setPendingDeadline(null);
+        setQuarantinedCount(0);
       }
     }
   }, []);
 
+  // Another tab, the account menu or the store's own checks changed the owner's records.
+  useEffect(
+    () => subscribeOfflineCheckIns(() => void refreshOfflineState(selectedEventIdRef.current)),
+    [refreshOfflineState],
+  );
+
+  // A check-in page runs the legacy v1 move after a fresh bootstrap (ADR 3.10.6).
+  useEffect(() => {
+    void runLegacyMoveWithFreshBootstrap()
+      .then((result) => {
+        if (result === 'moved' && mountedRef.current) void refreshOfflineState(selectedEventIdRef.current);
+      })
+      .catch(() => undefined);
+  }, [refreshOfflineState]);
+
+  // "Extend session" from `sliding_renewal_threshold_seconds` before the session ends (ADR 3.10.4).
+  useEffect(() => {
+    const delay = sessionEndsAt === null ? null : Math.max(0, sessionEndsAt - SESSION_RENEWAL_WINDOW_MS - offlineNow());
+    const update = window.setTimeout(() => setSessionEndsSoon(delay === 0), 0);
+    const flip = delay !== null && delay > 0
+      ? window.setTimeout(() => setSessionEndsSoon(true), Math.min(delay, 2_147_483_647))
+      : undefined;
+    return () => {
+      window.clearTimeout(update);
+      window.clearTimeout(flip);
+    };
+  }, [sessionEndsAt]);
+
+  const extendSession = useCallback(async () => {
+    setRenewingSession(true);
+    setRenewError(null);
+    try {
+      const renewed = await renewCurrentSession();
+      noteOwnerSessionExpiry(renewed.user.id, renewed.expires_in);
+      if (mountedRef.current) setSessionEndsAt(getOwnSessionEndsAt());
+    } catch (err) {
+      if (mountedRef.current) setRenewError(getFriendlyErrorMessage(err));
+    } finally {
+      if (mountedRef.current) setRenewingSession(false);
+    }
+  }, []);
+
+  const selectedEventTitle = selectedEvent?.title ?? null;
   const syncPendingNow = useCallback(
     async (targetEventId = selectedEventIdRef.current): Promise<SyncCheckInsResponse | null> => {
       if (!targetEventId || syncInFlightRef.current) return null;
@@ -437,26 +521,20 @@ export function useAdminCheckIn() {
       setSyncingOutbox(true);
       setSyncError(null);
       try {
-        const outbox = await loadOfflineOutbox(targetEventId);
-        if (outbox.length === 0) return null;
-        const batch = outbox.slice(0, 500);
-        const report = await syncEventCheckIns(targetEventId, {
-          entries: batch.map((entry) => ({
-            ticket_id: entry.ticket_id,
-            method: entry.method,
-            scanned_at: entry.scanned_at,
-          })),
-        });
-        if (mountedRef.current && navigator.onLine) setApiUnavailable(false);
-        refreshAfterOnlineReceipt(targetEventId);
-        const nextSummary = await writeOffline(() => applyOfflineSyncOutcome(targetEventId, batch.length, report));
-        if (!mountedRef.current || selectedEventIdRef.current !== targetEventId) return report;
-        const remainingOutbox = await loadOfflineOutbox(targetEventId);
-        if (!mountedRef.current || selectedEventIdRef.current !== targetEventId) return report;
-        setOfflineOutbox(remainingOutbox);
-        setOfflinePackSummary(nextSummary);
-        setLastSyncReport(report);
-        return report;
+        const run = await writeOffline(() => syncOwnPendingCheckIns({ eventId: targetEventId }));
+        const result = run.events.find((event) => event.eventId === targetEventId) ?? null;
+        if (!result) return null;
+        if (result.report) {
+          if (mountedRef.current && navigator.onLine) setApiUnavailable(false);
+          refreshAfterOnlineReceipt(targetEventId);
+        }
+        if (!mountedRef.current || selectedEventIdRef.current !== targetEventId) return result.report;
+        if (result.report) setLastSyncReport(result.report);
+        if (result.error) {
+          setSyncError(offlineSyncErrorMessage(result.error, selectedEventTitle, result.remaining));
+        }
+        await refreshOfflineState(targetEventId);
+        return result.report;
       } catch (err) {
         if (mountedRef.current && selectedEventIdRef.current === targetEventId) {
           setSyncError(getFriendlyErrorMessage(err));
@@ -469,7 +547,7 @@ export function useAdminCheckIn() {
         }
       }
     },
-    [refreshAfterOnlineReceipt, writeOffline],
+    [refreshAfterOnlineReceipt, refreshOfflineState, selectedEventTitle, writeOffline],
   );
 
   const downloadPack = useCallback(async () => {
@@ -482,8 +560,18 @@ export function useAdminCheckIn() {
       const summary = await writeOffline(() => saveOfflinePack(pack));
       if (!mountedRef.current || selectedEventIdRef.current !== targetEventId) return;
       setOfflinePackSummary(summary);
+      setSessionEndsAt(getOwnSessionEndsAt());
       setLastSyncReport(null);
     } catch (err) {
+      // The pack download's `check_in_window_closed`, 403 and 404 purge the roster only; pending
+      // check-ins end only on the sync endpoint's answer (A1, MA-T13-25).
+      if (
+        err instanceof ApiError &&
+        (err.code === 'check_in_window_closed' || err.status === 403 || err.status === 404)
+      ) {
+        await writeOffline(() => deleteOfflinePack(targetEventId));
+        if (mountedRef.current && selectedEventIdRef.current === targetEventId) setOfflinePackSummary(null);
+      }
       if (mountedRef.current && selectedEventIdRef.current === targetEventId) {
         setPackError(getFriendlyErrorMessage(err));
       }
@@ -497,6 +585,7 @@ export function useAdminCheckIn() {
   const removePack = useCallback(async () => {
     const targetEventId = selectedEventIdRef.current;
     if (!targetEventId) return;
+    // "Clear cached pack": the attendee list only; pending check-ins stay (ADR 3.10.4).
     await writeOffline(() => deleteOfflinePack(targetEventId));
     if (mountedRef.current && selectedEventIdRef.current === targetEventId) {
       setOfflinePackSummary(null);
@@ -535,7 +624,9 @@ export function useAdminCheckIn() {
       setLastSyncReport(null);
       if (!selectedEventId) {
         setOfflinePackSummary(null);
-        setOfflineOutbox([]);
+        setPendingCount(0);
+        setPendingDeadline(null);
+        setQuarantinedCount(0);
         return;
       }
       void refreshOfflineState(selectedEventId);
@@ -781,7 +872,9 @@ export function useAdminCheckIn() {
     describedByIds, fetchHistory, refreshAfterOnlineReceipt, scanMode, setScanMode, feedbackEnabled, setFeedbackEnabled,
     manualOpen, setManualOpen, scannerRestartToken, prepareNextScan, sessionLog,
     primeAudio, playFeedback,
-    isGlobalAdmin, browserOffline, isOffline: browserOffline || apiUnavailable, offlinePackSummary, offlineOutbox, downloadingPack, packError,
+    isGlobalAdmin, browserOffline, isOffline: browserOffline || apiUnavailable, offlinePackSummary,
+    pendingCount, pendingDeadline, quarantinedCount, sessionEndsSoon, renewingSession, renewError, extendSession,
+    downloadingPack, packError,
     syncingOutbox, syncError, lastSyncReport, downloadPack, removePack, syncPendingNow,
   };
 }

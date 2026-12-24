@@ -1,4 +1,4 @@
-//! Contribution evidence upload and download (ADR-056, FEAT-003; design 2.4 AC 35, 4.7
+//! Contribution evidence upload and download (ADR-057, FEAT-003; design 2.4 AC 35, 4.7
 //! "Upload", 5.2; plan R3-2 and R3-5), plus the deploy and runbook wiring of the
 //! `contribution-evidence/` prefix.
 

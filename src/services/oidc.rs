@@ -56,7 +56,10 @@ use crate::{
         user_sessions,
         user_totp_credentials::{self, TotpStatus},
     },
-    services::{begin_locking_tx, cookies, identity, step_up, tokens, webauthn},
+    services::{
+        account_sessions::{self, AuditContext, AuthIntent, AuthStrength, SessionPlacement},
+        begin_locking_tx, cookies, identity, step_up, tokens, webauthn,
+    },
     settings::{
         is_google_authoritative_email_ownership, validate_safe_redirect_path, AppSettings,
         GoogleOAuthSettings,
@@ -754,6 +757,9 @@ pub enum OAuthCallbackOutcome {
         mfa_cookie_name: String,
         mfa_ttl_seconds: u64,
         redirect_after: String,
+        /// An `add_account` with a context in this browser: the active session stays and the
+        /// second factor completes at `/accounts/add` (ADR-multi-account 3.7).
+        add_account: bool,
     },
     Linked {
         redirect_after: String,
@@ -783,7 +789,20 @@ fn default_redirect_after(operation: &str) -> &'static str {
     }
 }
 
-/// Start a Google OAuth / OIDC authorization flow (`login`, `register`, `link`, or `step_up`).
+/// SPA page of Add Account; refused `add_account` callbacks return there (ADR-multi-account 3.12).
+const ADD_ACCOUNT_PATH: &str = "/accounts/add";
+
+/// Re-authentication target of a Google `add_account` start (ADR-multi-account 3.7, D13): the
+/// member's current email as `login_hint`; a member privileged now also gets `prompt=login` and
+/// `max_age=0`.
+#[derive(Debug, Clone)]
+pub struct ReauthHint {
+    pub login_hint: String,
+    pub privileged: bool,
+}
+
+/// Start a Google OAuth / OIDC authorization flow (`login`, `register`, `link`, `step_up`, or
+/// `add_account` with the prompts of `reauth`).
 ///
 /// # Errors
 /// `OAuthProviderDisabled`, `Unauthorized`, `OAuthIdentityAlreadyLinked`, `OAuthIdentityNotLinked`,
@@ -798,6 +817,7 @@ pub async fn start_google_authorization(
     login_attempt_hash: Option<String>,
     step_up_action: Option<step_up::StepUpAction>,
     step_up_resource_scope: Option<&str>,
+    reauth: Option<ReauthHint>,
 ) -> Result<StartOAuthResult, AppError> {
     let settings = AppSettings::get(ctx)?;
     ensure_google_enabled(&settings)?;
@@ -850,6 +870,22 @@ pub async fn start_google_authorization(
                 .add_extra_param("prompt", "login")
                 .add_extra_param("max_age", "0");
         }
+        tx_model::OP_ADD_ACCOUNT => match &reauth {
+            Some(hint) if hint.privileged => {
+                auth_req = auth_req
+                    .add_extra_param("prompt", "login")
+                    .add_extra_param("max_age", "0")
+                    .add_extra_param("login_hint", hint.login_hint.as_str());
+            }
+            Some(hint) => {
+                auth_req = auth_req
+                    .add_extra_param("prompt", "select_account")
+                    .add_extra_param("login_hint", hint.login_hint.as_str());
+            }
+            None => {
+                auth_req = auth_req.add_extra_param("prompt", "select_account");
+            }
+        },
         _ => {}
     }
     let (authorize_url, _) = auth_req.url();
@@ -962,6 +998,7 @@ pub async fn start_google_link(
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -1016,18 +1053,110 @@ pub async fn start_google_step_up(
         None,
         Some(action),
         canonical_scope.as_deref(),
+        None,
     )
     .await
 }
 
-/// Complete `GET /api/v1/auth/oauth/google/callback` end-to-end safely.
+/// Start a Google `add_account` authorization after the placement pre-checks of the browser's
+/// cookies (ADR-multi-account 3.5.1, 3.7): flag on, group `valid` or `none`, a free slot for a
+/// plain add, and for a re-authentication a member of this group, whose user becomes the
+/// transaction's `target_user_id`.
+///
+/// # Errors
+/// `OAuthProviderDisabled`, the placement pre-check errors (`MultiAccountDisabled`,
+/// `AccountGroupChanged`, `AccountNotFound`, `AccountLimitReached`), or discovery failure.
+pub async fn start_google_add_account(
+    ctx: &AppContext,
+    headers: &HeaderMap,
+    audit: AuditContext,
+    redirect_after: Option<&str>,
+    login_attempt_hash: Option<String>,
+    reauth_account_id: Option<uuid::Uuid>,
+) -> Result<StartOAuthResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    ensure_google_enabled(&settings)?;
+    let placement = account_sessions::resolve_placement(
+        ctx,
+        headers,
+        audit,
+        AuthIntent::AddAccount,
+        reauth_account_id,
+    )
+    .await?;
+    let (target_user_id, reauth) = match placement.reauth_target() {
+        Some(target) => {
+            let Some(member_user) = users::Entity::find_by_id(target.user_id)
+                .one(&ctx.db)
+                .await?
+            else {
+                return Err(AppError::AccountNotFound);
+            };
+            let privileged = account_sessions::is_privileged(&ctx.db, &member_user).await?;
+            (
+                Some(member_user.id),
+                Some(ReauthHint {
+                    login_hint: member_user.email,
+                    privileged,
+                }),
+            )
+        }
+        None => (None, None),
+    };
+    start_google_authorization(
+        ctx,
+        tx_model::OP_ADD_ACCOUNT,
+        redirect_after,
+        target_user_id,
+        None,
+        login_attempt_hash,
+        None,
+        None,
+        reauth,
+    )
+    .await
+}
+
+/// `oauth_error` code of a placement refusal at the Google callback (ADR-multi-account 3.7, 3.12).
+const fn placement_oauth_error(err: &AppError) -> Option<&'static str> {
+    match err {
+        AppError::MultiAccountDisabled
+        | AppError::AccountLimitReached
+        | AppError::AccountGroupChanged
+        | AppError::AccountNotFound
+        | AppError::ReauthAccountMismatch
+        | AppError::KioskSessionLocked => Some(err.code()),
+        _ => None,
+    }
+}
+
+/// A4 redirect: the existing privileged member must be re-authenticated at step-up strength.
+fn reauth_required_redirect(base_url: &str, member_pid: uuid::Uuid) -> OAuthCallbackOutcome {
+    OAuthCallbackOutcome::ErrorRedirect {
+        location: format!(
+            "{base_url}{ADD_ACCOUNT_PATH}?oauth_error=account_reauth_required&account_id={member_pid}"
+        ),
+    }
+}
+
+/// A provider-side failure of a sign-in callback: in add mode with a valid context it writes
+/// `account_add_denied` with reason `oauth_failed` (ADR-multi-account 3.11).
+async fn deny_oauth_failure(ctx: &AppContext, placement: Option<&SessionPlacement>) {
+    if let Some(placement) = placement {
+        account_sessions::deny_placement(ctx, placement, "oauth_failed", None).await;
+    }
+}
+
+/// Complete `GET /api/v1/auth/oauth/google/callback` end-to-end safely. Sign-in transactions
+/// (`login`, `register`, `add_account`) are placed from the callback's own cookies
+/// (ADR-multi-account 3.5.1, 3.7); `audit` carries the request's blinded IP and request id.
 pub async fn handle_google_callback(
     ctx: &AppContext,
     headers: &HeaderMap,
+    audit: AuditContext,
     state_param: Option<&str>,
     code_param: Option<&str>,
     provider_error: Option<&str>,
-    replaced_session_hash: Option<&str>,
     device_label: Option<&str>,
 ) -> Result<OAuthCallbackOutcome, AppError> {
     let settings = AppSettings::get(ctx)?;
@@ -1055,10 +1184,19 @@ pub async fn handle_google_callback(
         return Ok(error_redirect("/login", "invalid_state"));
     };
 
+    // A refused `add_account` returns to `/accounts/add`, or to `/login` when the browser has
+    // neither a valid session nor a valid group (ADR-multi-account 3.12).
+    let sign_in_path = if tx_row.operation == tx_model::OP_ADD_ACCOUNT
+        && account_sessions::has_sign_in_context(ctx, headers).await?
+    {
+        ADD_ACCOUNT_PATH
+    } else {
+        "/login"
+    };
     let transaction_error = |code: &str| match tx_row.operation.as_str() {
         tx_model::OP_STEP_UP => google_step_up_error_redirect(base_url, &tx_row, code),
         tx_model::OP_LINK => error_redirect("/settings/notifications", code),
-        _ => error_redirect("/login", code),
+        _ => error_redirect(sign_in_path, code),
     };
 
     if provider_error.is_some() {
@@ -1104,6 +1242,40 @@ pub async fn handle_google_callback(
         }
     }
 
+    // Placement from the callback's own cookies: the browser's session and group now, and for a
+    // re-authentication the transaction's `target_user_id` (ADR-multi-account 3.5.1, 3.7).
+    let placement = match tx_row.operation.as_str() {
+        tx_model::OP_LOGIN | tx_model::OP_REGISTER | tx_model::OP_ADD_ACCOUNT => {
+            let intent = if tx_row.operation == tx_model::OP_ADD_ACCOUNT {
+                AuthIntent::AddAccount
+            } else {
+                AuthIntent::Login
+            };
+            match account_sessions::resolve_placement_for_target_user(
+                ctx,
+                headers,
+                audit,
+                intent,
+                tx_row.target_user_id,
+            )
+            .await
+            {
+                Ok(placement) => Some(placement),
+                Err(err) => {
+                    let Some(code) = placement_oauth_error(&err) else {
+                        return Err(err);
+                    };
+                    tracing::warn!(
+                        oauth_error = code,
+                        "google sign-in refused by its placement"
+                    );
+                    return Ok(transaction_error(code));
+                }
+            }
+        }
+        _ => None,
+    };
+
     let Ok(pkce_verifier) = decrypt_pkce_verifier(
         &settings.google_oauth,
         &tx_row.state_hash,
@@ -1120,13 +1292,25 @@ pub async fn handle_google_callback(
         .await
     {
         Ok(d) => d,
-        Err(_) => return Ok(transaction_error("provider_unavailable")),
+        Err(_) => {
+            deny_oauth_failure(ctx, placement.as_ref()).await;
+            return Ok(transaction_error("provider_unavailable"));
+        }
     };
     if doc.issuer != tx_row.expected_issuer {
+        deny_oauth_failure(ctx, placement.as_ref()).await;
         return Ok(transaction_error("token_invalid"));
     }
 
-    let require_auth_time = tx_row.operation == tx_model::OP_STEP_UP;
+    // A fresh `auth_time` is required for step-up, and for the re-authentication of a member that
+    // is privileged at callback time (ADR-multi-account 3.7, MA-T10-10).
+    let reauth_needs_fresh_auth = match &placement {
+        Some(placement) => account_sessions::privileged_reauth_user(&ctx.db, placement)
+            .await?
+            .is_some(),
+        None => false,
+    };
+    let require_auth_time = tx_row.operation == tx_model::OP_STEP_UP || reauth_needs_fresh_auth;
     let verified = match runtime
         .exchange_and_verify_id_token(
             &ctx.environment,
@@ -1142,12 +1326,15 @@ pub async fn handle_google_callback(
     {
         Ok(v) => v,
         Err(AppError::OAuthEmailNotVerified) => {
+            deny_oauth_failure(ctx, placement.as_ref()).await;
             return Ok(transaction_error("email_not_verified"));
         }
         Err(AppError::ServiceUnavailable(_)) => {
+            deny_oauth_failure(ctx, placement.as_ref()).await;
             return Ok(transaction_error("provider_unavailable"));
         }
         Err(_) => {
+            deny_oauth_failure(ctx, placement.as_ref()).await;
             return Ok(transaction_error("token_invalid"));
         }
     };
@@ -1158,14 +1345,19 @@ pub async fn handle_google_callback(
     );
 
     match tx_row.operation.as_str() {
-        tx_model::OP_LOGIN | tx_model::OP_REGISTER => {
+        tx_model::OP_LOGIN | tx_model::OP_REGISTER | tx_model::OP_ADD_ACCOUNT => {
+            let Some(placement) = placement else {
+                return Ok(error_redirect("/login", "invalid_state"));
+            };
             complete_google_login_or_signup(
                 ctx,
                 &settings,
                 &tx_row,
                 &verified,
                 redirect_after,
-                replaced_session_hash,
+                &placement,
+                require_auth_time,
+                sign_in_path,
                 device_label,
             )
             .await
@@ -1180,18 +1372,168 @@ pub async fn handle_google_callback(
     }
 }
 
+/// Why a Google sign-in is refused before any MFA challenge or session exists.
+enum JoinRefusal {
+    /// The authenticated account is not the member a re-authentication expects (MA-T9-02).
+    Mismatch,
+    /// A4: `user_id` already is the privileged member `member_pid` of this group (MA-T5-11).
+    ReauthRequired {
+        user_id: i64,
+        member_pid: uuid::Uuid,
+    },
+}
+
+/// The refusals of [`JoinRefusal`] for the authenticated `user`. An existing privileged member
+/// is accepted only from an `add_account` transaction that targeted it and passed the fresh
+/// `auth_time` check (A4).
+async fn join_refusal(
+    tx: &DatabaseTransaction,
+    tx_row: &oauth_transactions::Model,
+    placement: &SessionPlacement,
+    user: &users::Model,
+    fresh_auth: bool,
+) -> Result<Option<JoinRefusal>, AppError> {
+    if tx_row
+        .target_user_id
+        .is_some_and(|expected| expected != user.id)
+    {
+        return Ok(Some(JoinRefusal::Mismatch));
+    }
+    let Some(member_pid) = account_sessions::privileged_member_of(tx, placement, user).await?
+    else {
+        return Ok(None);
+    };
+    let targeted = tx_row.operation == tx_model::OP_ADD_ACCOUNT
+        && tx_row.target_user_id == Some(user.id)
+        && fresh_auth;
+    Ok((!targeted).then_some(JoinRefusal::ReauthRequired {
+        user_id: user.id,
+        member_pid,
+    }))
+}
+
+/// Answer a [`JoinRefusal`]; the caller already rolled its transaction back, so the denial row
+/// cannot wait on its locks.
+async fn refuse_google_join(
+    ctx: &AppContext,
+    settings: &AppSettings,
+    placement: &SessionPlacement,
+    refusal: JoinRefusal,
+    error_path: &str,
+) -> OAuthCallbackOutcome {
+    let base_url = settings.frontend_url.trim_end_matches('/');
+    match refusal {
+        JoinRefusal::Mismatch => {
+            account_sessions::deny_placement(
+                ctx,
+                placement,
+                "reauth_account_mismatch",
+                placement.reauth_target().map(|target| target.user_id),
+            )
+            .await;
+            tracing::warn!("google re-authentication returned another account");
+            OAuthCallbackOutcome::ErrorRedirect {
+                location: format!("{base_url}{error_path}?oauth_error=reauth_account_mismatch"),
+            }
+        }
+        JoinRefusal::ReauthRequired {
+            user_id,
+            member_pid,
+        } => {
+            account_sessions::deny_placement(
+                ctx,
+                placement,
+                "account_reauth_required",
+                Some(user_id),
+            )
+            .await;
+            tracing::warn!(
+                "google sign-in into a privileged member needs a fresh re-authentication"
+            );
+            reauth_required_redirect(base_url, member_pid)
+        }
+    }
+}
+
+/// Place the session of a Google sign-in inside its transaction (ADR-multi-account 3.5.1). A
+/// placement refusal rolls the transaction back and redirects with its `oauth_error`.
+#[allow(clippy::too_many_arguments)]
+async fn place_google_session(
+    ctx: &AppContext,
+    settings: &AppSettings,
+    tx: DatabaseTransaction,
+    placement: &SessionPlacement,
+    user: users::Model,
+    strength: AuthStrength,
+    device_label: Option<&str>,
+    tx_row: &oauth_transactions::Model,
+    redirect_after: &str,
+    error_path: &str,
+) -> Result<OAuthCallbackOutcome, AppError> {
+    let base_url = settings.frontend_url.trim_end_matches('/');
+    let user_id = user.id;
+    match account_sessions::place_new_session_in_tx(
+        &tx,
+        ctx,
+        placement,
+        user,
+        user_sessions::AUTH_METHOD_GOOGLE_OAUTH,
+        strength,
+        device_label,
+        tx_row.login_attempt_hash.as_deref(),
+    )
+    .await
+    {
+        Ok(placed) => {
+            tx.commit().await?;
+            Ok(OAuthCallbackOutcome::Authenticated {
+                session: Box::new(placed.finish(ctx)),
+                redirect_after: format!("{base_url}{redirect_after}"),
+            })
+        }
+        Err(err) => {
+            drop(tx);
+            account_sessions::record_placement_failure(ctx, placement, &err, user_id).await;
+            if let AppError::AccountJoinReauthRequired { account_id } = err {
+                return Ok(reauth_required_redirect(base_url, account_id));
+            }
+            let Some(code) = placement_oauth_error(&err) else {
+                return Err(err);
+            };
+            tracing::warn!(
+                oauth_error = code,
+                "google sign-in refused by its placement"
+            );
+            Ok(OAuthCallbackOutcome::ErrorRedirect {
+                location: format!("{base_url}{error_path}?oauth_error={code}"),
+            })
+        }
+    }
+}
+
+/// Sign in, register or add an account with a verified Google identity, placed by `placement`.
+/// `fresh_auth` is true when the callback required and passed the `auth_time` check;
+/// `error_path` is the SPA page of refusals (`/login` or `/accounts/add`).
+#[allow(clippy::too_many_arguments)]
 async fn complete_google_login_or_signup(
     ctx: &AppContext,
     settings: &AppSettings,
     tx_row: &oauth_transactions::Model,
     verified: &VerifiedOidcIdentity,
     redirect_after: String,
-    replaced_session_hash: Option<&str>,
+    placement: &SessionPlacement,
+    fresh_auth: bool,
+    error_path: &str,
     device_label: Option<&str>,
 ) -> Result<OAuthCallbackOutcome, AppError> {
     let base_url = settings.frontend_url.trim_end_matches('/');
     let err_dest = |code: &str| OAuthCallbackOutcome::ErrorRedirect {
-        location: format!("{base_url}/login?oauth_error={code}"),
+        location: format!("{base_url}{error_path}?oauth_error={code}"),
+    };
+    let strength = if fresh_auth {
+        AuthStrength::GoogleFresh
+    } else {
+        AuthStrength::GoogleLogin
     };
 
     let tx = begin_locking_tx(&ctx.db).await?;
@@ -1231,6 +1573,14 @@ async fn complete_google_login_or_signup(
         }
         if locked_user.email_verified_at.is_none() {
             return Ok(err_dest("email_not_verified"));
+        }
+
+        // The account a re-authentication expects, and A4, before any MFA challenge or session.
+        if let Some(refusal) =
+            join_refusal(&tx, tx_row, placement, &locked_user, fresh_auth).await?
+        {
+            drop(tx);
+            return Ok(refuse_google_join(ctx, settings, placement, refusal, error_path).await);
         }
 
         let identity_id = existing_link.id;
@@ -1275,6 +1625,7 @@ async fn complete_google_login_or_signup(
                 mfa_cookie_name,
                 mfa_ttl_seconds: u64::try_from(ttl_secs).unwrap_or(300),
                 redirect_after,
+                add_account: error_path == ADD_ACCOUNT_PATH,
             });
         }
 
@@ -1285,32 +1636,31 @@ async fn complete_google_login_or_signup(
         users::Model::clear_mfa_challenge(&mut uam);
         let updated_user = uam.update(&tx).await?;
 
-        if let Some(old_hash) = replaced_session_hash {
-            user_sessions::revoke_by_token_hash(
-                &tx,
-                old_hash,
-                user_sessions::REASON_LOGIN_REPLACED,
-            )
-            .await?;
-        }
-        let session = identity::issue_session_in_conn_with_meta_and_attempt(
-            &tx,
+        return place_google_session(
             ctx,
+            settings,
+            tx,
+            placement,
             updated_user,
-            user_sessions::AUTH_METHOD_GOOGLE_OAUTH,
+            strength,
             device_label,
-            tx_row.login_attempt_hash.as_deref(),
+            tx_row,
+            &redirect_after,
+            error_path,
         )
-        .await?;
-        tx.commit().await?;
-
-        return Ok(OAuthCallbackOutcome::Authenticated {
-            session: Box::new(session),
-            redirect_after: format!("{base_url}{redirect_after}"),
-        });
+        .await;
     }
 
-    // 2. No active Google identity for `sub`. Look up local account by email `FOR UPDATE`.
+    // 2. No active Google identity for `sub`. A re-authentication expects an existing account
+    //    with this Google identity, so another one never re-enters (or creates) anyone.
+    if tx_row.target_user_id.is_some() {
+        drop(tx);
+        return Ok(
+            refuse_google_join(ctx, settings, placement, JoinRefusal::Mismatch, error_path).await,
+        );
+    }
+
+    // Look up local account by email `FOR UPDATE`.
     let ownership_proven = is_google_authoritative_email_ownership(
         &verified.email,
         verified.email_verified,
@@ -1414,6 +1764,12 @@ async fn complete_google_login_or_signup(
         }
     };
 
+    // A4 for an account that already is a member of this group (ADR-multi-account 15).
+    if let Some(refusal) = join_refusal(&tx, tx_row, placement, &target_user, fresh_auth).await? {
+        drop(tx);
+        return Ok(refuse_google_join(ctx, settings, placement, refusal, error_path).await);
+    }
+
     oauth_id_model::ActiveModel {
         user_id: Set(target_user.id),
         provider: Set(oauth_id_model::PROVIDER_GOOGLE.to_string()),
@@ -1428,25 +1784,19 @@ async fn complete_google_login_or_signup(
     .insert(&tx)
     .await?;
 
-    if let Some(old_hash) = replaced_session_hash {
-        user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
-            .await?;
-    }
-    let session = identity::issue_session_in_conn_with_meta_and_attempt(
-        &tx,
+    place_google_session(
         ctx,
+        settings,
+        tx,
+        placement,
         target_user,
-        user_sessions::AUTH_METHOD_GOOGLE_OAUTH,
+        strength,
         device_label,
-        tx_row.login_attempt_hash.as_deref(),
+        tx_row,
+        &redirect_after,
+        error_path,
     )
-    .await?;
-    tx.commit().await?;
-
-    Ok(OAuthCallbackOutcome::Authenticated {
-        session: Box::new(session),
-        redirect_after: format!("{base_url}{redirect_after}"),
-    })
+    .await
 }
 
 async fn complete_google_link(
@@ -1732,6 +2082,7 @@ pub async fn unlink_google_identity(
     let Some(locked) = users::Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -1799,6 +2150,7 @@ pub async fn unlink_google_identity(
         device_label,
     )
     .await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, new_session.session_id).await?;
     tx.commit().await?;
 
     let _ =

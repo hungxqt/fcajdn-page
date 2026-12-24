@@ -63,7 +63,7 @@ function waitForPreload(ms: number): Promise<boolean> {
 }
 
 /**
- * Opens a member's contribution page with the short root cross-fade (ADR-056 motion 3).
+ * Opens a member's contribution page with the short root cross-fade (ADR-057 motion 3).
  *
  * `data-page-transition` is set on `<html>` for the duration and always removed in `.finally()`.
  * The transition runs only when the browser supports it, reduced motion is off, no ink spread

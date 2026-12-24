@@ -29,6 +29,7 @@ use crate::{
             event_participations, events, user_avatars as user_avatars_entity, user_step_up_proofs,
             users,
         },
+        account_session_groups::DeletedGroup,
         account_verification_audits::{
             self, AuditWithActor, EventKind, NewAudit, VerificationMethod, VerificationSource,
             REASON_MAX_LENGTH,
@@ -45,6 +46,7 @@ use crate::{
         },
     },
     services::{
+        account_sessions::{self, AuditContext, AuthStrength, GroupCookieChange, SessionPlacement},
         begin_locking_tx, csrf, email_ownership_policies, participation,
         realtime::{self, ControlSignal, EventAudience, RealtimeModule},
         step_up::{self, StepUpAction},
@@ -66,6 +68,10 @@ pub struct LoginResult {
     pub raw_session_token: tokens::RawToken,
     pub csrf_token: String,
     pub expires_in: u64,
+    /// `user_sessions.id` of the new session (repoints a browser group member, PLAN D1).
+    pub session_id: i64,
+    /// Group cookie change the response applies (`cookies::session_json_response`).
+    pub group_cookie: GroupCookieChange,
 }
 
 #[derive(Debug)]
@@ -795,6 +801,28 @@ pub(crate) async fn issue_session_in_conn_with_meta_and_attempt<C: ConnectionTra
     device_label: Option<&str>,
     login_attempt_hash: Option<&str>,
 ) -> Result<LoginResult, AppError> {
+    issue_session_with_pid_in_conn(
+        conn,
+        ctx,
+        user,
+        auth_method,
+        device_label,
+        login_attempt_hash,
+    )
+    .await
+    .map(|(result, _)| result)
+}
+
+/// [`issue_session_in_conn_with_meta_and_attempt`] that also returns the new session's pid (for
+/// the account audit row).
+pub(crate) async fn issue_session_with_pid_in_conn<C: ConnectionTrait>(
+    conn: &C,
+    ctx: &AppContext,
+    user: Model,
+    auth_method: &str,
+    device_label: Option<&str>,
+    login_attempt_hash: Option<&str>,
+) -> Result<(LoginResult, Uuid), AppError> {
     let settings = AppSettings::get(ctx)?;
     let ttl = settings.auth_session.ttl_seconds;
     let max_lifetime = settings.auth_session.max_lifetime_seconds;
@@ -813,13 +841,18 @@ pub(crate) async fn issue_session_in_conn_with_meta_and_attempt<C: ConnectionTra
         created.session.pid,
     );
     let avatar = user_avatars::Model::find_active_for_user(conn, user.id).await?;
-    Ok(LoginResult {
-        user,
-        avatar,
-        raw_session_token: created.raw_token,
-        csrf_token,
-        expires_in: ttl,
-    })
+    Ok((
+        LoginResult {
+            user,
+            avatar,
+            raw_session_token: created.raw_token,
+            csrf_token,
+            expires_in: ttl,
+            session_id: created.session.id,
+            group_cookie: GroupCookieChange::None,
+        },
+        created.session.pid,
+    ))
 }
 
 /// Sliding-extend the current active session up to `max_expires_at` (`Finding 35`).
@@ -912,18 +945,26 @@ pub async fn login_with_device(
         ctx,
         email,
         password,
-        replaced_session_hash,
+        &SessionPlacement::legacy(replaced_session_hash),
         device_label,
         None,
     )
     .await
 }
 
+/// Password sign-in placed by `placement` (ADR-multi-account 3.5.1): the session joins, adopts
+/// or replaces according to the browser's group, or replaces the presented session as today.
+/// In add mode with a valid context, credential failures write `account_add_denied` on the same
+/// code path after the real or dummy Argon2 verification, so the work stays constant.
+///
+/// # Errors
+/// `InvalidCredentials`, `EmailNotVerified`, `AccountSuspended`, `AccountDeactivated`, and the
+/// placement errors of `account_sessions::place_new_session_in_tx`.
 pub async fn login_with_device_and_attempt(
     ctx: &AppContext,
     email: &str,
     password: &str,
-    replaced_session_hash: Option<&str>,
+    placement: &SessionPlacement,
     device_label: Option<&str>,
     login_attempt_hash: Option<&str>,
 ) -> Result<LoginOutcome, AppError> {
@@ -933,6 +974,7 @@ pub async fn login_with_device_and_attempt(
         Ok(user) => user,
         Err(ModelError::EntityNotFound) => {
             dummy_verify(password.to_string()).await?;
+            account_sessions::deny_placement(ctx, placement, "invalid_credentials", None).await;
             return Err(AppError::InvalidCredentials);
         }
         Err(e) => return Err(e.into()),
@@ -940,11 +982,13 @@ pub async fn login_with_device_and_attempt(
 
     if user.locked_until.is_some_and(|until| until > now()) {
         dummy_verify(password.to_string()).await?;
+        account_sessions::deny_placement(ctx, placement, "invalid_credentials", None).await;
         return Err(AppError::InvalidCredentials);
     }
 
     let Some(ref pw_hash) = user.password else {
         dummy_verify(password.to_string()).await?;
+        account_sessions::deny_placement(ctx, placement, "invalid_credentials", None).await;
         return Err(AppError::InvalidCredentials);
     };
 
@@ -956,10 +1000,12 @@ pub async fn login_with_device_and_attempt(
             settings.auth.login_lockout_minutes,
         )
         .await?;
+        account_sessions::deny_placement(ctx, placement, "invalid_credentials", None).await;
         return Err(AppError::InvalidCredentials);
     }
 
     if user.email_verified_at.is_none() {
+        account_sessions::deny_placement(ctx, placement, "email_not_verified", Some(user.id)).await;
         return Err(AppError::EmailNotVerified);
     }
     ensure_active_status(user.account_status()?)?;
@@ -970,9 +1016,13 @@ pub async fn login_with_device_and_attempt(
     };
     let tx_now = db_now(&tx).await?;
     if locked.locked_until.is_some_and(|until| until > tx_now) {
+        drop(tx);
+        account_sessions::deny_placement(ctx, placement, "invalid_credentials", None).await;
         return Err(AppError::InvalidCredentials);
     }
     if locked.email_verified_at.is_none() {
+        drop(tx);
+        account_sessions::deny_placement(ctx, placement, "email_not_verified", Some(user.id)).await;
         return Err(AppError::EmailNotVerified);
     }
     ensure_active_status(locked.account_status()?)?;
@@ -1005,43 +1055,29 @@ pub async fn login_with_device_and_attempt(
     am.last_login_at = Set(Some(tx_now));
     Model::clear_mfa_challenge(&mut am);
     let user = am.update(&tx).await?;
-    if let Some(old_hash) = replaced_session_hash {
-        user_sessions::revoke_by_token_hash(&tx, old_hash, user_sessions::REASON_LOGIN_REPLACED)
-            .await?;
-    }
-    let result = issue_session_in_conn_with_meta_and_attempt(
+    let user_id = user.id;
+    let placed = match account_sessions::place_new_session_in_tx(
         &tx,
         ctx,
+        placement,
         user,
         user_sessions::AUTH_METHOD_PASSWORD,
+        AuthStrength::Password,
         device_label,
         login_attempt_hash,
     )
-    .await?;
-    tx.commit().await?;
-    Ok(LoginOutcome::Authenticated(Box::new(result)))
-}
-
-/// Revoke a single login session identified by its raw cookie value (if present).
-///
-/// # Errors
-/// Database errors.
-pub async fn logout(ctx: &AppContext, raw_session_token: Option<&str>) -> Result<(), AppError> {
-    if let Some(raw) = raw_session_token.filter(|s| !s.is_empty()) {
-        let token_hash = tokens::hash(raw);
-        if let Some(sid) = user_sessions::revoke_by_token_hash_returning_id(
-            &ctx.db,
-            &token_hash,
-            user_sessions::REASON_LOGOUT,
-        )
-        .await?
-        {
-            realtime::publish_control(ctx, ControlSignal::InvalidateSession(sid));
+    .await
+    {
+        Ok(placed) => placed,
+        Err(err) => {
+            drop(tx);
+            account_sessions::record_placement_failure(ctx, placement, &err, user_id).await;
+            return Err(err);
         }
-    }
-    Ok(())
+    };
+    tx.commit().await?;
+    Ok(LoginOutcome::Authenticated(Box::new(placed.finish(ctx))))
 }
-
 // ---------------------------------------------------------------------------------------------
 // reset / change password, logout-all
 // ---------------------------------------------------------------------------------------------
@@ -1123,13 +1159,16 @@ pub async fn reset_password(
 }
 
 /// Change the password of the signed-in user and return a fresh session (design 7.11).
+/// `session_id` is the calling session: it is locked with its browser group membership before any
+/// session of the user is revoked, and its member row moves to the fresh session (INV-14).
 ///
 /// # Errors
 /// `InvalidCredentials` for a wrong current password; a `same_as_current` validation error when
-/// the new password equals the current one.
+/// the new password equals the current one; `Unauthorized` when the calling session ended.
 pub async fn change_password(
     ctx: &AppContext,
     actor: &Actor,
+    session_id: i64,
     current: &str,
     new: &str,
 ) -> Result<LoginResult, AppError> {
@@ -1170,6 +1209,7 @@ pub async fn change_password(
     let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.password != user.password {
         // The password changed while we were hashing: the "current" value we verified is stale.
         return Err(AppError::InvalidCredentials);
@@ -1194,6 +1234,7 @@ pub async fn change_password(
     user_sessions::revoke_all_for_user(&tx, updated.id, user_sessions::REASON_PASSWORD_CHANGED)
         .await?;
     let result = issue_session_in_conn(&tx, ctx, updated).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
 
     Ok(result)
@@ -1238,6 +1279,7 @@ pub async fn set_initial_password(
     let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -1290,6 +1332,7 @@ pub async fn set_initial_password(
     };
     let result =
         issue_session_in_conn_with_meta(&tx, ctx, updated, preserved_method, device_label).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
 
     let _ =
@@ -1321,6 +1364,7 @@ pub async fn remove_local_password(
     let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -1391,6 +1435,7 @@ pub async fn remove_local_password(
         .await?;
     let result =
         issue_session_in_conn_with_meta(&tx, ctx, updated, replacement_auth_method, None).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
 
     let _ =
@@ -1401,15 +1446,36 @@ pub async fn remove_local_password(
 }
 
 /// Revoke every session and token of the user (`token_version + 1` and `user_sessions`) and
-/// clear any pending email-change challenge.
+/// clear any pending email-change challenge. `session_id` is the calling session (A9): it is
+/// locked with its browser group membership first (INV-14), and that member row is deleted.
 ///
 /// # Errors
-/// `Unauthorized` when missing; `ServiceUnavailable` on `i32::MAX` overflow; database failures.
-pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError> {
+/// `Unauthorized` when missing or when the calling session is no longer valid;
+/// `ServiceUnavailable` on `i32::MAX` overflow; database failures.
+pub async fn logout_all(ctx: &AppContext, actor: &Actor, session_id: i64) -> Result<(), AppError> {
+    logout_all_in_browser(ctx, actor, session_id, None, &AuditContext::default())
+        .await
+        .map(|_| ())
+}
+
+/// [`logout_all`] for a request: the calling session's member row is deleted, and its group too
+/// when that was the last member; the group is a verified deletion (cookie cleared) only when
+/// `presented_group_hash` matches it.
+pub(crate) async fn logout_all_in_browser(
+    ctx: &AppContext,
+    actor: &Actor,
+    session_id: i64,
+    presented_group_hash: Option<&str>,
+    audit: &AuditContext,
+) -> Result<Option<DeletedGroup>, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
     let Some(user) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let locked = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
+    if locked.session.user_id != actor.id {
+        return Err(AppError::Unauthorized);
+    }
     let next_tv = checked_next_i32(user.token_version, "token_version")?;
     let next_ec_gen = checked_next_i32(user.email_change_generation, "email_change_generation")?;
     let mut am = user.into_active_model();
@@ -1417,10 +1483,18 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
     Model::clear_email_change_challenge(&mut am, next_ec_gen);
     Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
-    user_sessions::revoke_all_for_user(&tx, actor.id, user_sessions::REASON_LOGOUT_ALL).await?;
+    let revoked =
+        user_sessions::revoke_all_for_user(&tx, actor.id, user_sessions::REASON_LOGOUT_ALL).await?;
+    let deleted =
+        account_sessions::delete_locked_member_in_tx(&tx, &locked, presented_group_hash).await?;
+    account_sessions::audit_logout_all_devices_in_tx(&tx, audit, &locked, revoked).await?;
     tx.commit().await?;
     realtime::publish_control(ctx, ControlSignal::InvalidateUser(actor.id));
-    Ok(())
+    account_sessions::note_logout_all_devices(
+        locked.membership.as_ref().map(|(group, _)| group.pid),
+        actor.pid,
+    );
+    Ok(deleted)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2059,11 +2133,13 @@ pub async fn request_email_change(
 /// Confirm the authenticated user's pending email change (`POST /api/v1/me/email-change/confirm`, API-93).
 ///
 /// Binds email ownership (`VerificationSource::EmailChange`), rotates `token_version + 1`, clears
-/// pending challenge/reset tokens, and issues a fresh JWT session for the confirming client.
+/// pending challenge/reset tokens, and issues a fresh JWT session for the confirming client. The
+/// calling session's browser group member row moves to the fresh session (INV-14).
 pub async fn confirm_email_change(
     ctx: &AppContext,
     actor: &Actor,
     actor_tv: i32,
+    session_id: i64,
     raw_token: &str,
 ) -> Result<LoginResult, AppError> {
     let settings = AppSettings::get(ctx)?;
@@ -2075,6 +2151,7 @@ pub async fn confirm_email_change(
     let Some(user) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
+    let calling = account_sessions::lock_calling_session_in_tx(&tx, session_id).await?;
     if user.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
@@ -2139,6 +2216,7 @@ pub async fn confirm_email_change(
 
     user_sessions::revoke_all_for_user(&tx, user_id, user_sessions::REASON_EMAIL_CHANGED).await?;
     let result = issue_session_in_conn(&tx, ctx, updated).await?;
+    account_sessions::repoint_member_in_tx(&tx, &calling, result.session_id).await?;
     tx.commit().await?;
     Ok(result)
 }

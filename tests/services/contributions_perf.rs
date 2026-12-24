@@ -1,4 +1,4 @@
-//! Performance budgets of the contribution reads and the backfill batch (ADR-056, FEAT-004;
+//! Performance budgets of the contribution reads and the backfill batch (ADR-057, FEAT-004;
 //! design 2.3 and 6): 5,000 members and 200,000 ledger rows.
 //!
 //! - the ranking statement (board page, and the contribution page's standing) under 150 ms p95;

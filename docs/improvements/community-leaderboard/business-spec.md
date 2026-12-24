@@ -2,11 +2,11 @@
 
 > **Status (2026-12-22):**
 >
-> - **Approval.** The owner approved this specification (request record Parts A-C; Part C is binding). Revision 2 followed the first design review and added the owner's addendum of 2026-12-20 on runtime switches (section 12). Revision 3 follows the second design review: rules 28, 41, 43 and 49, and the Q&A row in section 3. Revision 4 follows the third design review and the implementation: rules 28, 30 and 41 (corrections R3-2, R3-3, R3-6 and R3-9 of ADR-056).
+> - **Approval.** The owner approved this specification (request record Parts A-C; Part C is binding). Revision 2 followed the first design review and added the owner's addendum of 2026-12-20 on runtime switches (section 12). Revision 3 follows the second design review: rules 28, 41, 43 and 49, and the Q&A row in section 3. Revision 4 follows the third design review and the implementation: rules 28, 30 and 41 (corrections R3-2, R3-3, R3-6 and R3-9 of ADR-057).
 > - **Implementation.** Implemented and verified on `feat/community-leaderboard`. Nothing is merged or deployed.
-> - **Related documents.** The architecture decision is ADR-056 in `docs/SYSTEM_DESIGN.md` section 17. This document states the business rules. The technical reference is `technical-reference.md`, next to this file, and the operator steps are in `docs/runbooks/community-leaderboard-rollout.md`.
+> - **Related documents.** The architecture decision is ADR-057 in `docs/SYSTEM_DESIGN.md` section 17. This document states the business rules. The technical reference is `technical-reference.md`, next to this file, and the operator steps are in `docs/runbooks/community-leaderboard-rollout.md`.
 
-This is a new feature. Before it, the platform had no points, ledger or leaderboard, and two earlier plans excluded them: `phase-02/01-live-polls-mini-quizzes.md` line 21 and `phase-02/05-discovery-referral-attribution.md` line 22. The owner's decision of 2026-12-20 brings them into scope and supersedes those exclusions (ADR-056). Referrals still earn no points.
+This is a new feature. Before it, the platform had no points, ledger or leaderboard, and two earlier plans excluded them: `phase-02/01-live-polls-mini-quizzes.md` line 21 and `phase-02/05-discovery-referral-attribution.md` line 22. The owner's decision of 2026-12-20 brings them into scope and supersedes those exclusions (ADR-057). Referrals still earn no points.
 
 ## Glossary
 
@@ -220,4 +220,4 @@ An activity earns automatic points only when someone other than the member confi
 
 ## Open questions
 
-None. ADR-056 decides the eight points the owner left open.
+None. ADR-057 decides the eight points the owner left open.

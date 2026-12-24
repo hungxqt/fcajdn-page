@@ -1,5 +1,5 @@
 /*
- * Community leaderboard and member contribution pages (ADR-056, design 4.13).
+ * Community leaderboard and member contribution pages (ADR-057, design 4.13).
  * Layer 1 tokens only. Honor colors appear only on avatar rings (members.css), rank numerals
  * and the honor mark of ranks 1-3. No glow, gradient, shimmer, decorative shadow or hover
  * elevation. The only motions are the podium entrance, the points counter (AnimatedPoints)

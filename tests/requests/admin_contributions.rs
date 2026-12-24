@@ -1,4 +1,4 @@
-//! Admin contribution endpoints (ADR-056, FEAT-002; design 2.4 AC 10-15, 11b, 32, 33, 52).
+//! Admin contribution endpoints (ADR-057, FEAT-002; design 2.4 AC 10-15, 11b, 32, 33, 52).
 
 use axum_test::TestResponse;
 use event_platform::{app::App, models::_entities::users, services::events as event_service};

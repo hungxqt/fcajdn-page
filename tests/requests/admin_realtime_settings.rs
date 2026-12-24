@@ -513,3 +513,88 @@ async fn module_flag_suppression_and_reenable_propagates_live() {
 
     srv.abort();
 }
+
+/// MA-T14-04: only admins read and toggle `multi_account_enabled`; a change writes one
+/// `policy.multi_account_updated` row, a no-op none; bodies are strict (400).
+#[tokio::test]
+#[serial]
+async fn ma_t14_04_multi_account_flag_toggle_is_admin_only_and_audited() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "ma-t14-04-admin@example.test").await;
+        let user = create_user(&ctx, "ma-t14-04-user@example.test", TEST_PASSWORD, true).await;
+        let admin_sess = login(&request, &admin.email, TEST_PASSWORD).await;
+        let user_sess = login(&request, &user.email, TEST_PASSWORD).await;
+        let path = "/api/v1/admin/settings/multi-account";
+
+        let denied_get = request.get(path).with_session(&user_sess).await;
+        assert_eq!(denied_get.status_code(), 403, "{}", denied_get.text());
+        let denied_patch = request
+            .patch(path)
+            .with_session(&user_sess)
+            .json(&json!({ "enabled": true }))
+            .await;
+        assert_eq!(denied_patch.status_code(), 403, "{}", denied_patch.text());
+
+        let current = request.get(path).with_session(&admin_sess).await;
+        assert_eq!(current.status_code(), 200, "{}", current.text());
+        assert_eq!(current.header(CACHE_CONTROL).to_str().unwrap(), "no-store");
+        assert_eq!(json_body(&current.text())["enabled"], false);
+
+        let count = |ctx: loco_rs::app::AppContext| async move {
+            use sea_orm::ConnectionTrait;
+            ctx.db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    "SELECT count(*) AS n FROM admin_audit_logs \
+                     WHERE action = 'policy.multi_account_updated'",
+                ))
+                .await
+                .unwrap()
+                .unwrap()
+                .try_get::<i64>("", "n")
+                .unwrap()
+        };
+
+        let enabled = request
+            .patch(path)
+            .with_session(&admin_sess)
+            .json(&json!({ "enabled": true }))
+            .await;
+        assert_eq!(enabled.status_code(), 200, "{}", enabled.text());
+        let body = json_body(&enabled.text());
+        assert_eq!(body["enabled"], true);
+        assert!(body["updated_at"].is_string());
+        assert_eq!(count(ctx.clone()).await, 1);
+
+        let noop = request
+            .patch(path)
+            .with_session(&admin_sess)
+            .json(&json!({ "enabled": true }))
+            .await;
+        assert_eq!(noop.status_code(), 200, "{}", noop.text());
+        assert_eq!(count(ctx.clone()).await, 1, "a no-op writes no audit row");
+
+        for bad in [
+            json!({ "enabled": "yes" }),
+            json!({ "enabled": true, "x": 1 }),
+            json!({}),
+        ] {
+            let resp = request
+                .patch(path)
+                .with_session(&admin_sess)
+                .json(&bad)
+                .await;
+            assert_eq!(resp.status_code(), 400, "{bad}: {}", resp.text());
+        }
+
+        let disabled = request
+            .patch(path)
+            .with_session(&admin_sess)
+            .json(&json!({ "enabled": false }))
+            .await;
+        assert_eq!(disabled.status_code(), 200, "{}", disabled.text());
+        assert_eq!(json_body(&disabled.text())["enabled"], false);
+        assert_eq!(count(ctx.clone()).await, 2);
+    })
+    .await;
+}

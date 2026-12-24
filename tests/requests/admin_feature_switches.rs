@@ -1,4 +1,4 @@
-//! Runtime feature switches (ADR-056, FEAT-003, Addendum 2026-12-20 (1); design 2.4 AC 39-44,
+//! Runtime feature switches (ADR-057, FEAT-003, Addendum 2026-12-20 (1); design 2.4 AC 39-44,
 //! 48; plan R3-8): `GET` and `PATCH /api/v1/admin/settings/feature-switches`, the snapshot, the
 //! rollout guard and the boot behaviour.
 

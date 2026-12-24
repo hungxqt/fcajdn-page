@@ -14,6 +14,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { BadgeExportModal } from '../../../components/admin/badges/BadgeExportModal';
+import { OfflineDiscardDialog } from '../../../components/check-in/OfflineDiscardDialog';
 import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { Checkbox } from '../../../components/ui/Checkbox';
@@ -22,6 +23,7 @@ import { LiveStatusBadge } from '../../../components/ui/LiveStatusBadge';
 import { Toggle } from '../../../components/ui/Toggle';
 import { CheckInResult } from '../../../components/check-in/CheckInResult';
 import { QrScannerPanel } from '../../../components/check-in/QrScannerPanel';
+import { pendingCheckInsNotice } from '../../../hooks/useOwnPendingCheckIns';
 import { eventStatusBadgeTone, eventStatusLabel, formatDateRange, formatEventDateTime } from '../../../lib/format';
 import { CheckInHistoryPanel } from './CheckInHistoryPanel';
 import { GuestSearchPanel } from './GuestSearchPanel';
@@ -49,13 +51,15 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
   const { selectedEventLoading, selectedEvent, selectedEventError, availability, windowBounds,
     submitCredential, retryCredential, submitting, currentOutcome, scanMode,
     setScanMode, feedbackEnabled, setFeedbackEnabled, setManualOpen, scannerRestartToken,
-    prepareNextScan, sessionLog, isGlobalAdmin, browserOffline, isOffline, primeAudio, playFeedback, offlinePackSummary, offlineOutbox,
+    prepareNextScan, sessionLog, isGlobalAdmin, browserOffline, isOffline, primeAudio, playFeedback, offlinePackSummary,
+    pendingCount, pendingDeadline, quarantinedCount, sessionEndsSoon, renewingSession, renewError, extendSession,
     downloadingPack, packError, syncingOutbox, syncError, lastSyncReport, downloadPack,
     removePack, syncPendingNow } = model;
   const resultRef = useRef<HTMLElement | null>(null);
   const scannerRegionRef = useRef<HTMLElement | null>(null);
   const [badgesOpen, setBadgesOpen] = useState(false);
   const [kioskSettingsOpen, setKioskSettingsOpen] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
 
   const canConfigureKiosk = Boolean(
     selectedEvent &&
@@ -79,7 +83,7 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
 
   const checkInOpen = !availability.hardBlocked;
   const { canDownloadPack } = availability;
-  const showOfflinePack = canDownloadPack || offlinePackSummary || offlineOutbox.length > 0
+  const showOfflinePack = canDownloadPack || offlinePackSummary || pendingCount > 0 || quarantinedCount > 0
     || packError || syncError || lastSyncReport;
 
   const handleNextScan = () => {
@@ -165,9 +169,9 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
                     Offline pack ready ({offlinePackSummary.totalEntries} tickets)
                   </Badge>
                 ) : null}
-                {offlineOutbox.length > 0 ? (
+                {pendingCount > 0 ? (
                   <Badge tone="ink" className="tabular-nums">
-                    {offlineOutbox.length} queued offline
+                    {pendingCount} queued offline
                   </Badge>
                 ) : null}
               </div>
@@ -260,7 +264,7 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
                     Clear cached pack
                   </Button>
                 ) : null}
-                {offlineOutbox.length > 0 ? (
+                {pendingCount > 0 ? (
                   <Button
                     size="sm"
                     loading={syncingOutbox}
@@ -268,11 +272,43 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
                     onClick={() => void syncPendingNow()}
                   >
                     <UploadCloud className="size-4" aria-hidden="true" />
-                    Sync {offlineOutbox.length} offline check-ins
+                    Sync {pendingCount} offline check-ins
+                  </Button>
+                ) : null}
+                {pendingCount > 0 ? (
+                  <Button
+                    size="sm"
+                    variant="destructive-outline"
+                    disabled={browserOffline || syncingOutbox}
+                    onClick={() => setDiscardOpen(true)}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    Discard check-ins
                   </Button>
                 ) : null}
               </div>
             </div>
+
+            {pendingCount > 0 ? (
+              <p className="ui-m-0 text-sm text-text-muted" role="status">
+                {pendingCheckInsNotice(pendingCount, pendingDeadline)}
+              </p>
+            ) : null}
+            {quarantinedCount > 0 ? (
+              // Quarantined records cannot be read, so they offer no Discard and leave at their deadline (A13).
+              <p className="ui-m-0 text-sm text-text-muted" role="status">
+                {quarantinedCount} {quarantinedCount === 1 ? 'check-in' : 'check-ins'} could not be read and cannot be synced.
+              </p>
+            ) : null}
+            {offlinePackSummary && sessionEndsSoon ? (
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3 rounded-md bg-surface-muted p-3 text-sm text-text-muted">
+                <span>Your session ends soon. Extend it to keep the offline attendee list available.</span>
+                <Button size="sm" variant="outline" loading={renewingSession} disabled={browserOffline} onClick={() => void extendSession()}>
+                  Extend session
+                </Button>
+                {renewError ? <span className="text-status-error-text" role="alert">{renewError}</span> : null}
+              </div>
+            ) : null}
 
             {packError ? (
               <div className="ui-flex ui-gap-2 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-3 ui-text-sm text-status-error-text" role="alert">
@@ -334,6 +370,13 @@ export function SelectedEventCheckIn({ model, changeEventButtonRef }: {
           />
         </>
       ) : null}
+      <OfflineDiscardDialog
+        open={discardOpen}
+        eventId={selectedEvent.id}
+        eventTitle={selectedEvent.title}
+        onClose={() => setDiscardOpen(false)}
+        onDiscarded={() => setDiscardOpen(false)}
+      />
     </div>
   );
 }

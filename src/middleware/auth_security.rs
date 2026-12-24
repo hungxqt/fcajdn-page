@@ -2,7 +2,7 @@
 
 use axum::{
     extract::{Request, State},
-    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Router as AXRouter,
@@ -23,14 +23,14 @@ use crate::{
         user_sessions as session_model,
     },
     services::{
-        auth_metrics::{self, CsrfFailureReason},
+        auth_metrics::{self, AccountContextMismatchMetric, CsrfFailureReason},
         cookies::{self, CookieReadError},
         csrf, tokens,
     },
     settings::{normalize_origin, AppSettings},
 };
 
-const PRE_AUTH_CSRF_PATHS: [&str; 13] = [
+const PRE_AUTH_CSRF_PATHS: [&str; 16] = [
     "/api/v1/auth/register",
     "/api/v1/auth/verify-email",
     "/api/v1/auth/resend-verification",
@@ -44,9 +44,18 @@ const PRE_AUTH_CSRF_PATHS: [&str; 13] = [
     "/api/v1/notification-preferences/unsubscribe",
     "/api/v1/rsvp-reconfirmation/inspect",
     "/api/v1/rsvp-reconfirmation/respond",
+    // Multi-account Switch: usable in chooser state (no active session) with a `p.*` token.
+    "/api/v1/auth/accounts/switch",
+    "/api/v1/auth/accounts/remove",
+    "/api/v1/auth/accounts/logout-all",
 ];
 
 const LOGOUT_PATH: &str = "/api/v1/auth/logout";
+const LOGOUT_ALL_ACCOUNTS_PATH: &str = "/api/v1/auth/accounts/logout-all";
+const EVENT_STREAM_PATH: &str = "/api/v1/events/stream";
+const ACCOUNT_CONTEXT_HEADER: &str = "x-account-context";
+const ACCOUNT_CONTEXT_QUERY_KEY: &str = "account_context";
+const ACCOUNT_RESOLVED_HEADER: HeaderName = HeaderName::from_static("x-account-resolved");
 
 /// Verified cookie session attached by CSRF middleware so `CurrentUser` avoids duplicate queries.
 #[derive(Clone)]
@@ -174,12 +183,12 @@ async fn handle_cors(State(ctx): State<Arc<AppContext>>, req: Request, next: Nex
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,
                 HeaderValue::from_static(
-                    "Content-Type, X-CSRF-Token, X-Step-Up-Token, X-Login-Attempt-Id, X-Auth-Attempt, If-Match, If-None-Match, Upload-Attempt-ID, Last-Event-ID",
+                    "Content-Type, X-CSRF-Token, X-Step-Up-Token, X-Login-Attempt-Id, X-Auth-Attempt, If-Match, If-None-Match, Upload-Attempt-ID, Last-Event-ID, X-Account-Context",
                 ),
             );
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                HeaderValue::from_static("ETag, Retry-After"),
+                HeaderValue::from_static("ETag, Retry-After, X-Account-Resolved"),
             );
             r.headers_mut().insert(
                 header::ACCESS_CONTROL_MAX_AGE,
@@ -212,7 +221,7 @@ async fn handle_cors(State(ctx): State<Arc<AppContext>>, req: Request, next: Nex
             );
             resp.headers_mut().insert(
                 header::ACCESS_CONTROL_EXPOSE_HEADERS,
-                HeaderValue::from_static("ETag, Retry-After"),
+                HeaderValue::from_static("ETag, Retry-After, X-Account-Resolved"),
             );
         }
     }
@@ -473,6 +482,11 @@ impl MiddlewareLayer for CsrfProtectionLayer {
 /// auth-lifecycle endpoints and kiosk/check-in routes strictly scoped to `locked_event_id` are
 /// permitted across `/api/v1/*`. Every other `/api/v1/*` request fails uniformly with
 /// `403 kiosk_session_locked`.
+///
+/// The same layer runs the account-context guard first (ADR-multi-account 3.6): a request whose
+/// `X-Account-Context` (or the SSE `account_context` query parameter) differs from the identity
+/// of its cookie session answers `409 account_context_mismatch`, and a request without one gets
+/// `X-Account-Resolved: <user pid | anonymous>` on its response. Not behind the feature flag.
 pub struct KioskSessionLockLayer {
     ctx: Arc<AppContext>,
 }
@@ -606,6 +620,121 @@ pub(crate) async fn is_kiosk_locked_request_allowed<C: sea_orm::ConnectionTrait>
     Ok(event_id == Some(locked_event_id))
 }
 
+/// Error response with `Cache-Control: no-store` (guard answers carry no account data).
+fn no_store_error_response(err: AppError) -> Response {
+    let mut resp = app_error_response(err);
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    resp
+}
+
+/// The identity a tab declares with `X-Account-Context` (or the SSE `account_context` query
+/// parameter), and the identity the session cookie resolves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AccountContext {
+    Anonymous,
+    User(Uuid),
+}
+
+impl AccountContext {
+    /// Exactly `anonymous` or a canonical lowercase hyphenated UUID.
+    fn parse(raw: &str) -> Option<Self> {
+        if raw == "anonymous" {
+            return Some(Self::Anonymous);
+        }
+        let parsed = Uuid::parse_str(raw).ok()?;
+        (parsed.hyphenated().to_string() == raw).then_some(Self::User(parsed))
+    }
+
+    fn header_value(self) -> Option<HeaderValue> {
+        match self {
+            Self::Anonymous => Some(HeaderValue::from_static("anonymous")),
+            Self::User(pid) => HeaderValue::from_str(&pid.hyphenated().to_string()).ok(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ContextMismatch {
+    label: &'static str,
+    metric: AccountContextMismatchMetric,
+}
+
+fn account_context_mismatch(
+    declared: AccountContext,
+    resolved: AccountContext,
+) -> Option<ContextMismatch> {
+    let (label, metric) = match (declared, resolved) {
+        (AccountContext::User(a), AccountContext::User(b)) if a != b => (
+            "identity_changed",
+            AccountContextMismatchMetric::IdentityChanged,
+        ),
+        (AccountContext::Anonymous, AccountContext::User(_)) => {
+            ("signed_in", AccountContextMismatchMetric::SignedIn)
+        }
+        (AccountContext::User(_), AccountContext::Anonymous) => {
+            ("signed_out", AccountContextMismatchMetric::SignedOut)
+        }
+        _ => return None,
+    };
+    Some(ContextMismatch { label, metric })
+}
+
+/// Identity discovery routes answer whoever the cookie is; they are never compared.
+fn is_account_context_exempt(method: &Method, path: &str) -> bool {
+    *method == Method::GET && matches!(path, "/api/v1/auth/bootstrap" | "/api/v1/auth/csrf")
+}
+
+fn parse_account_context_header(
+    headers: &HeaderMap,
+) -> std::result::Result<Option<AccountContext>, AppError> {
+    let mut values = headers.get_all(ACCOUNT_CONTEXT_HEADER).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(AppError::InvalidAccountContext);
+    }
+    first
+        .to_str()
+        .ok()
+        .and_then(AccountContext::parse)
+        .map(Some)
+        .ok_or(AppError::InvalidAccountContext)
+}
+
+fn parse_account_context_query(
+    query: Option<&str>,
+) -> std::result::Result<Option<AccountContext>, AppError> {
+    let Some(raw_query) = query else {
+        return Ok(None);
+    };
+    let mut found = None;
+    for pair in raw_query.split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key != ACCOUNT_CONTEXT_QUERY_KEY {
+            continue;
+        }
+        if found.is_some() {
+            return Err(AppError::InvalidAccountContext);
+        }
+        found = Some(AccountContext::parse(value).ok_or(AppError::InvalidAccountContext)?);
+    }
+    Ok(found)
+}
+
+/// The request's declared account context: the `account_context` query parameter on
+/// `GET /api/v1/events/stream` (`EventSource` cannot set headers), else `X-Account-Context`.
+fn parse_account_context(req: &Request) -> std::result::Result<Option<AccountContext>, AppError> {
+    if *req.method() == Method::GET && req.uri().path() == EVENT_STREAM_PATH {
+        parse_account_context_query(req.uri().query())
+    } else {
+        parse_account_context_header(req.headers())
+    }
+}
+
 fn kiosk_locked_response() -> Response {
     let mut resp = app_error_response(AppError::KioskSessionLocked);
     resp.headers_mut().insert(
@@ -615,7 +744,7 @@ fn kiosk_locked_response() -> Response {
     resp
 }
 
-async fn enforce_kiosk_lock(
+async fn enforce_session_guard(
     State(ctx): State<Arc<AppContext>>,
     mut req: Request,
     next: Next,
@@ -623,6 +752,22 @@ async fn enforce_kiosk_lock(
     if !req.uri().path().starts_with("/api/v1/") || req.method() == Method::OPTIONS {
         return next.run(req).await;
     }
+
+    let exempt = is_account_context_exempt(req.method(), req.uri().path());
+    let declared = if exempt {
+        None
+    } else {
+        match parse_account_context(&req) {
+            Ok(declared) => declared,
+            Err(err) => {
+                auth_metrics::record_account_context_mismatch(
+                    AccountContextMismatchMetric::Invalid,
+                );
+                tracing::debug!("rejected malformed account context");
+                return no_store_error_response(err);
+            }
+        }
+    };
 
     let session_user = if let Some(pre) = req.extensions().get::<AuthenticatedSession>().cloned() {
         Some((pre.session, pre.user))
@@ -642,6 +787,27 @@ async fn enforce_kiosk_lock(
             _ => None,
         }
     };
+
+    // Account-context check (ADR-multi-account 3.6, INV-10), before the kiosk check.
+    let resolved = session_user
+        .as_ref()
+        .map_or(AccountContext::Anonymous, |(_, user)| {
+            AccountContext::User(user.pid)
+        });
+    if let Some(declared) = declared {
+        if let Some(reason) = account_context_mismatch(declared, resolved) {
+            let signing_out_ended_session = resolved == AccountContext::Anonymous
+                && req.method() == Method::POST
+                && matches!(req.uri().path(), LOGOUT_PATH | LOGOUT_ALL_ACCOUNTS_PATH);
+            if !signing_out_ended_session {
+                auth_metrics::record_account_context_mismatch(reason.metric);
+                tracing::debug!(reason = reason.label, "account context mismatch");
+                return no_store_error_response(AppError::AccountContextMismatch {
+                    reason: reason.label,
+                });
+            }
+        }
+    }
 
     if let Some((session, user)) = session_user {
         let is_active = user
@@ -667,7 +833,18 @@ async fn enforce_kiosk_lock(
     }
 
     req.extensions_mut().insert(KioskLockChecked);
-    next.run(req).await
+    let echo = if exempt || declared.is_some() {
+        None
+    } else {
+        resolved.header_value()
+    };
+    let mut response = next.run(req).await;
+    if let Some(value) = echo {
+        response
+            .headers_mut()
+            .insert(ACCOUNT_RESOLVED_HEADER, value);
+    }
+    response
 }
 
 impl MiddlewareLayer for KioskSessionLockLayer {
@@ -686,7 +863,7 @@ impl MiddlewareLayer for KioskSessionLockLayer {
     fn apply(&self, app: AXRouter<AppContext>) -> Result<AXRouter<AppContext>> {
         Ok(app.layer(axum::middleware::from_fn_with_state(
             Arc::clone(&self.ctx),
-            enforce_kiosk_lock,
+            enforce_session_guard,
         )))
     }
 }
@@ -788,5 +965,139 @@ mod kiosk_lock_route_tests {
             ),
             Some(ev_pid)
         );
+    }
+}
+
+#[cfg(test)]
+mod account_context_tests {
+    use axum::body::Body;
+
+    use super::*;
+
+    fn request(uri: &str, headers: &[&str]) -> Request {
+        let mut builder = axum::http::Request::builder().method(Method::GET).uri(uri);
+        for value in headers {
+            builder = builder.header(ACCOUNT_CONTEXT_HEADER, *value);
+        }
+        builder.body(Body::empty()).unwrap()
+    }
+
+    fn is_invalid(result: std::result::Result<Option<AccountContext>, AppError>) -> bool {
+        matches!(result, Err(AppError::InvalidAccountContext))
+    }
+
+    /// MA-T3-06: malformed shapes answer 400 `invalid_account_context`.
+    #[test]
+    fn ma_t3_06_malformed_account_context_headers_are_invalid() {
+        let pid = Uuid::new_v4().hyphenated().to_string();
+        let upper = pid.to_ascii_uppercase();
+        let too_long = format!("{pid}0");
+        assert_eq!(too_long.len(), 37);
+        let braced = format!("{{{pid}}}");
+        let simple = Uuid::parse_str(&pid).unwrap().simple().to_string();
+        for bad in [
+            "x",
+            "",
+            too_long.as_str(),
+            upper.as_str(),
+            braced.as_str(),
+            simple.as_str(),
+            "Anonymous",
+            " anonymous",
+        ] {
+            assert!(
+                is_invalid(parse_account_context(&request("/api/v1/me", &[bad]))),
+                "{bad:?}"
+            );
+        }
+        assert!(
+            is_invalid(parse_account_context(&request(
+                "/api/v1/me",
+                &["anonymous", "anonymous"]
+            ))),
+            "two header values"
+        );
+    }
+
+    #[test]
+    fn ma_t3_06_valid_account_context_headers_parse() {
+        let pid = Uuid::new_v4();
+        assert_eq!(
+            parse_account_context(&request("/api/v1/me", &[&pid.hyphenated().to_string()]))
+                .unwrap(),
+            Some(AccountContext::User(pid))
+        );
+        assert_eq!(
+            parse_account_context(&request("/api/v1/me", &["anonymous"])).unwrap(),
+            Some(AccountContext::Anonymous)
+        );
+        assert_eq!(
+            parse_account_context(&request("/api/v1/me", &[])).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn event_stream_reads_the_query_parameter_instead_of_the_header() {
+        let pid = Uuid::new_v4();
+        let uri = format!("/api/v1/events/stream?topics=x&account_context={pid}");
+        assert_eq!(
+            parse_account_context(&request(&uri, &["x"])).unwrap(),
+            Some(AccountContext::User(pid)),
+            "the header is ignored on the stream"
+        );
+        assert_eq!(
+            parse_account_context(&request("/api/v1/events/stream", &[])).unwrap(),
+            None
+        );
+        for bad in [
+            format!("/api/v1/events/stream?account_context={pid}&account_context={pid}"),
+            "/api/v1/events/stream?account_context=x".to_string(),
+            "/api/v1/events/stream?account_context".to_string(),
+            format!(
+                "/api/v1/events/stream?account_context={}",
+                pid.hyphenated().to_string().to_ascii_uppercase()
+            ),
+        ] {
+            assert!(
+                is_invalid(parse_account_context(&request(&bad, &[]))),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn mismatch_reasons_follow_declared_and_resolved_identity() {
+        let a = AccountContext::User(Uuid::new_v4());
+        let b = AccountContext::User(Uuid::new_v4());
+        let anon = AccountContext::Anonymous;
+        assert_eq!(account_context_mismatch(a, a), None);
+        assert_eq!(account_context_mismatch(anon, anon), None);
+        assert_eq!(
+            account_context_mismatch(a, b).map(|m| m.label),
+            Some("identity_changed")
+        );
+        assert_eq!(
+            account_context_mismatch(anon, a).map(|m| m.label),
+            Some("signed_in")
+        );
+        assert_eq!(
+            account_context_mismatch(a, anon).map(|m| m.label),
+            Some("signed_out")
+        );
+    }
+
+    #[test]
+    fn only_bootstrap_and_csrf_gets_are_exempt() {
+        assert!(is_account_context_exempt(
+            &Method::GET,
+            "/api/v1/auth/bootstrap"
+        ));
+        assert!(is_account_context_exempt(&Method::GET, "/api/v1/auth/csrf"));
+        assert!(!is_account_context_exempt(
+            &Method::POST,
+            "/api/v1/auth/csrf"
+        ));
+        assert!(!is_account_context_exempt(&Method::GET, "/api/v1/me"));
     }
 }

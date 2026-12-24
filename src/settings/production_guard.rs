@@ -45,6 +45,12 @@ pub fn production_findings(
     {
         findings.push("auth_session cookies must use the '__Host-' prefix in production");
     }
+    if !auth_session
+        .effective_group_cookie_name()
+        .starts_with("__Host-")
+    {
+        findings.push("auth_session group cookie must use the __Host- prefix in production");
+    }
     if auth_session.cookie_same_site == CookieSameSite::None {
         findings.push("auth_session.cookie_same_site must not be 'none' in production");
     }
@@ -547,6 +553,21 @@ mod tests {
         assert!(
             findings(&samesite_none, GOOD_UNSUB, GOOD_URL, &good_origins())
                 .contains(&"auth_session.cookie_same_site must not be 'none' in production")
+        );
+    }
+
+    /// MA-T1-08 (part 1): a production group cookie without `__Host-` is refused.
+    #[test]
+    fn ma_t1_08_production_refuses_a_group_cookie_without_host_prefix() {
+        let s = good_auth_session();
+        assert_eq!(s.effective_group_cookie_name(), "__Host-eh_session_group");
+        assert!(findings(&s, GOOD_UNSUB, GOOD_URL, &good_origins()).is_empty());
+
+        let mut plain = good_auth_session();
+        plain.group_cookie_name = "eh_session_group".to_string();
+        assert_eq!(
+            findings(&plain, GOOD_UNSUB, GOOD_URL, &good_origins()),
+            vec!["auth_session group cookie must use the __Host- prefix in production"]
         );
     }
 

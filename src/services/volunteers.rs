@@ -1243,7 +1243,7 @@ pub async fn batch_complete_assignments(
         .filter_map(|pid| by_pid.get(&pid).cloned())
         .collect();
 
-    // Points for completed volunteer tasks once the event is completed (ADR-056); a published
+    // Points for completed volunteer tasks once the event is completed (ADR-057); a published
     // event is credited by the completion hook instead.
     let contribution_changes = if outcome == VolunteerCompletionOutcome::Completed
         && event_status == EventStatus::Completed

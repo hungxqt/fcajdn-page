@@ -1,4 +1,4 @@
-//! Contribution SSE notices (ADR-056, FEAT-006; design 3.8, 4.12, AC 27 and 27b, plan R3-6 and
+//! Contribution SSE notices (ADR-057, FEAT-006; design 3.8, 4.12, AC 27 and 27b, plan R3-6 and
 //! R3-7): the per-member topics published by the writing process at commit, and the api
 //! process's notice watcher (`community:leaderboard`, `admin:contributions`).
 //!

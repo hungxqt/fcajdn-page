@@ -757,7 +757,7 @@ async fn member_profile_rate_limit_returns_429_with_retry_after_and_no_store() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Community leaderboard opt-in (ADR-056, FEAT-006; design 3.9, 5.2; AC 37 backend, 51 backend)
+// Community leaderboard opt-in (ADR-057, FEAT-006; design 3.9, 5.2; AC 37 backend, 51 backend)
 // and public member avatar caching (AC 47).
 // ---------------------------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-//! `contributions_backfill` (ADR-056; design 4.9; FR-PTS-30/31): credit pre-existing verified
+//! `contributions_backfill` (ADR-057; design 4.9; FR-PTS-30/31): credit pre-existing verified
 //! activities through the reconciler, in keyset batches, resumably and idempotently.
 //!
 //! Phase 1 plans completed events by ascending id, phase 2 topics by ascending id. An apply batch

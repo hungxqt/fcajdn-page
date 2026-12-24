@@ -1,4 +1,4 @@
-//! Admin contribution endpoints (ADR-056, design 4.7) under `/api/v1/admin/contributions`.
+//! Admin contribution endpoints (ADR-057, design 4.7) under `/api/v1/admin/contributions`.
 //!
 //! Every route uses `RequireAdmin` (active, verified admin, MFA policy); the capability is checked
 //! inside the service transaction on every request. Writes take the step-up proof from

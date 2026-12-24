@@ -1,5 +1,5 @@
 //! `GET /theme-init.js`: the pre-render theme script, with the admin runtime switch
-//! `ink_theme_enabled` baked in (plan D1, A9; ADR-056 decision 13; design 2.4 AC 39, 45).
+//! `ink_theme_enabled` baked in (plan D1, A9; ADR-057 decision 13; design 2.4 AC 39, 45).
 
 use axum::http::header;
 use event_platform::{

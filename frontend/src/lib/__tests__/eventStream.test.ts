@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { EventStreamManager, type EventSourceLike } from '../eventStream';
+import { applyBootstrapIdentity } from '../accountContext';
+import { buildEventStreamUrl, EventStreamManager, type EventSourceLike } from '../eventStream';
 import {
   DISABLED_REALTIME_CONFIG,
   REALTIME_MODULE_KEYS,
@@ -336,5 +337,73 @@ describe('EventStreamManager', () => {
     const removeSpy = vi.spyOn(document, 'removeEventListener');
     manager.reset();
     expect(removeSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+  });
+
+  it('MA-T3-10: carries the tab identity in the stream URL and rebuilds it on reconnect', () => {
+    const urls: string[] = [];
+    const sources: MockEventSource[] = [];
+    const manager = new EventStreamManager({
+      sourceFactory: (url) => {
+        urls.push(url);
+        const s = new MockEventSource();
+        sources.push(s);
+        return s;
+      },
+      configFetcher: async () => enabledConfig({}, 1),
+    });
+    const pid = '0b2f8a6e-5a43-4c8e-9a51-0f4c2a7d1e01';
+
+    // No identity known yet (no provider): the plain endpoint, as before.
+    expect(buildEventStreamUrl()).toBe('/api/v1/events/stream');
+    applyBootstrapIdentity(pid);
+    manager.applyConfig(enabledConfig({}, 1));
+    manager.setAuthKey(`authenticated:${pid}:unlocked:${pid}`);
+    manager.subscribe({ module: 'realtime.public_events', topics: ['public:events'], onInvalidate: vi.fn() });
+    expect(urls[0]).toBe(`/api/v1/events/stream?account_context=${pid}`);
+
+    // The identity changes in place: the next connection uses the new value.
+    sources[0].triggerOpen();
+    applyBootstrapIdentity('anonymous');
+    manager.setAuthKey('unauthenticated:guest:unlocked:anonymous');
+    expect(urls[1]).toBe('/api/v1/events/stream?account_context=anonymous');
+    manager.reset();
+  });
+
+  it('suspend() keeps the stream closed until resume(), whatever else happens', () => {
+    const sources: MockEventSource[] = [];
+    const manager = new EventStreamManager({
+      sourceFactory: () => {
+        const s = new MockEventSource();
+        sources.push(s);
+        return s;
+      },
+      configFetcher: async () => enabledConfig({}, 1),
+    });
+    manager.applyConfig(enabledConfig({}, 1));
+    manager.setAuthKey('authenticated:u1:unlocked');
+    const onResync = vi.fn();
+    manager.subscribe({
+      module: 'realtime.public_events',
+      topics: ['public:events'],
+      onInvalidate: vi.fn(),
+      onResync,
+    });
+    sources[0].triggerOpen();
+
+    manager.suspend();
+    expect(sources[0].close).toHaveBeenCalledTimes(1);
+    expect(manager.getSnapshot().status).toBe('paused');
+    expect(manager.isSuspended()).toBe(true);
+
+    manager.setAuthKey('authenticated:u1:unlocked:blocked');
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(60_000);
+    expect(sources).toHaveLength(1);
+
+    manager.resume();
+    expect(sources).toHaveLength(2);
+    sources[1].triggerOpen();
+    expect(onResync).toHaveBeenCalledWith({ reason: 'reconnected' });
+    manager.reset();
   });
 });

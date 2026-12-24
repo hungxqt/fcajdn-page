@@ -838,7 +838,7 @@ pub async fn admin_moderate(
         None
     };
 
-    // Topic proposal points follow the approval (ADR-056); the hook reads the audit row above.
+    // Topic proposal points follow the approval (ADR-057); the hook reads the audit row above.
     let contribution_changes = if from_status == to_status {
         crate::services::contributions::ContributionChangeSet::default()
     } else {
