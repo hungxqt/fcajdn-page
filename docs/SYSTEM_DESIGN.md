@@ -2032,6 +2032,8 @@ Quy tắc bắt buộc:
 
 Hai bảng v1.2 còn lại trong M1 đến M5 chỉ để lưu trữ; từ M3 chúng không còn trong bất kỳ transaction nào.
 
+**Sổ cái điểm đóng góp (ADR-057).** Mọi transaction ghi `contribution_entries` khóa các sự kiện sẽ được ghi dòng (`FOR UPDATE` ở luồng có hook, `FOR KEY SHARE` theo `id` ở các luồng khác) trước, rồi mới tới `users` (`FOR SHARE`, theo `id` tăng dần), grant, dòng bằng chứng, và cuối cùng là khóa lá `contribution_ledger_state` `FOR UPDATE`. Sau khóa lá chỉ còn các kiểm tra khóa ngoại. Thứ tự chi tiết và trường hợp `40P01` còn lại: `docs/improvements/community-leaderboard/technical-reference.md` mục 5.
+
 > **Hiện trạng v1.2: phân tích thứ tự khóa cũ (giữ làm lịch sử).** `speaker_profiles` luôn khóa **sau** `users`. Hai use case của Phase 2 khóa `users` trước rồi mới ghi bảng speaker: gửi đơn (`users` `FOR SHARE` → `INSERT speaker_applications`, partial unique index bảo đảm một đơn `pending`) và sửa hồ sơ Speaker (`users` `FOR SHARE` → `speaker_profiles` `FOR UPDATE`). Không deadlock với duyệt, từ chối, thu hồi, khóa tài khoản: `INSERT` chỉ chờ một transaction chưa commit đang ghi dòng `pending` xung đột, mà duyệt chỉ ghi dòng đó sau khi đã giữ user `FOR UPDATE` (xung đột với `FOR SHARE` của ta); từ chối không khóa user; thu hồi và khóa tài khoản chỉ khóa `users`; `KEY SHARE` của kiểm tra FK tương thích với `FOR SHARE`. Phân tích này chỉ còn giá trị cho giai đoạn M1 đến M2.
 
 ### 5.7. Error propagation
@@ -3658,6 +3660,12 @@ Migration `m20261218_061301_add_account_session_groups` (chỉ thêm, `SET LOCAL
 - Một thành viên tham chiếu phiên của chính người dùng đó; mỗi phiên vẫn có thời hạn, quyền và trạng thái xác thực riêng (24 giờ không hoạt động, 7 ngày tuyệt đối) và hiện trong Active sessions của chủ tài khoản như một thiết bị bình thường. Nhóm và cookie nhóm hết hạn 7 ngày sau lần thêm tài khoản cuối; task `session_cleanup` xóa nhóm đã hết hạn quá `cleanup_retention_days`.
 - Không có bảng mới cho check-in offline: hàng đợi nằm trên thiết bị (IndexedDB `eventhub-offline-check-in-v2`, mã hóa theo chủ sở hữu); server chỉ thêm `synced_at` và audit `check_in.offline_discarded`.
 
+### 6.29. Hệ thống điểm đóng góp cộng đồng (ADR-057)
+
+- Migration thuận `m20261221_035136_add_community_contributions` thêm 9 bảng: `contribution_rules`, `contribution_ledger_state`, `contribution_entries` (sổ cái chỉ ghi thêm), `contribution_operations`, `contribution_evidence`, `contribution_backfill_runs`, `contribution_reconcile_queue`, `member_leaderboard_settings`, `admin_capability_grants`; định nghĩa lại hai audit CHECK; `harden.sql` thu hồi `UPDATE, DELETE` trên các bảng chỉ ghi thêm.
+- Hai công tắc runtime là dòng `system_feature_flags` (`community_leaderboard_enabled`, `ink_theme_enabled`), không được migration seed.
+- Chi tiết cột, ràng buộc, thứ tự khóa và hàng đợi sửa lệch: `docs/improvements/community-leaderboard/technical-reference.md`.
+
 ## 7. Authentication & Authorization
 
 > **Phạm vi v1.3.** Mục này giữ nguyên mô hình xác thực đã được kiểm chứng ở v1.2 (JWT HS512, `token_version`, request generation cho email xác minh và reset mật khẩu, ADR-012, ADR-014) và thay mô hình phân quyền. **Hiện trạng v1.2** (đã hiện thực trên `main`): ba vai trò nền tảng `user`, `speaker`, `admin`; Speaker là vai trò toàn cục, sở hữu event qua `events.speaker_id`. **Đích v1.3** (đã hiện thực ở M3, `m20261303_000001_transition_user_roles`): hai vai trò nền tảng `user`, `admin`; Speaker và Attendee là loại tham gia theo từng event (`event_participations.participation_type`); chỉ Admin quản lý event. **Chuyển đổi**: Phase M3 (đã hoàn thành 2026-11-15; vai trò, policy, endpoint), chi tiết ở 16.3. Sau M3, Admin có thể đổi vai trò `user`/`admin` của tài khoản khác qua API (commit `ce151f1`, xem ghi chú ở 7.9.1).
@@ -4220,6 +4228,13 @@ Việc thêm chạy trong transaction đăng nhập theo một thứ tự khóa 
 
 **Check-in offline.** Check-in chưa đồng bộ thuộc về tài khoản đã quét: không có đăng xuất, hết phiên, chuyển tài khoản hay khởi động lại nào xóa, lộ hay chuyển chủ chúng. Chúng chỉ rời thiết bị qua câu trả lời sync, thao tác hủy của chính chủ, hoặc hạn sync (24 giờ sau `ends_at`, theo đồng hồ đã được server xác nhận). Danh sách người tham dự (roster) vẫn gắn với phiên và bị xóa ngay khi biết phiên không còn hợp lệ. Chi tiết: 11.26 và ADR-056.
 
+### 7.19. Quyền điểm đóng góp và công tắc runtime (ADR-057)
+
+- Ba capability `contributions.view`, `contributions.manage`, `contributions.configure` trong `admin_capability_grants`, chỉ cấp hoặc thu hồi qua task CLI `contribution_access`; chỉ có hiệu lực với admin toàn cục đang hoạt động, email đã xác minh, MFA theo `require_mfa_for_admins`.
+- Mọi thao tác ghi điểm cần step-up `admin_security_action` (mỗi thao tác một proof), idempotency key, lý do nội bộ và một dòng audit; admin không thao tác điểm cho chính mình. Nhật ký audit trung tâm chỉ trả dòng `contribution.*` và `contribution_rule.*` cho người có capability.
+- Công tắc "Ink theme": mọi admin; "Community leaderboard": `contributions.configure` + step-up, kèm điều kiện rollout.
+- Chi tiết: `docs/improvements/community-leaderboard/technical-reference.md`.
+
 ## 8. REST API Design
 
 Toàn bộ route dưới đây là **thiết kế** của ứng dụng. Route duy nhất Loco cung cấp sẵn là `/_ping`, `/_health`, `/_readiness`. Route auth của starter (`/api/auth/*`) được đổi prefix và chỉnh hành vi như mô tả.
@@ -4464,7 +4479,7 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | **API-116** | **POST** | `/api/v1/admin/events/{event_id}/registrations/batch-review` | **v1.12 (Wave 3 F20):** Duyệt / từ chối hàng loạt `1..=50` đơn `pending` nguyên tử | `RequireAdmin` | **200** | — |
 | **API-117** | **POST** | `/api/v1/notification-preferences/unsubscribe-one-click` | **v1.12 (Wave 3 F22):** Hủy đăng ký 1 chạm RFC 8058 (`List-Unsubscribe=One-Click`) | Token-signed | **200** | — |
 | — | **GET** | `/robots.txt`, `/sitemap.xml`, `/events/{event_id}` | **v1.12 (Wave 3 F17):** Endpoints SEO công khai & shell OpenGraph/JSON-LD | Public | **200** | — |
-| — | **GET** | `/theme-init.js` | Script khởi tạo giao diện Light / Ink trước lần vẽ đầu, mang cờ `settings.theme.ink_theme_enabled` (8.11.7) | Public | **200** | — |
+| — | **GET** | `/theme-init.js` | Script khởi tạo giao diện Light / Ink trước lần vẽ đầu, mang trạng thái công tắc runtime "Ink theme" (`ink_theme_enabled` trên `/admin/settings`, ADR-057; 8.11.7) | Public | **200** | — |
 | **API-213** | **GET** | `/api/v1/admin/events/{event_id}/finalize-preview` | Xem trước chốt kết quả: `pending_count`, `unnotified_rejected_count`, `already_finalized` (`Cache-Control: no-store`) | `RequireAdmin` + `can_manage_events` | **200** | — |
 | **API-214** | **POST** | `/api/v1/admin/events/{event_id}/finalize` | Chốt kết quả (body `{reject_all_pending}`): đóng ngay cả cửa nhận đơn Attendee và Speaker, gửi một email từ chối cho mỗi hàng `rejected` chưa báo, audit `event.finalized`; lặp lại được; chỉ khi event `published` | `RequireAdmin` + `can_manage_events` | **200** | — |
 | **API-215** | **GET** | `/api/v1/admin/events/{event_id}/people-lookup?q=` | Tra cứu người dùng để thêm thủ công | `RequireAdmin` + `can_manage_events` | **200** | — |
@@ -5503,7 +5518,7 @@ SPA có hai giao diện, Light và Ink, cùng chế độ `System` (theo `prefer
 
 | Chủ đề | Hợp đồng |
 |---|---|
-| Script khởi tạo | `GET /theme-init.js` (`src/controllers/theme_init.rs`, đăng ký cạnh `controllers::seo::routes()` để thắng SPA fallback) trả `frontend/src/theme/theme-init.js` (nhúng bằng `include_str!`) với đúng một dòng cờ `var inkTheme = 'enabled'; // @server-flag` được viết lại thành `'disabled'` khi `settings.theme.ink_theme_enabled = false`. Header: `Content-Type: text/javascript; charset=utf-8`, `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`. `index.html` nạp nó bằng `<script src="/theme-init.js"></script>` (classic, không inline) trong `<head>`, trước SEO slot và module Vite. Vite dev/preview proxy đường dẫn này tới backend. Nginx production đặt nó trong zone `static` (`location = /theme-init.js`), nên mỗi lần tải trang đầy đủ không tốn thêm lượt của ngân sách `api` theo IP |
+| Script khởi tạo | `GET /theme-init.js` (`src/controllers/theme_init.rs`, đăng ký cạnh `controllers::seo::routes()` để thắng SPA fallback) trả `frontend/src/theme/theme-init.js` (nhúng bằng `include_str!`) với đúng một dòng cờ `var inkTheme = 'enabled'; // @server-flag` được viết lại thành `'disabled'` khi công tắc runtime "Ink theme" (`ink_theme_enabled`, `/admin/settings`, ADR-057) đang tắt; `settings.theme.ink_theme_enabled` chỉ là giá trị khởi tạo của công tắc. Header: `Content-Type: text/javascript; charset=utf-8`, `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`. `index.html` nạp nó bằng `<script src="/theme-init.js"></script>` (classic, không inline) trong `<head>`, trước SEO slot và module Vite. Vite dev/preview proxy đường dẫn này tới backend. Nginx production đặt nó trong zone `static` (`location = /theme-init.js`), nên mỗi lần tải trang đầy đủ không tốn thêm lượt của ngân sách `api` theo IP |
 | Thuộc tính trên `<html>` | Script đặt `data-theme="light\|ink"`, `data-ink-theme="enabled\|disabled"`, `<meta name="color-scheme">` (`light`/`dark`) và `<meta name="theme-color">` (`#ffffff`/`#111315`) trước lần vẽ đầu tiên, nên không có nháy sai giao diện. Cờ tắt luôn cho `light`. Script không bao giờ ném lỗi; nếu không tải được, `data-ink-theme` vắng mặt và SPA coi Ink là tắt cho lượt tải đó |
 | Lưu lựa chọn | `localStorage['fcaj:theme']` = `system\|light\|ink` (mặc định `system`, giá trị lạ hoặc lỗi storage quay về `system`). Không có API, không lưu backend, không gửi lên server; không chứa dữ liệu cá nhân. Đồng bộ giữa các tab qua sự kiện `storage`; khôi phục bfcache qua `pageshow`. Khi cờ tắt, giá trị đã lưu được giữ nguyên |
 | Trạng thái phía SPA | `src/lib/theme/themeStore.ts` (module store, đọc qua `useSyncExternalStore` trong `useTheme()`); không cần provider. SPA chỉ đọc `data-ink-theme`, không gọi API để biết cờ. Listener `matchMedia`, `storage` và `pageshow` chỉ gắn khi có thành phần đăng ký (trang trình chiếu và kiosk không có); khi gắn lại, store đọc lại lựa chọn đã lưu và hệ điều hành rồi áp tức thì, không hiệu ứng, thay đổi đã bỏ lỡ |
@@ -6209,6 +6224,12 @@ Thay đổi response:
 - `GET /api/v1/auth/bootstrap` thêm khối `multi_account {enabled, account_count?, out_of_sync?}` ở cả nhánh khách lẫn nhánh đã đăng nhập (`account_count` chỉ khi nhóm `valid`; `out_of_sync` chỉ khi có cookie nhóm không hợp lệ trong khi phiên là thành viên của một nhóm còn hạn) và `session_expires_in` (giây) ở nhánh đã đăng nhập. Khi cờ bật, nhánh đã đăng nhập giữ cookie MFA-pending hợp lệ và báo `mfa_pending: true`.
 - `GET /api/v1/admin/events/{event_id}/check-ins` (`API-72`): mỗi mục lịch sử thêm `synced_at` (RFC 3339 hoặc `null`).
 - Mọi response cho request không có `X-Account-Context` mang header `X-Account-Resolved`. `AuthCorsLayer` cho phép header `X-Account-Context` và expose `X-Account-Resolved`.
+
+### 8.27. API điểm đóng góp và Community Leaderboard (ADR-057)
+
+- Công khai: `GET /api/v1/community/contributions/config`, `GET /api/v1/community/leaderboard`, `GET /api/v1/members/{id}/contributions`, `GET /api/v1/members/{id}/contributions/history`; `PATCH /api/v1/me/member-profile` nhận thêm `leaderboard_opt_in`.
+- Admin: tiền tố `/api/v1/admin/contributions` (đọc sổ cái, ghi nhận, điều chỉnh, đảo, thay thế, ghi có nguồn, bulk, quy tắc, re-score, bằng chứng) và `GET`/`PATCH /api/v1/admin/settings/feature-switches`.
+- Endpoint, mã lỗi, topic SSE và ghi chú quyền riêng tư: `docs/improvements/community-leaderboard/technical-reference.md`.
 
 ## 9. Business Workflows
 
@@ -9480,10 +9501,10 @@ Vì `DefaultBodyLimit` là extension, layer gắn ở route chạy **bên trong*
 
 | Khóa | Mặc định | Biến môi trường | Ý nghĩa |
 |---|---|---|---|
-| `settings.theme.ink_theme_enabled` | `true` (mọi môi trường) | `INK_THEME_ENABLED` (`"true"` bật, giá trị khác tắt) | Bật giao diện Ink và mọi điều khiển chọn theme. `false` buộc Light và ẩn điều khiển; lựa chọn `fcaj:theme` của người dùng được giữ |
+| `settings.theme.ink_theme_enabled` | `true` (mọi môi trường) | `INK_THEME_ENABLED` (`"true"` bật, giá trị khác tắt) | Chỉ là giá trị khởi tạo của công tắc runtime "Ink theme" trên `/admin/settings` (dòng `system_feature_flags` `ink_theme_enabled`, ADR-057); sau lần boot đầu, công tắc quyết định. Tắt thì buộc Light và ẩn điều khiển; lựa chọn `fcaj:theme` của người dùng được giữ |
 
 - Khai báo trong `config/development.yaml`, `config/production.yaml`, `config/test.yaml` và `config/test_queue.yaml`; struct `ThemeSettings` (`src/settings/theme.rs`) có `#[serde(default)]`, nên thiếu khối vẫn là `true`.
-- `deploy/docker-compose.prod.yml` (`x-app-env`) truyền `INK_THEME_ENABLED: ${INK_THEME_ENABLED:-true}` vào `api`; `deploy/.env.prod.example` có dòng mẫu. Chỉ `api` đọc giá trị (qua `GET /theme-init.js`); cần khởi động lại `api` sau khi đổi.
+- `deploy/docker-compose.prod.yml` (`x-app-env`) truyền `INK_THEME_ENABLED: ${INK_THEME_ENABLED:-true}` vào `api`; `deploy/.env.prod.example` có dòng mẫu. Chỉ `api` đọc giá trị, và chỉ để tạo dòng công tắc khi dòng chưa tồn tại lúc boot; đổi giao diện Ink bằng công tắc "Ink theme" trên `/admin/settings`, không cần khởi động lại.
 - Không có migration, không có bảng hay cột mới, không có DTO API mới.
 
 ### 13.8. Cấu hình Multi-account Switch (ADR-056)
@@ -9728,8 +9749,8 @@ Quy trình vận hành chi tiết nằm tại [`docs/runbooks/ticket-check-in.md
 
 ### 14.16. Triển khai & rollback giao diện Ink
 
-- **Rollout:** giao diện Ink bật mặc định (`INK_THEME_ENABLED` không đặt). Không có migration nên deploy và rollback image theo 14.6 / `docs/environments/deployment-and-rollback-guide.md` mục 2.1 như bình thường. Người dùng mới ở chế độ `System`; giao diện Light không đổi ngoài nút chuyển nhanh ở header (từ 1024px) và tab `Appearance` mới (đã đối chiếu bằng visual harness so với commit gốc).
-- **Kill switch (không cần rollback image):** đặt `INK_THEME_ENABLED=false` trong `deploy/.env.prod` rồi khởi động lại `api`. Kiểm tra `GET /theme-init.js` chứa `'disabled'`. Mỗi trình duyệt chuyển về Light ở lần tải trang đầy đủ kế tiếp (tab đang mở giữ giao diện cũ cho tới khi reload); mọi điều khiển theme bị ẩn; lựa chọn đã lưu được giữ và quay lại khi bật lại cờ. Các bước chi tiết: `deployment-and-rollback-guide.md` mục 2.3.
+- **Rollout:** giao diện Ink bật mặc định (công tắc "Ink theme" trên `/admin/settings` bật; `INK_THEME_ENABLED` chỉ là giá trị khởi tạo). Không có migration nên deploy và rollback image theo 14.6 / `docs/environments/deployment-and-rollback-guide.md` mục 2.1 như bình thường. Người dùng mới ở chế độ `System`; giao diện Light không đổi ngoài nút chuyển nhanh ở header (từ 1024px) và tab `Appearance` mới (đã đối chiếu bằng visual harness so với commit gốc).
+- **Kill switch (không cần rollback image hay khởi động lại):** tắt công tắc "Ink theme" trong Admin settings (`/admin/settings`, mục Feature switches; ADR-057). Kiểm tra `GET /theme-init.js` chứa `'disabled'`. Mỗi trình duyệt chuyển về Light ở lần tải trang đầy đủ kế tiếp (tab đang mở giữ giao diện cũ cho tới khi reload); mọi điều khiển theme bị ẩn; lựa chọn đã lưu được giữ và quay lại khi bật lại cờ. Các bước chi tiết: `deployment-and-rollback-guide.md` mục 2.3.
 - **Rollback image về trước khi có Ink:** an toàn; khóa `fcaj:theme` còn lại trong `localStorage` bị bỏ qua.
 
 ### 14.17. Triển khai, bật cờ & rollback Multi-account Switch (ADR-056)
@@ -10879,6 +10900,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | ADR-044 | Bộ máy Promote giao dịch hợp nhất & Cổng xác nhận vượt chỗ trống có trần tồn đọng trên `API-68` | **Retired (curated registration)** | Không áp dụng | Mở rộng `ADR-032` |
 | ADR-045 | Bảng phân bổ suất bổ sung đích danh `event_extra_slot_allocations` không xóa vật lý & Quy tắc giải phóng cô lập | **Retired (curated registration)** | Không áp dụng | Mở rộng `ADR-018`, `ADR-026`, `ADR-036`, `ADR-043` |
 | ADR-046 | Hết hạn dẫn xuất động `now() < events.starts_at` tương thích dời lịch, Mẫu đối soát hai giao dịch `tx1 → tx2` & Task `reconcile_waitlist` | **Retired (curated registration)** | Không áp dụng | Mở rộng `ADR-013`, `ADR-032` |
+| ADR-057 | Hệ thống điểm đóng góp cộng đồng: sổ cái chỉ ghi thêm, đối soát tự động từ hoạt động đã xác minh & Global Community Leaderboard; công tắc runtime cho leaderboard và Ink theme | **Accepted (chủ sản phẩm, 2026-12-20; phụ lục 2026-12-20 (1))**; đã hiện thực trên `feat/community-leaderboard` (chưa merge, chưa deploy) | Passed (trên nhánh, 2026-12-22) | Thay thế phần loại trừ leaderboard và điểm bền vững trong kế hoạch `phase-02/01`, `phase-02/05`; mở rộng `ADR-017` (quyền theo capability), `ADR-021`/`ADR-022` (bằng chứng trong storage riêng tư), `ADR-036` (điểm danh bất biến là bằng chứng); chuyển cờ Ink theme (8.11.7) từ cấu hình sang công tắc runtime |
 
 ### ADR-001: Dùng Loco thay vì Axum thuần
 
@@ -11321,6 +11343,182 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
   - A14: không có 422: field lạ và JSON hỏng trả 400 `invalid_request`, vi phạm quy tắc trả 400 `validation_failed`; `/accounts/add` chạy bootstrap trước mỗi lần gửi và từ chối gửi khi thiếu khối `multi_account`.
   - A15: bản ghi chờ chỉ được ghi vào IndexedDB; không có IndexedDB thì quét offline bị từ chối ("This device cannot store offline check-ins"), check-in online vẫn chạy.
 - **Phối hợp với nhánh Ink (`feat/ink-theme-switch`, PR #135)**: nhánh Ink được merge vào `develop` trước và đã được merge vào nhánh này. (1) Menu tài khoản được dựng lại trong `frontend/src/components/layout/AccountMenu.tsx`; bộ chọn theme của Ink (nhóm radio, nút chuyển nhanh, bộ chọn trong Sheet, tab Appearance) nằm ở vị trí đã chừa sẵn trong menu đó và hoạt động ở cả Light và Ink. (2) Nhánh Ink không có migration nên không định nghĩa lại CHECK action của `admin_audit_logs`; quy tắc vẫn giữ cho các nhánh sau: nhánh nào merge sau mà định nghĩa lại `ck_admin_audit_logs_action` hoặc `..._target_pair` phải thêm migration nối tiếp chứa đủ action của cả hai bên, vì hai migration xung đột mà không có xung đột văn bản. (3) Target pid `Uuid::from_u128(3)` của audit admin dành cho `policy.multi_account_updated`; nhánh khác không được dùng lại.
+
+### ADR-057: Hệ thống điểm đóng góp cộng đồng (sổ cái chỉ ghi thêm) & Global Community Leaderboard
+
+- **Trạng thái**:
+  - **Accepted** theo quyết định của chủ sản phẩm ngày 2026-12-20 (bản ghi yêu cầu Part C, cùng phụ lục 2026-12-20 (1) về công tắc runtime).
+  - **Đã hiện thực** trên nhánh `feat/community-leaderboard` (2026-12-22), chưa merge, chưa deploy. Xác minh: **Passed** trên nhánh (cargo fmt/clippy/test, Vitest, Playwright chromium và chromium-ink, ảnh chụp Light/Ink ở 375/768/1440 px, perf test, backfill trên database seed `seed_d01_d02` + `seed_d04`); kết quả ghi ở báo cáo của nhánh.
+  - Bản 3 cập nhật theo design review lần hai (bản 2 theo lần một). Bản cuối (2026-12-22) ghi các hiệu chỉnh R3-1..R3-11 của review bản thiết kế 3 vào các quyết định 6, 10, 11, 12 và mục "Hiệu chỉnh khi hiện thực" bên dưới.
+  - Đặc tả nghiệp vụ: `docs/improvements/community-leaderboard/business-spec.md` (bản 4). Tham chiếu kỹ thuật: `docs/improvements/community-leaderboard/technical-reference.md`. Runbook: `docs/runbooks/community-leaderboard-rollout.md`.
+- **Thay thế**: phần loại trừ trong hai kế hoạch community platform. Hai file này chưa commit vào repo nên được trích theo đường dẫn và dòng:
+  - `docs/plans/community-platform/phase-02/01-live-polls-mini-quizzes.md` dòng 21 ("No … persistent points leaderboard");
+  - `phase-02/05-discovery-referral-attribution.md` dòng 22 ("No … public leaderboards").
+
+  Phần "referral reward points" ở dòng 22 **vẫn giữ nguyên**: giới thiệu (referral) không sinh điểm. ADR này cũng chuyển cờ Ink theme (`settings.theme.ink_theme_enabled`) từ cấu hình sang công tắc runtime (quyết định 13).
+- **Context**:
+  - Trước tính năng này, nền tảng không có điểm, sổ cái hay bảng xếp hạng.
+  - Chủ sản phẩm yêu cầu một bảng xếp hạng toàn cục phản ánh điểm đóng góp tích lũy qua sự kiện và hoạt động cộng đồng. Admin cộng, trừ và sửa điểm, có lý do và bằng chứng. Bảng phải có dữ liệu thật ngay khi ra mắt.
+  - Yêu cầu bắt buộc: lịch sử không bị ghi đè; không cộng trùng; an toàn khi retry, đồng thời, đồng bộ offline và chạy lại; chỉ cộng tự động cho hoạt động có xác minh đáng tin cậy; quyền quản trị tối thiểu; quyền riêng tư theo đồng ý; giữ monolith, không thêm hạ tầng.
+  - Phụ lục 2026-12-20 (1) yêu cầu admin bật/tắt trực tiếp `COMMUNITY_LEADERBOARD_ENABLED` và cờ chuyển đổi theme trong trang cài đặt chỉ admin truy cập.
+- **Decision**:
+  1. **Sổ cái chỉ ghi thêm.**
+     - `contribution_entries` là nguồn sự thật duy nhất của điểm.
+     - Có ba loại dòng: `award`, `adjustment`, `reversal`. Dòng `reversal` đảo đúng một dòng trước, mang `contributed_at` của dòng gốc và `recorded_at` thật.
+     - `app_runtime` bị `REVOKE UPDATE, DELETE`. Sửa sai bằng đảo, điều chỉnh hoặc thay thế (đảo + dòng mới trong một thao tác).
+     - Thay đổi duy nhất trên dòng đã ghi là `ON DELETE SET NULL` của `event_id` khi xóa cứng sự kiện. `event_pid` và tên sự kiện được giữ lại.
+     - Không dùng framework event sourcing tổng quát.
+  2. **Bảng điểm cấu hình theo hiệu lực.**
+     - `contribution_rules` chỉ ghi thêm: điểm khởi đầu theo Part C §2, bật/tắt từng loại, `effective_from`.
+     - Điểm tự động dùng quy tắc có hiệu lực tại thời điểm đóng góp. Đổi quy tắc không sửa lịch sử.
+     - Tính lại lịch sử chỉ qua thao tác "re-score", có preview, step-up và audit. Dòng mới là dòng hệ thống; nguồn do admin ghi có thì vẫn là dòng admin, ghi cho người re-score. Thao tác gồm cả các dòng thay thế ở tầng hiện diện. Admin không được re-score khi thao tác chạm dòng của chính mình.
+  3. **Nguồn tự động.** Chỉ tính khi một người khác thành viên đã xác nhận. Với hoạt động gắn sự kiện, chỉ tính khi sự kiện đã `completed`.
+     - Check-in (`event_check_ins`): tham dự, 10 điểm.
+     - Diễn giả chính `approved`, không vắng mặt: 50 điểm. Đồng diễn giả `approved`, không vắng mặt: 30 điểm.
+       - Vắng mặt theo SQL no-show sẵn có trong `services/participation_tracking.rs`: sự kiện có dùng check-in tại cửa, có vé, nhưng không có check-in.
+       - Sự kiện không có check-in nào: duyệt + hoàn thành là đủ.
+       - Chứng chỉ diễn giả theo quy tắc riêng (`can_issue_certificate` không xét check-in), nên diễn giả quên quét vé có thể có chứng chỉ mà không có điểm bài nói. Admin có thể ghi có nguồn cho bài nói đó.
+     - Tình nguyện `completed`: 25 điểm.
+     - Câu hỏi Q&A `answered`, không ẩn danh, và admin đánh dấu trả lời gần nhất (`answered_by`) không phải tác giả: 2 điểm. Hook chạy khi trạng thái hoặc `answered_by` thay đổi, vì trả lời lại một câu đã `answered` cũng ghi lại `answered_by`.
+     - Đề xuất chủ đề được chuyển sang `accepted_for_cfp` hoặc `scheduled` bởi admin khác tác giả: 5 điểm.
+       - Thời điểm và người duyệt lấy từ dòng audit `topic_request.moderated` duyệt đầu tiên sau lần mở lại (`open`) gần nhất.
+       - Điểm chủ đề không gắn sự kiện.
+     - Ban tổ chức (40 điểm) và đóng góp đặc biệt do admin ghi nhận, bulk theo sự kiện có preview.
+     - Chứng chỉ, huy hiệu, đăng ký và phân công không sinh điểm.
+  4. **Cộng dồn trong một sự kiện.**
+     - Tối đa một mức "hiện diện": diễn giả chính > đồng diễn giả > tham dự.
+     - Tình nguyện và ban tổ chức cộng thêm. Mỗi câu hỏi và mỗi chủ đề tính riêng.
+     - Mọi thao tác làm đổi mức hiện diện chạy lại cùng hàm `plan_member_event` trong cùng transaction: đảo, thay thế, ghi có nguồn, re-score.
+  5. **Một bộ đối soát (reconciler)** so trạng thái nguồn đã xác minh với sổ cái và ghi phần chênh lệch. Hook trực tiếp, backfill, thao tác admin và task sửa lệch dùng chung bộ này.
+     - **Vị trí hook.** Hook đặt cuối transaction của luồng hiện có: hoàn thành sự kiện; đồng bộ check-in offline trên sự kiện đã hoàn thành (dựa trên trạng thái sự kiện); hoàn thành tình nguyện; kiểm duyệt Q&A; kiểm duyệt chủ đề. Khi check-in được đồng bộ là check-in đầu tiên của sự kiện, sự kiện bắt đầu được coi là "có dùng check-in tại cửa", nên hook lập lại kế hoạch cho cả sự kiện: diễn giả chưa quét vé trở thành vắng mặt.
+     - **Khi hook lỗi.** Hook chạy trong một savepoint. Khi lỗi, hook rollback savepoint, ghi log `error` và ghi một dấu bền vào `contribution_reconcile_queue` trong transaction ngoài. Luồng gốc vẫn commit. Task `contributions_reconcile` (30 phút/lần) xử lý hàng đợi trước, bất kể sự kiện cũ đến đâu.
+     - **Xóa sự kiện.** Hook chạy **sau** `hard_delete_with_relations_in_tx`, nên khóa sổ cái vẫn là khóa cuối cùng. Hook đảo mọi award có nguồn của sự kiện, bất kể nguồn gốc (theo `event_pid`). Ban tổ chức, đóng góp đặc biệt và điều chỉnh được giữ. Lỗi của hook làm thao tác xóa thất bại (503, admin thử lại). Task sửa lệch quét thêm các award "mồ côi".
+     - **Đảo của admin.** Đảo do admin là "dính": hệ thống không tự tạo lại. Admin có thể ghi có lại nguồn một cách tường minh, nếu nguồn thỏa mọi điều kiện ở mục 3, trừ điều kiện quét vé tại cửa cho bài nói. Nếu không thỏa, trả `409 contribution_source_not_entitled`.
+  6. **Khóa ghi và revision.**
+     - Mọi transaction ghi sổ cái chạy ở READ COMMITTED (`lock_for_write` kiểm tra).
+     - Trước khi khóa sổ cái, transaction giữ khóa trên mọi sự kiện mà nó sẽ ghi dòng. Các luồng có hook đã giữ sự kiện `FOR UPDATE`. Các luồng khác (lô backfill và sửa lệch, thao tác admin, re-score) khóa `SELECT id FROM events WHERE id = ANY($1) ORDER BY id FOR KEY SHARE`.
+       - Lý do: kiểm tra khóa ngoại khi chèn dòng có `event_id` lấy `FOR KEY SHARE` trên sự kiện. Nếu khóa này đến sau khóa sổ cái, nó có thể chờ một transaction đang giữ sự kiện `FOR UPDATE` và cũng đang chờ khóa sổ cái (ví dụ xóa sự kiện), gây deadlock `40P01`.
+       - Sự kiện đã bị xóa thì lô bỏ qua sự kiện đó; ghi nhận thủ công, bulk và ghi có nguồn trả 404; đảo và thay thế vẫn chạy với `event_id = NULL`. Re-score khóa thêm sự kiện bằng `NOWAIT` và trả 503 nếu không được.
+       - Không luồng ghi sổ cái nào khóa `users` `FOR UPDATE` trước khóa sổ cái. Điều này không loại trừ mọi vòng chờ: kiểm tra khóa ngoại tới `users` của một hook vẫn có thể gặp một transaction khóa nhiều dòng `users` `FOR UPDATE` và nhận `40P01`. Savepoint của hook biến lỗi đó thành một dấu sửa lệch trong hàng đợi; hook xóa sự kiện (không có savepoint) trả 503 để admin thử lại (R3-4).
+     - **Thứ tự khóa của thao tác admin (R3-4, theo 5.6: sự kiện trước người dùng).** Kiểm tra dữ liệu và tính hash → đọc dòng, nguồn hoặc thành viên không khóa → khóa các sự kiện `FOR KEY SHARE` theo thứ tự id → khóa người thực hiện và mọi thành viên bị ảnh hưởng `FOR SHARE` trong một câu theo id tăng dần (mẫu `lock_actor_and_optional_speaker_for_share`) → khóa grant `FOR SHARE` → kiểm tra idempotency lần một → step-up → chặn tự thao tác → khóa các dòng bằng chứng `FOR UPDATE` theo id và kiểm tra lại `pending`, người upload, hạn (R3-5) → khóa sổ cái → kiểm tra idempotency lần hai → lập kế hoạch → ghi thao tác, bằng chứng, dòng sổ cái, audit → commit → phát SSE.
+     - Sau đó transaction khóa dòng `contribution_ledger_state`. Sau khóa này, transaction không xin thêm khóa dòng nào ngoài các kiểm tra khóa ngoại kể trên.
+     - Chỉ đọc trạng thái nguồn **sau** khi đã khóa, rồi tăng `revision` một lần và gắn vào các dòng. `public_revision` chỉ tăng khi transaction chạm tới thành viên đủ điều kiện công khai.
+     - Nhờ đó idempotency, kiểm tra tổng không âm và các thao tác đồng thời đều không có race. Đọc với `as_of = revision` cho snapshot nhất quán giữa các trang.
+  7. **Xếp hạng duy nhất và ổn định bằng SQL.**
+     - Thứ tự: tổng giảm dần; rồi thời điểm đạt mức tổng hiện tại sớm hơn (đầu đoạn cuối cùng mà tổng chạy luôn ≥ tổng hiện tại, sắp theo `(contributed_at, id)`); rồi `users.id`.
+     - Một câu SQL dạng gom nhóm, không subquery tương quan. Chỉ thành viên đủ điều kiện công khai có tổng > 0 được xếp hạng.
+     - "My ranking" của người chưa đủ điều kiện vẫn có tổng điểm và lý do, theo thứ tự `profile_private`, `not_opted_in`, `no_points`.
+     - Kỳ xếp hạng: toàn thời gian, năm, tháng, theo `Asia/Ho_Chi_Minh`. Không dùng bảng tổng hợp ở bản này.
+  8. **Tổng âm.**
+     - Đảo do hệ thống luôn được ghi đủ. Tổng có thể âm; khi đó thành viên rời bảng xếp hạng và hiện trong danh sách "số dư âm" của admin.
+     - Quy tắc không âm chỉ áp dụng cho thao tác thủ công làm giảm tổng. Kiểm tra trên kết quả cả thao tác, gồm cả dòng thay đổi tầng hiện diện, và trả `409 contribution_total_negative`.
+  9. **Quyền tối thiểu.**
+     - Bảng `admin_capability_grants` với `contributions.view`, `contributions.manage`, `contributions.configure`.
+     - Chỉ có hiệu lực với admin toàn cục đang hoạt động, email đã xác minh, và MFA theo `require_mfa_for_admins`.
+     - Chỉ người vận hành cấp hoặc thu hồi, qua task CLI `contribution_access`, có lý do. Hạ vai trò về `user` thu hồi ngay.
+     - Admin không thao tác điểm cho chính mình.
+     - Mọi thao tác ghi cần step-up (`admin_security_action`, mỗi thao tác một proof), lý do nội bộ, idempotency key và một dòng `admin_audit_logs`.
+     - Gửi lại cùng key và cùng nội dung trả kết quả đã lưu mà không cần proof mới. Khác nội dung thì trả `409 idempotency_key_reused`.
+     - Nhật ký audit trung tâm (`GET /api/v1/admin/audit-logs`) chỉ trả dòng `contribution.*` và `contribution_rule.*`, cả trong trang và trong số đếm, cho admin đang có grant `contributions.*`; `policy.feature_switch_updated` vẫn hiện với mọi admin (R3-3).
+  10. **Bằng chứng.**
+      - Tối đa 3 mục cho mỗi thao tác.
+      - File lưu trong storage riêng tư: PDF, PNG, JPEG hoặc WebP, tối đa 10 MiB, kiểm tra magic bytes.
+        - Ảnh được giải mã theo giới hạn ảnh sự kiện (`ImageDecodeSpec::from_event_photos`) và mã hóa lại thành WebP, cạnh dài tối đa 1.920 px, bỏ metadata.
+        - Route upload ghi đè giới hạn body 1 MiB ở Loco và ở nginx (`location = /api/v1/admin/contributions/evidence`, `client_max_body_size 10551296`). Vượt giới hạn trả `413 contribution_evidence_payload_too_large`.
+        - PDF không quét mã độc, cùng rủi ro đã ghi nhận ở `ADR-022`.
+        - File nằm dưới tiền tố `contribution-evidence/`. Tiền tố này được thêm vào policy minio-init ở cả hai file compose, vào danh sách IAM của `go-live-checklist.md` và vào `db-restore.md`, vì quyền storage của ứng dụng chỉ cấp theo từng tiền tố.
+        - Thứ tự ghi (R3-2): kiểm tra và chuẩn hóa trong bộ nhớ, ghi dòng `pending` rồi commit, sau đó mới ghi object ngoài transaction. Ghi object lỗi thì dòng chuyển `expired` (best effort) và trả 503.
+        - File chưa gắn vào thao tác nào hết hạn sau 60 phút; task `contribution_evidence_cleanup` (30 phút/lần) xóa object của chúng. Task `contribution_evidence_cleanup mode:inventory` chạy hằng ngày, xóa object của dòng `expired`, giữ object của dòng `pending` và `attached`. Object không có dòng tương ứng thì chỉ ghi log để đối soát, không tự xóa (R3-2), theo quy tắc cách ly của `db-restore.md`.
+      - Hoặc URL https công khai, server không bao giờ truy cập.
+      - Chỉ endpoint admin có capability mới trả bằng chứng, lý do nội bộ và người thực hiện.
+  11. **Quyền riêng tư.**
+      - Đồng ý riêng "Hiện tôi trên bảng xếp hạng cộng đồng", lưu ở bảng `member_leaderboard_settings`, mặc định tắt. Lựa chọn này được giữ nguyên khi hồ sơ chuyển về riêng tư.
+      - Điều kiện công khai: tài khoản `active` + `public_profile_enabled` + đồng ý.
+      - Người không công khai vẫn được ghi điểm và xem dữ liệu của mình, không có hạng giả định.
+      - Lịch sử công khai chỉ gồm các dòng đang được tính, và không cho biết dòng nào thay thế dòng trước (`replaces_earlier_entry` chỉ tính cho chủ tài khoản).
+      - `as_of` chỉ được chấp nhận khi revision đó còn là hiện tại hoặc mới hết hiện tại dưới 30 phút; quá hạn, hoặc lớn hơn revision hiện tại (R3-9), thì trả revision hiện tại kèm `snapshot_expired: true`. Chỉ giá trị âm hoặc không phải số nguyên trả `400 invalid_revision`. Trang chi tiết đóng góp không nhận `as_of`. Nhờ vậy không ai so được tổng điểm cũ của một thành viên để tìm các lần thu hồi.
+      - Danh hiệu là huy hiệu sẵn có (huy hiệu mới nhất, khi thành viên hiện huy hiệu).
+      - Endpoint công khai dùng rate limit IP sẵn có (`PublicMemberProfileIp`, `PublicImpactIp`) và `Cache-Control: no-store` + `Vary: Cookie`. Ảnh đại diện công khai của thành viên có location nginx riêng để giữ `public, max-age=86400, immutable` của ứng dụng, như ảnh diễn giả.
+  12. **SSE.**
+      - Dùng hub và module `realtime.community` sẵn có, payload không chứa dữ liệu.
+      - Hub nằm trong từng process, còn Loco chạy mỗi job của scheduler thành một process `task` riêng. Thông báo phát từ đó (hoàn thành sự kiện, backfill, sửa lệch) không tới trình duyệt nào.
+      - Vì vậy process api chạy `ContributionNoticeWatcher`, khởi động từ `Hooks::after_routes`. Cứ mỗi `notice_watch_interval_seconds` (15 s ở production, 3 s ở development), khi realtime đang bật, nó đọc `revision` và `public_revision`:
+        - `public_revision` tăng thì phát `community:leaderboard` (Public, không throttle: chu kỳ đã giới hạn một thông báo mỗi lần, R3-6);
+        - `revision` tăng thì phát `admin:contributions` (AdminOnly).
+      - Khi khả năng hiện công khai của một thành viên đổi (lưu hồ sơ, admin tạm khóa hoặc mở lại), process api phát `community:leaderboard` sau commit, throttle 5 s, bất kể tổng điểm (R3-6).
+      - Development dùng chu kỳ 3 s, test 300 s (R3-7), production 15 s.
+      - `member:{pid}:contributions` và `me:contributions` do process ghi phát sau commit, nên chỉ tới trình duyệt khi lần ghi diễn ra trong process api.
+      - Các topic có sẵn mà `complete_past_events` phát cũng bị mất theo cách này. ADR này chỉ sửa tài liệu cho chúng (`docs/realtime-architecture.md` dòng 97), không đổi hành vi.
+      - Trang không tự sắp xếp lại mà hiện `RemoteUpdateNotice`. Khi realtime tắt (mặc định), thông báo dựa trên `latest_revision` lúc tải trang tiếp theo.
+  13. **Rollout và công tắc runtime (phụ lục 2026-12-20 (1)).** Có hai công tắc trên `/admin/settings`: "Community leaderboard" (`community_leaderboard_enabled`) và "Ink theme" (`ink_theme_enabled`).
+      - **Lưu trữ.** Cả hai là dòng `system_feature_flags`. Snapshot dùng chung trong `ctx.shared_store` theo mẫu `RealtimeFeatureConfig`, và tự làm mới sau 30 s ở các process khác. Mọi lần thay snapshot đều diễn ra dưới một mutex, từ dữ liệu đọc khi đang giữ mutex; PATCH đọc lại như vậy ngay sau commit. Hai admin đổi hai công tắc cùng lúc vẫn để lại snapshot khớp với DB. Không cần deploy lại hay khởi động lại.
+      - **Dòng bị thiếu.** Dòng không tồn tại (chỉ xảy ra sau khi test truncate) được đọc là giá trị khởi tạo từ cấu hình, ở lúc boot, lúc làm mới và trong PATCH.
+      - **Hành vi khi tắt giữ nguyên.** Leaderboard: API công khai trả 404 và ẩn lối vào; sổ cái và công cụ admin vẫn chạy. Ink: `/theme-init.js` trả cờ `disabled`, lần tải trang đầy đủ tiếp theo là Light và ẩn điều khiển; không động tới lựa chọn đã lưu.
+      - **Quyền đổi công tắc.** Ink: mọi admin qua `RequireAdmin`, không step-up. Leaderboard: cần `contributions.configure` + step-up.
+      - **Điều kiện bật leaderboard.** Chỉ bật được khi đã có một lần backfill `apply` hoàn tất và sau đó một lần `contributions_reconcile mode:report scope:all` không có sai lệch. Nếu chưa đủ, trả `409 leaderboard_rollout_incomplete`.
+      - **Audit.** Mỗi lần đổi ghi một dòng `policy.feature_switch_updated`, target pid `FEATURE_SWITCHES_TARGET_PID = Uuid::from_u128(4)` (develop dùng 1 và 2, nhánh multi-account dùng 3).
+      - **Biến môi trường.** `COMMUNITY_LEADERBOARD_ENABLED` (mặc định bật ở development/test, tắt ở production) và `INK_THEME_ENABLED` (mặc định bật) chỉ là giá trị khởi tạo khi dòng chưa tồn tại lúc boot. Sau đó dòng trong DB là nguồn duy nhất.
+        - Khi biến môi trường khác giá trị đã lưu, web server ghi một cảnh báo mỗi lần khởi động. Việc kiểm tra nằm trong `Hooks::after_routes`, vì `after_context` chạy cho mọi lệnh CLI, kể cả khoảng 8.000 process `task` mỗi ngày của scheduler.
+        - `x-app-env` trong compose production chuyển thêm `COMMUNITY_LEADERBOARD_ENABLED`.
+      - **Tab đang mở.** Tab đang mở nhận thay đổi ở lần tải trang đầy đủ tiếp theo (`/theme-init.js` là `no-cache` và không bị nginx cache).
+  14. **Backfill.**
+      - Task `contributions_backfill` dùng chính reconciler, mặc định dry-run, chạy theo lô 50.
+      - Cursor lưu cùng transaction với các dòng. Lần chạy mới tiếp tục từ cursor của lần `interrupted` hoặc `failed` gần nhất; lần chạy có heartbeat cũ hơn 10 phút được coi là gián đoạn.
+      - Không sửa dữ liệu nguồn. Chạy lại không sinh dòng mới.
+- **Hiệu chỉnh khi hiện thực (review bản thiết kế 3, R3-1..R3-11)**:
+  - R3-1: chuyển trang có view transition gọi `navigate(href, { state, flushSync: true })`; đường không có transition gọi `navigate` thường.
+  - R3-2: bằng chứng ghi dòng trước object; inventory không bao giờ xóa object không có dòng (quyết định 10).
+  - R3-3: dòng audit đóng góp trong nhật ký trung tâm chỉ dành cho người có capability (quyết định 9).
+  - R3-4: thứ tự khóa của thao tác admin theo 5.6, và bỏ khẳng định "không tạo vòng" (quyết định 6).
+  - R3-5: gắn bằng chứng kiểm tra quyền sở hữu và object trước transaction, khóa dòng bằng chứng `FOR UPDATE` trước khóa sổ cái; task dọn `pending` claim dòng bằng `FOR UPDATE SKIP LOCKED` rồi mới xóa object sau commit.
+  - R3-6, R3-7: watcher phát `community:leaderboard` không throttle; thay đổi khả năng hiện công khai phát thông báo có throttle 5 s; chu kỳ test 300 s (quyết định 12).
+  - R3-8: khi đọc lại sau commit của PATCH công tắc lỗi, snapshot giữ giá trị cũ nhưng bị đánh dấu cần làm mới ở lần đọc kế tiếp; phản hồi lấy giá trị đã commit.
+  - R3-9: `as_of` lớn hơn revision hiện tại được xử lý như snapshot hết hạn (quyết định 11).
+  - R3-10, R3-11: vị trí sửa `TopNav.tsx` cố định; `controllers/members.rs` thêm hai route; thân request "replace" là thân "record" cộng `internal_reason`, `idempotency_key`, `evidence`.
+  - Khác thiết kế: chiều cao tối thiểu thẻ podium là `20.5rem` từ 768 px (Top 1 gấp 1,175) và `16rem` dưới 768 px, vì root font 14 px làm nội dung thẻ Top 2/3 (khoảng 19rem) vượt mức `18rem`/`16rem` ban đầu và phá tỉ lệ 1,15-1,20. Proof step-up của SPA nằm trong cookie HttpOnly, nên lần gửi lại không có header `X-Step-Up-Token`; server đọc cookie.
+- **Alternatives**:
+  1. Cột số dư có thể sửa trên `users`: mất lịch sử, sai khi đồng thời.
+  2. Framework event sourcing tổng quát: quá mức cần.
+  3. Bảng tổng hợp hoặc materialized view ngay từ đầu: thêm một đường nhất quán phải bảo trì, trong khi một câu SQL đã đủ nhanh ở quy mô cộng đồng.
+  4. Cộng điểm ngay tại cửa check-in: sự kiện `published` vẫn có thể bị hủy, và mức "hiện diện" chỉ biết sau sự kiện, gây nhiễu cộng rồi đảo.
+  5. Bắt buộc check-in cho mọi bài nói: loại diễn giả online.
+  6. Quản lý quyền trong ứng dụng: mở đường tự nâng quyền.
+  7. Khóa advisory theo thành viên: không cho revision theo thứ tự commit.
+  8. "Thời điểm đạt tổng" là lần đổi cuối: phạt hai lần cho một lần điều chỉnh giảm.
+  9. Nuốt lỗi hook mà không có hàng đợi bền: lỗi ngoài cửa sổ 30 ngày không bao giờ được sửa.
+  10. Đọc công tắc từ DB ở mỗi request: `/theme-init.js` phụ thuộc DB ở mọi lần tải trang mà không có lợi ích với một process api.
+  11. Biến môi trường ghi đè DB: hai nguồn sự thật, và công tắc admin có thể không có tác dụng.
+  12. Chỉ phát SSE từ process ghi: mất phần lớn thông báo, vì hoàn thành sự kiện, backfill và sửa lệch chạy trong process `task` có hub riêng.
+  13. `LISTEN/NOTIFY` giữa các process: cần một kết nối riêng ngoài pool và xử lý kết nối lại, trong khi độ trễ 15 s là đủ cho một thông báo.
+  14. Cho đọc mọi revision cũ bằng `as_of`: ai cũng dựng lại được dòng thời gian điểm của mọi thành viên công khai, gồm cả các lần thu hồi mà lịch sử công khai đã ẩn.
+- **Rationale**:
+  - Sổ cái chỉ ghi thêm cộng một reconciler tất định cho cùng một kết quả ở hook, backfill và sửa lệch, nên retry và chạy lại tự nhiên idempotent.
+  - Chỉ ghi điểm khi sự kiện `completed`, trạng thái cuối không hủy được, khớp với mọi tính năng sau sự kiện hiện có.
+  - Một khóa ghi duy nhất là chấp nhận được vì ghi sổ cái hiếm: không ghi khi quét vé tại cửa.
+  - Công tắc runtime dùng lại bảng, mẫu snapshot và audit sẵn có. Điều kiện bật biến quy trình phát hành thành ràng buộc trong code.
+  - `public_revision` được tăng trong cùng transaction với các dòng sổ cái, nên watcher ở process api không bỏ sót thay đổi nào, dù process nào đã ghi.
+- **Trade-offs**:
+  - Điểm tham dự xuất hiện sau khi sự kiện hoàn thành (task chạy 10 phút/lần), không ngay tại cửa.
+  - Mọi lần ghi sổ cái được tuần tự hóa.
+  - Điều kiện công khai không nằm trong snapshot: `as_of` chỉ cố định điểm.
+  - Hook lỗi dẫn tới nhất quán sau, ở lần chạy sửa lệch kế tiếp, thay vì ngay lập tức. Xóa sự kiện có thể trả 503 khi khóa sổ cái bận.
+  - Tab đang mở chỉ nhận công tắc mới khi tải lại trang.
+  - Thông báo bảng xếp hạng đến chậm tối đa một chu kỳ watcher (15 s). Topic riêng của từng thành viên chỉ có cho lần ghi trong process api.
+  - Snapshot phân trang chỉ giữ được 30 phút sau khi có kết quả mới.
+  - Thêm 9 bảng và 9 hành động audit.
+- **Consequences**:
+  - **Database.** Migration thuận (additive) mới. `deploy/postgres/harden.sql` thêm quyền cho các bảng mới. `src/app.rs::truncate` xóa các bảng mới theo thứ tự con trước cha.
+  - **Thứ tự khóa.** Thêm vào mục 5.6: các sự kiện được ghi dòng bị khóa (`FOR UPDATE` hoặc `FOR KEY SHARE`) trước khóa lá `contribution_ledger_state`; sau khóa lá chỉ còn các kiểm tra khóa ngoại không tạo vòng; không luồng ghi sổ cái nào khóa `users` `FOR UPDATE`.
+  - **Audit CHECK.** `ck_admin_audit_logs_action` và `ck_admin_audit_logs_action_target_pair` được định nghĩa lại. PR merge sau, giữa nhánh này và `feat/multi-account-switch`, phải viết lại hợp của hai danh sách, gồm `policy.feature_switch_updated` và `policy.multi_account_updated`.
+  - **nginx.** `deploy/nginx/nginx.conf.template` thêm location upload bằng chứng và location ảnh đại diện công khai của thành viên (không có `api-headers.conf`).
+  - **Storage.** Tiền tố `contribution-evidence/` được thêm vào policy minio-init của `deploy/docker-compose.prod.yml` và `deploy/docker-compose.dev.yml`, vào `docs/runbooks/go-live-checklist.md` và `docs/runbooks/db-restore.md`. Hệ thống đang chạy phải chạy lại `minio-init` hoặc mở rộng IAM policy trước lần upload bằng chứng đầu tiên.
+  - **Process api.** `Hooks::after_routes` khởi động watcher thông báo và kiểm tra biến môi trường của công tắc; process `task`, `scheduler`, worker và `db` không chạy hai việc này.
+  - **Trang cài đặt.** `/admin/settings` có thêm mục "Feature switches". `GET /theme-init.js` đọc công tắc thay cho cấu hình.
+  - **Quy trình phát hành.** Thêm các bước: backfill dry-run → backfill → `contributions_reconcile mode:report scope:all` → bật công tắc trong Admin settings (runbook `docs/runbooks/community-leaderboard-rollout.md`).
+  - **Tài liệu.** Đã cập nhật: đặc tả nghiệp vụ (bản 4), `technical-reference.md`, runbook rollout, các mục 5.6, 6.29, 7.19, 8.27, `docs/realtime-architecture.md` và `docs/UI_DESIGN/DESIGN.md`, gồm:
+    - ngoại lệ màu vàng/bạc/đồng, chỉ ở vòng avatar, số hạng và dấu vinh danh;
+    - ba chuyển động có token `motion.stagger`/`motion.counter`;
+    - cờ Ink giờ là công tắc runtime.
 
 ## 18. Assumptions & Open Questions
 

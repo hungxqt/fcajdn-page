@@ -16,6 +16,7 @@ import {
   loginViaUi,
   uniqueEmail,
 } from './helpers';
+import { INK_SWITCH, apiFeatureSwitch, apiSetFeatureSwitch } from './contributions-helpers';
 import { decodeQrPng } from './qr-decode';
 
 interface FirstFrame {
@@ -1021,22 +1022,38 @@ test.describe('Ink theme', () => {
     await assertCleanPage(page, 'event qr decode');
   });
 
-  test('flag-off keeps the preference and shows Light', async ({ page, request }) => {
-    test.skip(process.env.INK_FLAG_OFF !== '1', 'needs a backend started with INK_THEME_ENABLED=false (set INK_FLAG_OFF=1)');
-    await attachCspAndErrorGuards(page);
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await storeTheme(page, 'ink');
-    await page.goto('/events', { waitUntil: 'networkidle' });
-    const html = page.locator('html');
-    await expect(html).toHaveAttribute('data-ink-theme', 'disabled');
-    await expect(html).toHaveAttribute('data-theme', 'light');
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR.light);
-    await expect(page.getByRole('button', { name: 'Ink theme' })).toHaveCount(0);
-    await expect(page.getByRole('radio', { name: 'Ink' })).toHaveCount(0);
-    expect(await page.evaluate(() => window.localStorage.getItem('fcaj:theme'))).toBe('ink');
-    const script = await request.get('/theme-init.js');
-    expect(script.ok()).toBeTruthy();
-    expect(await script.text()).toContain("'disabled'");
-    await assertCleanPage(page, 'flag off');
+  test.describe('with the Ink switch off', () => {
+    // The Ink theme is a runtime switch on /admin/settings (ADR-057 Addendum 1): turn it off for
+    // this scenario and restore the previous value afterwards.
+    let inkWasOn = true;
+    test.beforeAll(async ({ request }) => {
+      const admin = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
+      inkWasOn = await apiFeatureSwitch(admin, INK_SWITCH);
+      if (inkWasOn) await apiSetFeatureSwitch(admin, INK_SWITCH, false);
+    });
+    test.afterAll(async ({ request }) => {
+      const admin = await apiLogin(request, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
+      if ((await apiFeatureSwitch(admin, INK_SWITCH)) !== inkWasOn) {
+        await apiSetFeatureSwitch(admin, INK_SWITCH, inkWasOn);
+      }
+    });
+
+    test('flag-off keeps the preference and shows Light', async ({ page, request }) => {
+      await attachCspAndErrorGuards(page);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await storeTheme(page, 'ink');
+      await page.goto('/events', { waitUntil: 'networkidle' });
+      const html = page.locator('html');
+      await expect(html).toHaveAttribute('data-ink-theme', 'disabled');
+      await expect(html).toHaveAttribute('data-theme', 'light');
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR.light);
+      await expect(page.getByRole('button', { name: 'Ink theme' })).toHaveCount(0);
+      await expect(page.getByRole('radio', { name: 'Ink' })).toHaveCount(0);
+      expect(await page.evaluate(() => window.localStorage.getItem('fcaj:theme'))).toBe('ink');
+      const script = await request.get('/theme-init.js');
+      expect(script.ok()).toBeTruthy();
+      expect(await script.text()).toContain("'disabled'");
+      await assertCleanPage(page, 'flag off');
+    });
   });
 });

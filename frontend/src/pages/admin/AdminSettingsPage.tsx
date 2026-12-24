@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { AdminFeatureSwitchesSection } from "../../components/admin/AdminFeatureSwitchesSection";
 import { AdminRealtimeSettingsSection } from "../../components/admin/AdminRealtimeSettingsSection";
 import { AdminMultiAccountSettingsSection } from "../../components/admin/AdminMultiAccountSettingsSection";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
@@ -341,6 +342,7 @@ export function AdminSettingsPage() {
         </div>
       </Card>
 
+      <AdminFeatureSwitchesSection />
       <AdminRealtimeSettingsSection />
 
       <AdminMultiAccountSettingsSection />

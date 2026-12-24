@@ -428,7 +428,9 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(screen.getByText('Published')).toBeInTheDocument();
 
     const actions = within(screen.getByLabelText('Filter by action')).getAllByRole('option');
-    expect(actions).toHaveLength(40);
+    // 39 base actions (including the multi-account pair) plus "All actions"; ADR-057 adds
+    // policy.feature_switch_updated for every admin.
+    expect(actions).toHaveLength(41);
     expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.recorded', textContent: 'Check-in recorded' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'check_in.offline_discarded', textContent: 'Offline check-ins discarded' }));
     expect(actions).toContainEqual(expect.objectContaining({ value: 'policy.realtime_feature_flags_updated', textContent: 'Realtime feature flags updated' }));

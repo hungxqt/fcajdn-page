@@ -4,6 +4,7 @@ mod announcements;
 mod auth_session;
 mod chatops;
 mod community_impact;
+mod contributions;
 mod http_rate_limit;
 mod metrics;
 mod notifications;
@@ -34,6 +35,7 @@ pub use community_impact::{
     DEFAULT_MIN_PUBLIC_FEEDBACK_RESPONSES, DEFAULT_REPORTING_TIMEZONE,
     MAX_COMMUNITY_IMPACT_CACHE_TTL_SECONDS, MIN_COMMUNITY_IMPACT_CACHE_TTL_SECONDS,
 };
+pub use contributions::ContributionsSettings;
 pub use http_rate_limit::{
     BucketRule, HttpRateLimitSettings, MAX_BUCKET_BURST, MAX_BUCKET_PER_MINUTE,
     MAX_BUCKET_TTL_SECONDS, MAX_PURGE_BATCH_SIZE, MIN_BUCKET_TTL_SECONDS,
@@ -64,7 +66,8 @@ pub use storage_assets::{
     SubmissionFilesSettings, AVATAR_DECODE_MEMORY_CAP, AVATAR_MAX_BODY_BYTES_CAP,
     AVATAR_MAX_DIMENSION_CAP, AVATAR_MAX_PIXELS_CAP, AVATAR_MAX_SIZE_BYTES_CAP,
     AVATAR_MIN_DIMENSION_FLOOR, AVATAR_OBJECT_PREFIX, AVATAR_OUTPUT_MAX_DIMENSION_CAP,
-    AVATAR_REQUEST_TIMEOUT_MS, EVENT_BANNER_MAX_BODY_BYTES_CAP, EVENT_BANNER_MAX_SIZE_BYTES_CAP,
+    AVATAR_REQUEST_TIMEOUT_MS, CONTRIBUTION_EVIDENCE_OBJECT_PREFIX,
+    EVENT_BANNER_MAX_BODY_BYTES_CAP, EVENT_BANNER_MAX_SIZE_BYTES_CAP,
     EVENT_PHOTO_DECODE_MEMORY_CAP, EVENT_PHOTO_MAX_BODY_BYTES_CAP, EVENT_PHOTO_MAX_DIMENSION_CAP,
     EVENT_PHOTO_MAX_PIXELS_CAP, EVENT_PHOTO_MAX_SIZE_BYTES_CAP, EVENT_PHOTO_OBJECT_PREFIX,
     SPONSOR_LOGO_DECODE_MEMORY_CAP, SPONSOR_LOGO_MAX_BODY_BYTES_CAP,
@@ -130,6 +133,8 @@ pub struct AppSettings {
     pub realtime: RealtimeSettings,
     #[serde(default)]
     pub theme: ThemeSettings,
+    #[serde(default)]
+    pub contributions: ContributionsSettings,
 }
 
 const fn default_calendar_cache_ttl_seconds() -> u64 {
@@ -688,6 +693,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .realtime
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .contributions
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)

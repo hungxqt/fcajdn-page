@@ -4,4 +4,9 @@ import type { MemberVisibilityPatchParams } from "./MemberVisibilityPatchParams"
 /**
  * Request body of `PATCH /api/v1/me/member-profile`.
  */
-export type UpdateMemberProfileParams = { public_profile_enabled?: boolean, member_bio?: string | null, interest_tags?: Array<string>, expertise_tags?: Array<string>, visibility?: MemberVisibilityPatchParams, };
+export type UpdateMemberProfileParams = { public_profile_enabled?: boolean, member_bio?: string | null, interest_tags?: Array<string>, expertise_tags?: Array<string>, visibility?: MemberVisibilityPatchParams, 
+/**
+ * Community leaderboard opt-in. `true` needs a public profile (already on, or turned on in
+ * the same request); `false` is always accepted (design 5.2).
+ */
+leaderboard_opt_in?: boolean, };

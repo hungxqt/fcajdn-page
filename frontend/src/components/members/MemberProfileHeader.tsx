@@ -1,5 +1,5 @@
 import { profileLinkHref } from '../../lib/profileLinks';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode, type Ref } from 'react';
 import { Link } from 'react-router-dom';
 import { Briefcase, Calendar, Check, Copy, ExternalLink, Mic, Settings } from 'lucide-react';
 import { ACCOUNT_PATHS } from '../../lib/redirect';
@@ -8,7 +8,7 @@ import type { MemberProfileView } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
-import { MemberAvatar } from './MemberAvatar';
+import { MemberAvatar, type MemberAvatarSize } from './MemberAvatar';
 
 function formatMemberSince(iso: string): string {
   const date = new Date(iso);
@@ -35,9 +35,28 @@ function formatOccupation(raw: string | null): string | null {
 
 export interface MemberProfileHeaderProps {
   profile: MemberProfileView;
+  /** Hides the About, tag and summary blocks (contribution page). */
+  compact?: boolean;
+  avatarSize?: MemberAvatarSize;
+  /** All-time rank 1-3 adds the honor ring to the avatar. */
+  honorRank?: number | null;
+  /** Rendered under the name. */
+  meta?: ReactNode;
+  /** Rendered in the actions column. */
+  aside?: ReactNode;
+  /** Forwarded to the name `<h1>`, which then also gets `tabIndex={-1}` and `data-page-heading`. */
+  headingRef?: Ref<HTMLHeadingElement>;
 }
 
-export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
+export function MemberProfileHeader({
+  profile,
+  compact = false,
+  avatarSize = 'lg',
+  honorRank,
+  meta,
+  aside,
+  headingRef,
+}: MemberProfileHeaderProps) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
 
@@ -111,7 +130,12 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
       <Card data-slot="member-profile-header">
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div className="flex min-w-0 flex-1 flex-wrap items-start gap-5">
-            <MemberAvatar name={profile.name} avatarUrl={profile.avatar_url} size="lg" />
+            <MemberAvatar
+              name={profile.name}
+              avatarUrl={profile.avatar_url}
+              size={avatarSize}
+              honorRank={honorRank}
+            />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="neutral">Community Member</Badge>
@@ -121,7 +145,19 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
                   </Badge>
                 ) : null}
               </div>
-              <h1 className="page-title mt-2 mb-1">{profile.name}</h1>
+              {headingRef ? (
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  data-page-heading=""
+                  className="page-title mt-2 mb-1"
+                >
+                  {profile.name}
+                </h1>
+              ) : (
+                <h1 className="page-title mt-2 mb-1">{profile.name}</h1>
+              )}
+              {meta ? <div className="mt-1">{meta}</div> : null}
               {profile.headline ? (
                 <p className="m-0 text-sm font-medium text-text-default">{profile.headline}</p>
               ) : null}
@@ -164,6 +200,7 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {aside}
             {profile.public_profile_enabled ? (
               <Button
                 type="button"
@@ -203,15 +240,16 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
           <p className="mt-2 mb-0 text-xs text-status-error-text">{copyError}</p>
         ) : null}
 
-        {profile.member_bio ? (
+        {!compact && profile.member_bio ? (
           <div className="mt-5 border-t border-border-hairline pt-4">
             <h2 className="section-title mb-2">About</h2>
             <p className="m-0 whitespace-pre-wrap text-sm text-text-muted">{profile.member_bio}</p>
           </div>
         ) : null}
 
-        {(profile.interest_tags && profile.interest_tags.length > 0) ||
-        (profile.expertise_tags && profile.expertise_tags.length > 0) ? (
+        {!compact &&
+        ((profile.interest_tags && profile.interest_tags.length > 0) ||
+          (profile.expertise_tags && profile.expertise_tags.length > 0)) ? (
           <div className="mt-4 flex flex-col gap-3 border-t border-border-hairline pt-4">
             {profile.interest_tags && profile.interest_tags.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -236,7 +274,7 @@ export function MemberProfileHeader({ profile }: MemberProfileHeaderProps) {
           </div>
         ) : null}
 
-        {summaryItems.length > 0 ? (
+        {!compact && summaryItems.length > 0 ? (
           <dl className="mt-5 grid grid-cols-2 gap-3 border-t border-border-hairline pt-4 sm:grid-cols-3 md:grid-cols-5">
             {summaryItems.map((item) => (
               <div key={item.key} className="rounded-lg bg-surface-muted px-3 py-2.5">

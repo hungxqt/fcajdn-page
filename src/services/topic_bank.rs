@@ -838,6 +838,13 @@ pub async fn admin_moderate(
         None
     };
 
+    // Topic proposal points follow the approval (ADR-057); the hook reads the audit row above.
+    let contribution_changes = if from_status == to_status {
+        crate::services::contributions::ContributionChangeSet::default()
+    } else {
+        crate::services::contributions::hooks::on_topic_changed(&tx, updated.id).await?
+    };
+
     tx.commit().await?;
     realtime::publish(
         ctx,
@@ -846,6 +853,7 @@ pub async fn admin_moderate(
         EventAudience::Public,
     );
     realtime::notify_audit_logged(ctx);
+    crate::services::contributions::realtime::publish_changes(ctx, &contribution_changes);
 
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;

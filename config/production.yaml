@@ -185,6 +185,15 @@ scheduler:
     session_cleanup:
       run: "session_cleanup"
       schedule: "run every 15 minutes"
+    contribution_evidence_cleanup:
+      run: "contribution_evidence_cleanup"
+      schedule: "run every 30 minutes"
+    contribution_evidence_inventory_sweep:
+      run: "contribution_evidence_cleanup mode:inventory"
+      schedule: "0 50 3 * * * *"
+    contributions_reconcile:
+      run: "contributions_reconcile mode:repair scope:recent triggered_by:scheduler"
+      schedule: "run every 30 minutes"
 
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL") %>
@@ -556,3 +565,10 @@ settings:
     max_total_connections: 1000
     max_connections_per_user: 6
     max_connections_per_ip: 200
+  contributions:
+    leaderboard_public_enabled: <% if get_env(name="COMMUNITY_LEADERBOARD_ENABLED", default="false") == "true" %>true<% else %>false<% endif %>
+    notice_watch_interval_seconds: 15
+    reconcile_recent_days: 30
+    evidence_max_bytes: 10485760
+    evidence_pending_minutes: 60
+    rescore_max_rows: 10000

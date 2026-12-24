@@ -1,7 +1,7 @@
 //! Public member community profile endpoints and owner configuration endpoints (`P4-F01`).
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, StatusCode},
     response::IntoResponse,
 };
@@ -20,6 +20,10 @@ use crate::{
         valid_json::{ValidJson, ValidQuery},
     },
     services::{
+        contributions::profile::{
+            self as contribution_profile, ContributionHistoryQuery, ContributionSummaryQuery,
+        },
+        feature_switches::{self, FeatureSwitch},
         http_rate_limit::{self, RateLimitScope},
         members as member_service,
     },
@@ -162,6 +166,61 @@ async fn get_avatar(
     Ok(response)
 }
 
+/// `GET /api/v1/members/{member_id}/contributions?months=12|24` — Contribution summary (ADR-057,
+/// design 4.10). No `as_of`: it always answers for the current revision. 404 while the
+/// leaderboard switch is off.
+#[debug_handler]
+async fn get_contributions(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    OptionalUser(viewer): OptionalUser,
+    Path(member_id): Path<String>,
+    Query(query): Query<ContributionSummaryQuery>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::PublicMemberProfileIp).await?
+    {
+        return Ok(with_no_store_vary_cookie(resp));
+    }
+    if !feature_switches::is_enabled(&ctx, FeatureSwitch::CommunityLeaderboard).await {
+        return Ok(no_store_error_response(AppError::NotFound));
+    }
+    let viewer_actor = viewer.as_ref().map(|c| &c.actor);
+    match contribution_profile::read_summary(&ctx.db, viewer_actor, &member_id, &query).await {
+        Ok(view) => Ok(with_no_store_vary_cookie(
+            (StatusCode::OK, axum::Json(view)).into_response(),
+        )),
+        Err(err) => Ok(no_store_error_response(err)),
+    }
+}
+
+/// `GET /api/v1/members/{member_id}/contributions/history?page=&page_size=` — Contribution
+/// history, newest first (ADR-057, design 4.10). 404 while the leaderboard switch is off.
+#[debug_handler]
+async fn get_contribution_history(
+    State(ctx): State<AppContext>,
+    ip: RemoteIP,
+    OptionalUser(viewer): OptionalUser,
+    Path(member_id): Path<String>,
+    Query(query): Query<ContributionHistoryQuery>,
+) -> Result<Response> {
+    if let Some(resp) =
+        http_rate_limit::check_ip_scope(&ctx, ip, RateLimitScope::PublicMemberProfileIp).await?
+    {
+        return Ok(with_no_store_vary_cookie(resp));
+    }
+    if !feature_switches::is_enabled(&ctx, FeatureSwitch::CommunityLeaderboard).await {
+        return Ok(no_store_error_response(AppError::NotFound));
+    }
+    let viewer_actor = viewer.as_ref().map(|c| &c.actor);
+    match contribution_profile::read_history(&ctx.db, viewer_actor, &member_id, &query).await {
+        Ok(view) => Ok(with_no_store_vary_cookie(
+            (StatusCode::OK, axum::Json(view)).into_response(),
+        )),
+        Err(err) => Ok(no_store_error_response(err)),
+    }
+}
+
 /// `GET /api/v1/me/member-profile` — Authenticated owner settings & import hints.
 #[debug_handler]
 async fn get_my_profile(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
@@ -190,6 +249,11 @@ pub fn routes() -> Routes {
         .add("/{member_id}", get(get_public))
         .add("/{member_id}/activity", get(get_activity))
         .add("/{member_id}/avatar/{avatar_id}", get(get_avatar))
+        .add("/{member_id}/contributions", get(get_contributions))
+        .add(
+            "/{member_id}/contributions/history",
+            get(get_contribution_history),
+        )
 }
 
 pub fn me_routes() -> Routes {

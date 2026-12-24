@@ -119,6 +119,17 @@
   fill: var(--color-action-primary);
 }
 
+.analytics-bar-negative {
+  fill: var(--color-status-error-text);
+}
+
+.analytics-value-negative {
+  fill: var(--color-status-error-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+}
+
 .analytics-axis-label {
   fill: var(--color-text-muted);
   font-size: 11px;

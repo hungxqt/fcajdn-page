@@ -357,3 +357,115 @@ async fn api97_audit_logs_enforce_admin_record_actions_filter_and_resolve_delete
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn contribution_audit_rows_are_visible_only_to_capability_holders() {
+    request::<App, _, _>(|request, ctx| async move {
+        let holder = create_admin(&ctx, "audit-lb-holder@example.test").await;
+        create_admin(&ctx, "audit-lb-plain@example.test").await;
+        let member = create_user(&ctx, "audit-lb-member@example.test", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "INSERT INTO admin_capability_grants (user_id, capability, granted_via, grant_reason)
+             VALUES ($1, 'contributions.view', 'cli', 'Granted for a test')",
+            vec![holder.id.into()],
+        )
+        .await;
+        let rule_pid: Uuid = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                "SELECT pid FROM contribution_rules WHERE kind = 'event_attendance'",
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get("", "pid")
+            .unwrap();
+        for (action, target_type, target) in [
+            ("contribution.adjusted", "contribution_member", member.pid),
+            ("contribution_rule.versioned", "contribution_rule", rule_pid),
+            (
+                "policy.feature_switch_updated",
+                "policy",
+                Uuid::from_u128(4),
+            ),
+        ] {
+            execute(
+                &ctx,
+                "INSERT INTO admin_audit_logs (pid, actor_user_id, action, target_type, target_pid, metadata)
+                 VALUES (gen_random_uuid(), $1, $2, $3, $4, '{\"internal_reason\": \"secret\"}'::jsonb)",
+                vec![
+                    holder.id.into(),
+                    action.into(),
+                    target_type.into(),
+                    target.into(),
+                ],
+            )
+            .await;
+        }
+
+        let plain = login(&request, "audit-lb-plain@example.test", TEST_PASSWORD).await;
+        let body = json_body(
+            &request
+                .get("/api/v1/admin/audit-logs")
+                .with_session(&plain)
+                .await
+                .text(),
+        );
+        let actions: Vec<&str> = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["action"].as_str().unwrap())
+            .collect();
+        assert_eq!(actions, vec!["policy.feature_switch_updated"], "{body}");
+        assert_eq!(body["meta"]["total_items"], 1);
+        for action in ["contribution.adjusted", "contribution_rule.versioned"] {
+            let filtered = json_body(
+                &request
+                    .get(&format!("/api/v1/admin/audit-logs?action={action}"))
+                    .with_session(&plain)
+                    .await
+                    .text(),
+            );
+            assert_eq!(filtered["data"], json!([]), "{action}: {filtered}");
+            assert_eq!(filtered["meta"]["total_items"], 0);
+        }
+
+        let holder_session = login(&request, "audit-lb-holder@example.test", TEST_PASSWORD).await;
+        let body = json_body(
+            &request
+                .get("/api/v1/admin/audit-logs")
+                .with_session(&holder_session)
+                .await
+                .text(),
+        );
+        assert_eq!(body["meta"]["total_items"], 3, "{body}");
+        let target = |action: &str| {
+            body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["action"] == action)
+                .unwrap()["target"]
+                .clone()
+        };
+        assert_eq!(target("contribution.adjusted")["display_name"], "Test User");
+        assert_eq!(target("contribution.adjusted")["exists"], true);
+        assert_eq!(
+            target("contribution_rule.versioned")["display_name"],
+            "Contribution rule (Event attendance)"
+        );
+        let filtered = json_body(
+            &request
+                .get("/api/v1/admin/audit-logs?action=contribution.adjusted")
+                .with_session(&holder_session)
+                .await
+                .text(),
+        );
+        assert_eq!(filtered["meta"]["total_items"], 1);
+    })
+    .await;
+}

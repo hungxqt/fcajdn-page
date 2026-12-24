@@ -63,6 +63,12 @@ pub mod user_notifications;
 pub mod venue_maps;
 pub mod webhooks;
 
+pub mod admin_contributions;
+
+pub mod admin_feature_switches;
+
+pub mod community_leaderboard;
+
 pub mod accounts;
 
 pub mod offline_check_ins;

@@ -1,0 +1,500 @@
+/*
+ * Community leaderboard and member contribution pages (ADR-057, design 4.13).
+ * Layer 1 tokens only. Honor colors appear only on avatar rings (members.css), rank numerals
+ * and the honor mark of ranks 1-3. No glow, gradient, shimmer, decorative shadow or hover
+ * elevation. The only motions are the podium entrance, the points counter (AnimatedPoints)
+ * and the short page transition; all three run only under prefers-reduced-motion: no-preference.
+ */
+
+/* ---- Honor text (rank numeral and mark of ranks 1-3) ---- */
+.lb-honor-text--1 {
+  color: var(--color-honor-gold);
+}
+
+.lb-honor-text--2 {
+  color: var(--color-honor-silver);
+}
+
+.lb-honor-text--3 {
+  color: var(--color-honor-bronze);
+}
+
+/* ---- Skeletons: same block sizes as the real content, no shimmer ---- */
+.lb-skeleton {
+  background: var(--color-surface-muted);
+  border-color: transparent;
+}
+
+/* ---- Segmented control on a native radio group ---- */
+.lb-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-0-5);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-base);
+}
+
+.lb-segment {
+  position: relative;
+  display: inline-flex;
+}
+
+/* The native input covers its label, so it keeps the click target, keyboard and AT semantics. */
+.lb-segment-input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.lb-segment-label {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--spacing-control-md);
+  padding-inline: var(--spacing-4);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-muted);
+  transition:
+    background-color var(--motion-instant),
+    color var(--motion-instant);
+}
+
+.lb-segment-input:hover + .lb-segment-label {
+  background: var(--color-surface-muted);
+  color: var(--color-text-strong);
+}
+
+.lb-segment-input:checked + .lb-segment-label {
+  background: var(--color-action-primary);
+  color: var(--color-text-inverse);
+}
+
+.lb-segment-input:focus-visible + .lb-segment-label {
+  box-shadow: var(--shadow-focus);
+}
+
+/* ---- How points work ---- */
+.lb-how {
+  padding: var(--spacing-4) var(--spacing-6);
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-base);
+}
+
+.lb-how-summary {
+  cursor: pointer;
+  border-radius: var(--radius-md);
+  outline: none;
+}
+
+.lb-how-summary:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+/* ---- Podium: DOM order is rank order, grid areas place the columns 2-1-3 ---- */
+.lb-podium {
+  /* Sized for the 14px root at default text size: the tallest Top 2/3 content is about 19rem. */
+  --podium-card-min: 20.5rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas:
+    'first first'
+    'second third';
+  align-items: end;
+  gap: var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Below 768px the podium stacks (Top 1 above Top 2 and 3); cards follow their content. */
+@media (max-width: 767.98px) {
+  .lb-podium {
+    --podium-card-min: 16rem;
+  }
+}
+
+.lb-podium-item {
+  min-inline-size: 0;
+}
+
+.lb-podium-item[data-rank='1'] {
+  grid-area: first;
+}
+
+.lb-podium-item[data-rank='2'] {
+  grid-area: second;
+}
+
+.lb-podium-item[data-rank='3'] {
+  grid-area: third;
+}
+
+.lb-podium--count-1 {
+  grid-template-areas: 'first first';
+}
+
+.lb-podium--count-2 {
+  grid-template-areas:
+    'first first'
+    'second second';
+}
+
+.lb-podium--count-2 > [data-rank='2'] {
+  justify-self: center;
+  inline-size: calc(50% - var(--spacing-4) / 2);
+}
+
+@media (min-width: 768px) {
+  .lb-podium {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: 'second first third';
+  }
+
+  .lb-podium--count-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: 'second first';
+    inline-size: calc((100% - var(--spacing-4)) * 2 / 3);
+    margin-inline: auto;
+  }
+
+  .lb-podium--count-2 > [data-rank='2'] {
+    justify-self: stretch;
+    inline-size: auto;
+  }
+
+  .lb-podium--count-1 {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'first';
+    inline-size: calc((100% - 2 * var(--spacing-4)) / 3);
+    margin-inline: auto;
+  }
+}
+
+.lb-podium-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-block-size: var(--podium-card-min);
+  padding: var(--spacing-6);
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-base);
+  color: var(--color-text-default);
+  text-decoration: none;
+  outline: none;
+  transition:
+    background-color var(--motion-instant),
+    border-color var(--motion-instant);
+}
+
+/* Top 1 is 17.5% taller, whatever the data. */
+.lb-podium-item[data-rank='1'] > .lb-podium-card {
+  min-block-size: calc(var(--podium-card-min) * 1.175);
+}
+
+a.lb-podium-card:hover {
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-default);
+}
+
+a.lb-podium-card:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+.lb-podium-article {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-2);
+  text-align: center;
+}
+
+.lb-podium-rank {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-0-5);
+}
+
+/* Two reserved name lines: the card height never depends on name length. */
+.lb-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-block-size: 2lh;
+}
+
+/* ---- My Ranking ---- */
+.lb-my-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding: var(--spacing-4) var(--spacing-6);
+  border: 1px solid var(--color-border-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-base);
+}
+
+.lb-my-ranking-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-4) var(--spacing-8);
+}
+
+/* ---- Ranked list from rank 4 ---- */
+.lb-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--color-border-hairline);
+}
+
+.lb-row-item {
+  border-block-end: 1px solid var(--color-border-hairline);
+}
+
+.lb-row {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr) auto;
+  /* Rank, avatar, name and points share the first line; the events count folds under the name. */
+  grid-template-areas:
+    'rank member points'
+    '. events .';
+  align-items: center;
+  column-gap: var(--spacing-4);
+  row-gap: var(--spacing-0-5);
+  min-block-size: 44px;
+  padding: var(--spacing-2) var(--spacing-4);
+  color: var(--color-text-default);
+  text-decoration: none;
+  outline: none;
+  transition: background-color var(--motion-instant);
+}
+
+.lb-row.lb-skeleton {
+  min-block-size: 3rem;
+  border-radius: var(--radius-md);
+  margin-block: var(--spacing-0-5);
+}
+
+@media (min-width: 768px) {
+  .lb-row {
+    grid-template-columns: 3rem minmax(0, 1fr) 12rem 8rem;
+    grid-template-areas: 'rank member events points';
+  }
+}
+
+.lb-row-rank {
+  grid-area: rank;
+}
+
+.lb-row-member {
+  grid-area: member;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-4);
+  min-inline-size: 0;
+}
+
+.lb-row-name-block {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-inline-size: 0;
+}
+
+.lb-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On mobile the events column folds under the name (past the 2rem avatar). */
+.lb-row-events {
+  grid-area: events;
+  padding-inline-start: calc(2rem + var(--spacing-4));
+}
+
+@media (min-width: 768px) {
+  .lb-row-events {
+    padding-inline-start: 0;
+  }
+}
+
+.lb-row-points {
+  grid-area: points;
+  text-align: end;
+  white-space: nowrap;
+}
+
+a.lb-row:hover {
+  background: var(--color-surface-muted);
+}
+
+a.lb-row:focus-visible {
+  box-shadow: var(--shadow-focus);
+}
+
+.lb-row-item[data-viewer] > .lb-row {
+  background: var(--color-surface-muted);
+}
+
+.lb-row-item[data-viewer] > a.lb-row:hover {
+  background: var(--color-surface-hover);
+}
+
+/* ---- Contribution page ---- */
+.contrib-header-aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: end;
+}
+
+.contrib-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--spacing-4);
+  padding-block: var(--spacing-4);
+  border-block: 1px solid var(--color-border-hairline);
+}
+
+.contrib-overview-item {
+  min-inline-size: 0;
+}
+
+.contrib-history {
+  list-style: none;
+  border-block-start: 1px solid var(--color-border-hairline);
+}
+
+.contrib-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2) var(--spacing-4);
+  padding-block: var(--spacing-4);
+  border-block-end: 1px solid var(--color-border-hairline);
+}
+
+.contrib-history-content {
+  flex: 1 1 20rem;
+  min-inline-size: 0;
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--spacing-4);
+}
+
+del.contrib-history-content {
+  color: var(--color-text-muted);
+  text-decoration-line: line-through;
+}
+
+.contrib-history-content.lb-skeleton {
+  display: block;
+  block-size: 2.5rem;
+  border-radius: var(--radius-md);
+}
+
+.contrib-history-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-0-5);
+  min-inline-size: 0;
+}
+
+.contrib-history-points {
+  text-align: end;
+  white-space: nowrap;
+}
+
+@media (max-width: 639.98px) {
+  .contrib-history-content {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .contrib-history-date {
+    grid-column: 1 / -1;
+  }
+}
+
+.contrib-skeleton-line {
+  display: block;
+  inline-size: 12rem;
+  max-inline-size: 100%;
+  block-size: 1.75rem;
+  margin-block-start: var(--spacing-2);
+  border-radius: var(--radius-md);
+}
+
+.contrib-skeleton-block {
+  block-size: 20rem;
+  border-radius: var(--radius-md);
+}
+
+/* ---- Motion: owner-approved exceptions, none under prefers-reduced-motion: reduce ---- */
+@media (prefers-reduced-motion: no-preference) {
+  /* 1. Podium entrance: fade in and rise 8 px, staggered in DOM (rank) order, once per mount. */
+  @keyframes lb-podium-entrance {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
+
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
+  }
+
+  .lb-podium > [data-entrance] {
+    animation: lb-podium-entrance var(--motion-instant) ease-out both;
+  }
+
+  /* Literal time in @supports: var() would make the check always true. */
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    .lb-podium > [data-entrance] {
+      animation-delay: calc((sibling-index() - 1) * var(--motion-stagger));
+    }
+  }
+
+  @supports not (animation-delay: calc(sibling-index() * 0.1s)) {
+    .lb-podium > [data-entrance]:nth-child(2) {
+      animation-delay: var(--motion-stagger);
+    }
+
+    .lb-podium > [data-entrance]:nth-child(3) {
+      animation-delay: calc(2 * var(--motion-stagger));
+    }
+  }
+
+  /* 3. Page transition to a contribution page: the default root cross-fade, shortened. */
+  :root[data-page-transition]::view-transition-group(root),
+  :root[data-page-transition]::view-transition-old(root),
+  :root[data-page-transition]::view-transition-new(root) {
+    animation-duration: var(--motion-instant);
+  }
+}
+
+/* Below 768px the trend keeps its drawn size (axis labels stay readable) and scrolls sideways,
+   starting on the newest month. */
+@media (max-width: 767.98px) {
+  [data-slot='contribution-trend'] .analytics-trend-svg {
+    min-inline-size: 52rem;
+  }
+
+  [data-slot='contribution-trend'][data-months='24'] .analytics-trend-svg {
+    min-inline-size: 100rem;
+  }
+}

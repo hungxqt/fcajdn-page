@@ -590,6 +590,8 @@ pub const SPONSOR_LOGO_MAX_PIXELS_CAP: u64 = AVATAR_MAX_PIXELS_CAP;
 pub const SPONSOR_LOGO_OUTPUT_MAX_DIMENSION_CAP: u32 = AVATAR_OUTPUT_MAX_DIMENSION_CAP;
 pub const SPONSOR_LOGO_DECODE_MEMORY_CAP: usize = AVATAR_DECODE_MEMORY_CAP;
 pub const SPONSOR_LOGO_OBJECT_PREFIX: &str = "sponsor-logos/";
+/// Private storage prefix of contribution evidence files (ADR-057): `contribution-evidence/{pid}`.
+pub const CONTRIBUTION_EVIDENCE_OBJECT_PREFIX: &str = "contribution-evidence/";
 
 /// `settings.sponsor_logos` (`P3-F01`: alpha-preserving WebP logos `<= 512x512`).
 #[derive(Debug, Clone, Deserialize)]

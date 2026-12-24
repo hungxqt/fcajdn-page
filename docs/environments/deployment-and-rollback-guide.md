@@ -52,15 +52,11 @@ Thực hiện độc lập hoàn toàn giữa Dev và Production qua GitHub Acti
 
 Dùng khi giao diện Ink gặp lỗi hiển thị trên Production. Không có migration và không đụng dữ liệu người dùng.
 
-1. Trên VM Production, thêm `INK_THEME_ENABLED=false` vào `deploy/.env.prod` (Compose truyền biến vào `api` qua `x-app-env`, mặc định `true`). `deploy/docker-compose.dev.yml` không truyền biến này, nên Dev luôn bật Ink.
-2. Khởi động lại riêng `api` (worker và scheduler không đọc cờ này):
-   ```bash
-   cd /opt/fcajdn-page
-   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --no-deps api
-   ```
+1. Đăng nhập bằng tài khoản admin, mở `/admin/settings` (mục Feature switches) và tắt công tắc "Ink theme" (ADR-057). Thay đổi có hiệu lực ở request kế tiếp, không cần sửa `deploy/.env.prod` hay khởi động lại; `INK_THEME_ENABLED` chỉ là giá trị khởi tạo khi dòng công tắc chưa tồn tại.
+2. Thay đổi được ghi vào nhật ký audit (`policy.feature_switch_updated`).
 3. Kiểm tra: `curl -s https://dn.awsfcaj.tech/theme-init.js | grep "@server-flag"` phải in `var inkTheme = 'disabled';`.
 4. Mỗi trình duyệt chuyển về Light ở lần tải trang đầy đủ kế tiếp (tab đang mở giữ giao diện cũ cho tới khi reload). Mọi nút chọn theme bị ẩn; lựa chọn `fcaj:theme` trong `localStorage` được giữ nguyên.
-5. Bật lại: xóa dòng (hoặc đặt `INK_THEME_ENABLED=true`), lặp lại bước 2 và 3 (kỳ vọng `'enabled'`). Người dùng đã chọn Ink sẽ thấy lại Ink.
+5. Bật lại: bật công tắc "Ink theme" trên `/admin/settings`, rồi lặp lại bước 3 (kỳ vọng `'enabled'`). Người dùng đã chọn Ink sẽ thấy lại Ink.
 
 ### 2.4. Multi-account Switch (`multi_account_enabled`): bật, kill switch và rollback
 

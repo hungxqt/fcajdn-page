@@ -279,3 +279,36 @@ BEGIN
   END IF;
 END
 $$;
+
+-- Community contribution ledger (ADR-057): the ledger, rules and operations are insert-only; the
+-- ledger state row is only updated; the repair queue is a work queue; evidence, opt-in and
+-- capability rows change only in their listed columns. Guarded so the script also runs on a
+-- database that predates the migration.
+DO $$
+BEGIN
+  IF to_regclass('contribution_entries') IS NOT NULL THEN
+    EXECUTE 'REVOKE ALL ON contribution_rules, contribution_ledger_state, contribution_operations, contribution_backfill_runs, contribution_reconcile_queue, contribution_entries, contribution_evidence, member_leaderboard_settings, admin_capability_grants FROM PUBLIC';
+    EXECUTE 'GRANT SELECT, INSERT ON contribution_rules, contribution_operations, contribution_entries TO app_runtime';
+    EXECUTE 'REVOKE UPDATE, DELETE ON contribution_rules, contribution_operations FROM app_runtime';
+    EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON contribution_entries FROM app_runtime';
+    EXECUTE 'GRANT SELECT, UPDATE ON contribution_ledger_state TO app_runtime';
+    EXECUTE 'REVOKE INSERT, DELETE, TRUNCATE ON contribution_ledger_state FROM app_runtime';
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE ON contribution_backfill_runs TO app_runtime';
+    EXECUTE 'REVOKE DELETE, TRUNCATE ON contribution_backfill_runs FROM app_runtime';
+    EXECUTE 'GRANT SELECT, INSERT, DELETE ON contribution_reconcile_queue TO app_runtime';
+    EXECUTE 'REVOKE UPDATE, TRUNCATE ON contribution_reconcile_queue FROM app_runtime';
+    -- The repair drain claims markers `FOR UPDATE SKIP LOCKED`, and PostgreSQL requires UPDATE on
+    -- at least one column for any row-locking clause. One harmless column is enough.
+    EXECUTE 'GRANT UPDATE (error_code) ON contribution_reconcile_queue TO app_runtime';
+    EXECUTE 'GRANT SELECT, INSERT ON contribution_evidence TO app_runtime';
+    EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON contribution_evidence FROM app_runtime';
+    EXECUTE 'GRANT UPDATE (operation_id, status, attached_at, expires_at) ON contribution_evidence TO app_runtime';
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE ON member_leaderboard_settings TO app_runtime';
+    EXECUTE 'REVOKE DELETE, TRUNCATE ON member_leaderboard_settings FROM app_runtime';
+    EXECUTE 'GRANT SELECT, INSERT ON admin_capability_grants TO app_runtime';
+    EXECUTE 'REVOKE UPDATE, DELETE, TRUNCATE ON admin_capability_grants FROM app_runtime';
+    EXECUTE 'GRANT UPDATE (revoked_at, revoked_via, revoke_reason) ON admin_capability_grants TO app_runtime';
+    EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE contribution_rules_id_seq, contribution_operations_id_seq, contribution_backfill_runs_id_seq, contribution_reconcile_queue_id_seq, contribution_entries_id_seq, contribution_evidence_id_seq, admin_capability_grants_id_seq TO app_runtime';
+  END IF;
+END
+$$;

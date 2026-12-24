@@ -9,12 +9,14 @@ export function RemoteUpdateNotice({
   onSyncLatest,
   onDismiss,
   className,
+  actionLabel = 'Sync latest',
 }: {
   visible: boolean;
   message?: string;
   onSyncLatest: () => void | Promise<void>;
   onDismiss?: () => void;
   className?: string;
+  actionLabel?: string;
 }) {
   const [syncing, setSyncing] = useState(false);
 
@@ -43,7 +45,7 @@ export function RemoteUpdateNotice({
             onClick={() => void handleSync()}
           >
             <RefreshCw className="size-ext-16" aria-hidden="true" />
-            Sync latest
+            {actionLabel}
           </Button>
           {onDismiss ? (
             <Button size="sm" variant="outline" onClick={onDismiss}>

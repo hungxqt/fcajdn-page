@@ -36,7 +36,8 @@ use tokio::sync::Semaphore;
 pub use containers::validate_declared_container;
 use decode::{decode_with_limits, map_image_decode_err};
 pub use multipart::{
-    parse_declared_mime, read_photo_upload_parts, read_single_avatar_part, PhotoMultipartPayload,
+    parse_declared_mime, read_photo_upload_parts, read_single_avatar_part, read_single_upload_part,
+    PhotoMultipartPayload, UploadPart,
 };
 use webp::{resize_and_encode_webp, resize_and_encode_webp_variants};
 

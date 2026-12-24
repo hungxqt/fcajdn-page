@@ -343,7 +343,7 @@ use loco_rs::{model::query::PageResponse, prelude::*};
 use sea_orm::{
     sea_query::{Expr, NullOrdering},
     DatabaseTransaction, DbBackend, FromQueryResult, Order, QuerySelect, Statement,
-    TransactionSession, TransactionTrait, Value,
+    TransactionTrait, Value,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -576,6 +576,8 @@ pub struct CompletedEventsOutcome {
     pub completed_count: u64,
     pub outbox_event_ids: Vec<i64>,
     pub completed_event_pids: Vec<Uuid>,
+    /// Ledger rows the contribution hook wrote; publish after commit.
+    pub contribution_changes: crate::services::contributions::ContributionChangeSet,
 }
 
 #[derive(Debug, Clone)]
@@ -1435,7 +1437,10 @@ impl Model {
     ///
     /// # Errors
     /// Propagates any database transaction error.
-    pub async fn complete_past<C: ConnectionTrait + TransactionTrait>(db: &C) -> ModelResult<u64> {
+    pub async fn complete_past<C>(db: &C) -> ModelResult<u64>
+    where
+        C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
+    {
         let outcome = Self::complete_past_with_outbox(db).await?;
         Ok(outcome.completed_count)
     }
@@ -1446,9 +1451,10 @@ impl Model {
     ///
     /// # Errors
     /// Propagates any database transaction error.
-    pub async fn complete_past_with_outbox<C: ConnectionTrait + TransactionTrait>(
-        db: &C,
-    ) -> ModelResult<CompletedEventsOutcome> {
+    pub async fn complete_past_with_outbox<C>(db: &C) -> ModelResult<CompletedEventsOutcome>
+    where
+        C: ConnectionTrait + TransactionTrait<Transaction = DatabaseTransaction>,
+    {
         let tx = db.begin().await?;
         tx.execute_unprepared("SET LOCAL lock_timeout = '3s'")
             .await?;
@@ -1520,11 +1526,18 @@ impl Model {
             }
         }
 
+        // Points for the verified activities of the completed events (ADR-057). The hook runs in
+        // a savepoint; a failure leaves a repair marker and the completion still commits.
+        let contribution_changes =
+            crate::services::contributions::hooks::on_events_completed(&tx, &transitioned_ids)
+                .await?;
+
         tx.commit().await?;
         Ok(CompletedEventsOutcome {
             completed_count,
             outbox_event_ids,
             completed_event_pids,
+            contribution_changes,
         })
     }
 

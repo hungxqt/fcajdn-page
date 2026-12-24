@@ -61,6 +61,9 @@ export const PAPER = {
   glassDarkBorder: 'rgba(255, 255, 255, 0.12)',
   glassDarkText: '#ffffff',
   chartSeries2: '#0f766e',
+  honorGold: '#8A6300',
+  honorSilver: '#5F6670',
+  honorBronze: '#8F4F1F',
   paperQrForeground: '#000000',
   paperQrBackground: '#ffffff',
 } as const;

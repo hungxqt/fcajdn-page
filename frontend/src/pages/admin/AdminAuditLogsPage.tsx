@@ -10,6 +10,7 @@ import {
 } from "../../components/admin/AdminPage";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
 import { useSafeAuthUser } from "../../components/admin/useSafeAuthUser";
+import { useContributionAccess } from "../../hooks/useContributionAccess";
 import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Card";
@@ -51,6 +52,8 @@ const auditFilterControlClass = "h-control-lg min-w-0 w-full px-3 py-0 md:h-cont
 const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   value: AdminAuditAction;
   label: string;
+  /** Listed only for holders of a contributions.* capability (R3-3). */
+  requiresContributions?: boolean;
 }> = [
   { value: "user.role_changed", label: "User role changed" },
   { value: "user.suspended", label: "Account suspended" },
@@ -103,6 +106,15 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "chatops.endpoint_updated", label: "ChatOps webhook updated" },
   { value: "chatops.endpoint_deleted", label: "ChatOps webhook deleted" },
   { value: "chatops.test_sent", label: "ChatOps test ping sent" },
+  { value: "policy.feature_switch_updated", label: "Feature switch changed" },
+  { value: "contribution.recorded", label: "Contribution recorded", requiresContributions: true },
+  { value: "contribution.adjusted", label: "Contribution points adjusted", requiresContributions: true },
+  { value: "contribution.reversed", label: "Contribution entry reversed", requiresContributions: true },
+  { value: "contribution.replaced", label: "Contribution entry replaced", requiresContributions: true },
+  { value: "contribution.source_credited", label: "Contribution source credited", requiresContributions: true },
+  { value: "contribution.bulk_awarded", label: "Contributions awarded in bulk", requiresContributions: true },
+  { value: "contribution_rule.versioned", label: "Contribution rule versioned", requiresContributions: true },
+  { value: "contribution.rescored", label: "Contributions re-scored", requiresContributions: true },
 ];
 
 const AUDIT_ACTION_LABELS: Record<string, string> = Object.fromEntries(
@@ -119,6 +131,8 @@ const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
   topic_request: "Topic request",
   lucky_draw: "Lucky draw",
   chatops_endpoint: "ChatOps webhook",
+  contribution_member: "Member contributions",
+  contribution_rule: "Contribution rule",
 };
 
 const UUID_REGEX =
@@ -178,6 +192,8 @@ function targetHref(type: AdminAuditTargetType, id: string): string | null {
       return "/admin/settings";
     case "chatops_endpoint":
       return "/admin/chatops";
+    case "contribution_member":
+      return `/admin/contributions?member=${encodeURIComponent(id)}`;
     default:
       return null;
   }
@@ -452,6 +468,10 @@ export function AdminAuditLogsPage() {
 
   const mobile = useAdminMobileLayout();
   const user = useSafeAuthUser();
+  const contributionAccess = useContributionAccess();
+  const actionOptions = ADMIN_AUDIT_ACTIONS.filter(
+    (item) => !item.requiresContributions || contributionAccess.hasAny,
+  );
   const filterCount = [actionParam, targetTypeParam, actorIdParam, targetIdParam, fromParam, toParam].filter(Boolean).length;
   const filterKey = JSON.stringify([
     actionParam, targetTypeParam, actorIdParam, targetIdParam, fromParam, toParam,
@@ -637,7 +657,7 @@ export function AdminAuditLogsPage() {
               onChange={(e) => updateParam("action", e.target.value)}
             >
               <option value="">All actions</option>
-              {ADMIN_AUDIT_ACTIONS.map((item) => (
+              {actionOptions.map((item) => (
                 <option key={item.value} value={item.value}>
                   {item.label}
                 </option>
@@ -662,6 +682,12 @@ export function AdminAuditLogsPage() {
               <option value="speaker_submission">Speaker proposal</option>
               <option value="policy">System policy</option>
               <option value="lucky_draw">Lucky draw</option>
+              {contributionAccess.hasAny ? (
+                <>
+                  <option value="contribution_member">Member contributions</option>
+                  <option value="contribution_rule">Contribution rule</option>
+                </>
+              ) : null}
             </NativeSelect>
           </AdminFilterField>
           <AdminFilterField label="Admin" htmlFor="audit-filter-actor-id">

@@ -7,6 +7,7 @@ import {
   RequireAuth,
   RequireEventStaffOrAdmin,
 } from './components/layout/Guards';
+import { MemberContributionsPage } from './components/leaderboard/contributionNavigation';
 import { lazyNamed } from './lib/lazyRoute';
 import { ACCOUNT_PATHS, LEGACY_ACCOUNT_PATH } from './lib/redirect';
 
@@ -30,6 +31,10 @@ const SpeakerPortfolioPage = lazyNamed(
 const MemberProfilePage = lazyNamed(
   () => import('./pages/public/MemberProfilePage'),
   'MemberProfilePage',
+);
+const LeaderboardPage = lazyNamed(
+  () => import('./pages/public/LeaderboardPage'),
+  'LeaderboardPage',
 );
 const SeriesDirectoryPage = lazyNamed(
   () => import('./pages/public/SeriesDirectoryPage'),
@@ -244,6 +249,10 @@ const AdminSettingsPage = lazyNamed(
   () => import('./pages/admin/AdminSettingsPage'),
   'AdminSettingsPage',
 );
+const AdminContributionsPage = lazyNamed(
+  () => import('./pages/admin/AdminContributionsPage'),
+  'AdminContributionsPage',
+);
 const AdminParticipationTrackingPage = lazyNamed(
   () => import('./pages/admin/AdminParticipationTrackingPage'),
   'AdminParticipationTrackingPage',
@@ -271,6 +280,8 @@ export const pageRoutes: RouteObject[] = [
       { path: '/topic-bank/:topicId', element: <TopicBankPage /> },
       { path: '/resources', element: <ResourceLibraryPage /> },
       { path: '/members/:memberId', element: <MemberProfilePage /> },
+      { path: '/members/:memberId/contributions', element: <MemberContributionsPage /> },
+      { path: '/leaderboard', element: <LeaderboardPage /> },
       { path: '/impact', element: <CommunityImpactPage /> },
       { path: '/speakers/:speakerId', element: <SpeakerPortfolioPage /> },
       { path: '/certificates', element: <CertificateVerifyPage /> },
@@ -367,6 +378,7 @@ export const pageRoutes: RouteObject[] = [
       { path: '/admin/notifications', element: <RequireAdmin><AdminNotificationsPage /></RequireAdmin> },
       { path: '/admin/chatops', element: <RequireAdmin><AdminChatopsPage /></RequireAdmin> },
       { path: '/admin/settings', element: <RequireAdmin><AdminSettingsPage /></RequireAdmin> },
+      { path: '/admin/contributions', element: <RequireAdmin><AdminContributionsPage /></RequireAdmin> },
       { path: '/admin/health', element: <RequireAdmin><AdminHealthPage /></RequireAdmin> },
       { path: '/admin/audit-logs', element: <RequireAdmin><AdminAuditLogsPage /></RequireAdmin> },
 

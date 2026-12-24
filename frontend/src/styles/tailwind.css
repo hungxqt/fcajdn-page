@@ -68,6 +68,9 @@
   --color-glass-dark-border: rgba(255, 255, 255, 0.12);
   --color-glass-dark-text: #ffffff;
   --color-chart-series-2: #0f766e;
+  --color-honor-gold: #8A6300;
+  --color-honor-silver: #5F6670;
+  --color-honor-bronze: #8F4F1F;
   --color-paper-qr-foreground: #000000;
   --color-paper-qr-background: #ffffff;
   --shadow-ring: inset 0 0 0 1px #d4d4d4;
@@ -142,6 +145,8 @@
   --radius-md: 6px;
   --radius-lg: 9999px;
   --motion-instant: 150ms;
+  --motion-stagger: 60ms;
+  --motion-counter: 600ms;
   --blur-sm: 4px;
   --blur-md: 8px;
   --blur-lg: 12px;

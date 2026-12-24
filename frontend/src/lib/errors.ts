@@ -339,6 +339,24 @@ const ERROR_MESSAGES: Record<string, string> = {
   http_502: 'Temporary gateway error while reaching the server. Try again shortly.',
   http_503: 'The service is temporarily unavailable. Try again shortly.',
   http_504: 'The server response timed out. Check your session status before trying again.',
+
+  contribution_capability_required: 'You need a contribution role for this. Ask an admin who manages contribution access.',
+  contribution_self_adjustment_forbidden: 'You cannot change contribution points on your own record.',
+  contribution_total_negative: 'This change would leave the member with a negative all-time total.',
+  contribution_entry_not_reversible: 'This entry was already reversed or is itself a reversal.',
+  contribution_already_awarded: 'This member already has an active award for this contribution.',
+  contribution_event_not_completed: 'Contributions can only be linked to a completed event.',
+  contribution_source_not_entitled: 'This source does not meet the conditions for an award.',
+  contribution_kind_not_allowed: 'This activity type cannot be used here.',
+  idempotency_key_reused: 'This request was already sent with different details. Close the dialog and start again.',
+  bulk_preview_stale: 'The award list changed since the preview. Review the new preview and confirm again.',
+  rescore_preview_stale: 'The affected entries changed since the preview. Review the new preview and confirm again.',
+  rescore_too_large: 'This re-score affects too many entries. Narrow the period and try again.',
+  contribution_rule_version_exists: 'A rule version for this activity already starts at that time.',
+  contribution_source_not_found: 'This source could not be found for the member.',
+  evidence_not_found: 'This evidence file is no longer available. Upload it again.',
+  leaderboard_rollout_incomplete: 'The leaderboard cannot be turned on until the rollout steps are complete.',
+  contribution_evidence_payload_too_large: 'The file exceeds the 10 MiB limit.',
 };
 
 const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {

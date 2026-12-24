@@ -465,6 +465,12 @@ async fn sync_batch(
         user_ids.dedup();
         realtime::notify_check_in_recorded(&ctx, event_pid, &user_ids);
     }
+    for receipt in outcome.results.iter().filter_map(|r| r.receipt.as_ref()) {
+        crate::services::contributions::realtime::publish_changes(
+            &ctx,
+            &receipt.contribution_changes,
+        );
+    }
     tracing::info!(
         event_id = %event_pid,
         checked_in_count = outcome.checked_in_count,

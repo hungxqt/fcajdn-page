@@ -5,4 +5,12 @@ import type { MemberProfileVisibilityView } from "./MemberProfileVisibilityView"
 /**
  * Owner-only configuration view returned by `GET` and `PATCH /api/v1/me/member-profile`.
  */
-export type MemberProfileSettingsView = { public_profile_enabled: boolean, public_url: string, member_bio: string | null, interest_tags: Array<string>, expertise_tags: Array<string>, visibility: MemberProfileVisibilityView, technical_interests: Array<string>, legacy_import_suggestion: LegacySpeakerImportSuggestionView | null, };
+export type MemberProfileSettingsView = { public_profile_enabled: boolean, public_url: string, member_bio: string | null, interest_tags: Array<string>, expertise_tags: Array<string>, visibility: MemberProfileVisibilityView, technical_interests: Array<string>, legacy_import_suggestion: LegacySpeakerImportSuggestionView | null, 
+/**
+ * Stored community leaderboard opt-in (kept while the public profile is off, design 3.9).
+ */
+leaderboard_opt_in: boolean, 
+/**
+ * The community leaderboard runtime switch; the settings UI hides the opt-in while it is off.
+ */
+leaderboard_available: boolean, };

@@ -8,11 +8,15 @@ export interface ViewTransitionNavigateOptions {
  * Wraps a same-document SPA DOM/route update with `document.startViewTransition()`
  * when supported and when `prefers-reduced-motion` is not enabled.
  * Always routes focus after transition completion for keyboard/screen-reader accessibility.
+ *
+ * The returned promise settles after `transition.finished` on the view-transition path,
+ * and right after `updateDom()` on the reduced-motion, unsupported and error paths. It never
+ * rejects.
  */
 export function runWithViewTransition(
   updateDom: () => void,
   options?: ViewTransitionNavigateOptions,
-): void {
+): Promise<void> {
   const focusSelector = options?.focusSelector ?? 'h1, main';
   const focusTarget = () => {
     const el = document.querySelector<HTMLElement>(focusSelector);
@@ -39,7 +43,7 @@ export function runWithViewTransition(
     if (options?.focusSelector) {
       queueMicrotask(focusTarget);
     }
-    return;
+    return Promise.resolve();
   }
 
   try {
@@ -48,13 +52,18 @@ export function runWithViewTransition(
         updateDom();
       });
     });
-    if (options?.focusSelector) {
-      void transition.finished.finally(focusTarget).catch(() => undefined);
-    }
+    const finished = options?.focusSelector
+      ? transition.finished.finally(focusTarget)
+      : transition.finished;
+    return finished.then(
+      () => undefined,
+      () => undefined,
+    );
   } catch {
     updateDom();
     if (options?.focusSelector) {
       queueMicrotask(focusTarget);
     }
+    return Promise.resolve();
   }
 }

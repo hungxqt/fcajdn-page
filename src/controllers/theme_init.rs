@@ -2,8 +2,10 @@
 //!
 //! `frontend/index.html` loads it as a classic same-origin script before first paint, so it
 //! satisfies `script-src 'self'` without an inline script. The body is
-//! `frontend/src/theme/theme-init.js` with its single flag line rewritten from
-//! `settings.theme.ink_theme_enabled` (env `INK_THEME_ENABLED`).
+//! `frontend/src/theme/theme-init.js` with its single flag line rewritten from the admin runtime
+//! switch `ink_theme_enabled` (`services::feature_switches`, ADR-057 decision 13). The config value
+//! `settings.theme.ink_theme_enabled` (env `INK_THEME_ENABLED`) is only the initial value of the
+//! admin switch.
 
 use axum::{
     http::{header, StatusCode},
@@ -11,7 +13,7 @@ use axum::{
 };
 use loco_rs::prelude::*;
 
-use crate::settings::AppSettings;
+use crate::services::feature_switches::{self, FeatureSwitch};
 
 const TEMPLATE: &str = include_str!("../../frontend/src/theme/theme-init.js");
 
@@ -29,11 +31,11 @@ pub fn render(enabled: bool) -> String {
     }
 }
 
-/// `GET /theme-init.js`. `no-cache` makes browsers revalidate, so a flag flip applies on the
-/// next full page load.
+/// `GET /theme-init.js`. `no-cache` makes browsers revalidate, so a switch flip applies on the
+/// next full page load, with no restart.
 #[debug_handler]
 async fn show(State(ctx): State<AppContext>) -> Result<Response> {
-    let enabled = AppSettings::get(&ctx)?.theme.ink_theme_enabled;
+    let enabled = feature_switches::is_enabled(&ctx, FeatureSwitch::InkTheme).await;
     let mut response = (StatusCode::OK, render(enabled)).into_response();
     let headers = response.headers_mut();
     headers.insert(

@@ -44,6 +44,8 @@ function normalizeSettings(
       : { ...DEFAULT_VISIBILITY },
     technical_interests: Array.isArray(raw?.technical_interests) ? raw.technical_interests : [],
     legacy_import_suggestion: raw?.legacy_import_suggestion ?? null,
+    leaderboard_opt_in: Boolean(raw?.leaderboard_opt_in),
+    leaderboard_available: Boolean(raw?.leaderboard_available),
   };
 }
 
@@ -120,13 +122,21 @@ export function MemberProfileSettingsSection({
   const [visibility, setVisibility] = useState<MemberProfileVisibilityView>({
     ...DEFAULT_VISIBILITY,
   });
+  const [leaderboardOptIn, setLeaderboardOptIn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // The opt-in can only change while the profile is (or becomes) public; while it is private the
+  // switch shows the stored choice and the PATCH leaves it alone (design 3.9, 5.2).
+  const leaderboardEditable = settings.leaderboard_available && publicEnabled;
+  const shownLeaderboardOptIn = leaderboardEditable ? leaderboardOptIn : settings.leaderboard_opt_in;
+  const leaderboardChanged = leaderboardEditable && leaderboardOptIn !== settings.leaderboard_opt_in;
+
   const dirty = publicEnabled !== settings.public_profile_enabled
+    || leaderboardChanged
     || memberBio.trim() !== (settings.member_bio ?? '').trim()
     || JSON.stringify(interestTags) !== JSON.stringify(settings.interest_tags)
     || JSON.stringify(expertiseTags) !== JSON.stringify(settings.expertise_tags)
@@ -144,6 +154,7 @@ export function MemberProfileSettingsSection({
     setInterestTags(next.interest_tags);
     setExpertiseTags(next.expertise_tags);
     setVisibility(next.visibility);
+    setLeaderboardOptIn(next.leaderboard_opt_in);
   }
 
   useEffect(() => {
@@ -221,6 +232,7 @@ export function MemberProfileSettingsSection({
         interest_tags: interestTags,
         expertise_tags: expertiseTags,
         visibility,
+        ...(leaderboardChanged ? { leaderboard_opt_in: leaderboardOptIn } : {}),
       });
       applySettingsToForm(normalizeSettings(updated, userId));
       setSaveMessage(
@@ -320,6 +332,50 @@ export function MemberProfileSettingsSection({
               />
             </span>
           </div>
+
+          {settings.leaderboard_available ? (
+            <div className="member-switch-row">
+              <div>
+                <label
+                  htmlFor="member-leaderboard-toggle"
+                  className="text-sm font-medium text-text-strong"
+                >
+                  Show me on the community leaderboard
+                </label>
+                <p id="member-leaderboard-consent" className="m-0 text-xs text-text-muted">
+                  Off by default. When on, your name, avatar, total points, rank, events contributed,
+                  points breakdown and contribution history (event titles, topic titles and activity
+                  types) become public, even if you hide attendance or speaking history below. Q&amp;A
+                  question text is never shown. Making your profile private hides you at once and keeps
+                  this choice, so turning the profile back on lists you again.
+                </p>
+                {!publicEnabled ? (
+                  <p id="member-leaderboard-hint" className="m-0 mt-1 text-xs text-text-muted">
+                    Hidden while your profile is private
+                  </p>
+                ) : null}
+              </div>
+              <span className="member-switch-control">
+                <input
+                  id="member-leaderboard-toggle"
+                  type="checkbox"
+                  role="switch"
+                  checked={shownLeaderboardOptIn}
+                  aria-describedby={
+                    publicEnabled
+                      ? 'member-leaderboard-consent'
+                      : 'member-leaderboard-hint member-leaderboard-consent'
+                  }
+                  disabled={loading || saving || saveBlocked || !publicEnabled}
+                  className="member-switch-input"
+                  onChange={(e) => {
+                    setLeaderboardOptIn(e.target.checked);
+                    setSaveMessage(null);
+                  }}
+                />
+              </span>
+            </div>
+          ) : null}
 
           {canImportSuggestion ? (
             <Alert

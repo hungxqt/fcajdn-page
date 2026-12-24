@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { assertCleanPage, assertNoHorizontalOverflow, attachCspAndErrorGuards, fillDateTime } from './helpers';
+import { BASE_URL, assertCleanPage, assertNoHorizontalOverflow, attachCspAndErrorGuards, fillDateTime } from './helpers';
 
-const origin = 'http://127.0.0.1:5150';
+// The app under test (E2E_BASE_URL, default http://127.0.0.1:5150); every other origin is blocked.
+const origin = new URL(BASE_URL).origin;
 const eventId = 'cloud-day';
 const eventTitle = 'Cloud Day: Designing Resilient Serverless Applications in Central Vietnam';
 const start = new Date(Date.now() + 14 * 86_400_000).toISOString();

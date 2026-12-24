@@ -32,6 +32,11 @@ export const ROUTES: RouteSpec[] = [
   { slug: 'certificates', path: '/certificates', roles: ['guest'] },
   { slug: 'speaker', path: '/speakers/{speaker}', roles: ['guest'] },
   { slug: 'member', path: '/members/{member}', roles: ['guest'] },
+  { slug: 'leaderboard', path: '/leaderboard', roles: ['guest', 'user'] },
+  // Fixture months (visual/README.md "Seed data"): January 2001 has no rows, February 2001 two members.
+  { slug: 'leaderboard-empty', path: '/leaderboard?period=month&year=2001&month=1', roles: ['guest'] },
+  { slug: 'leaderboard-two-members', path: '/leaderboard?period=month&year=2001&month=2', roles: ['guest'] },
+  { slug: 'member-contributions', path: '/members/{leaderMember}/contributions', roles: ['guest'] },
   { slug: 'not-found', path: '/does-not-exist', roles: ['guest'] },
   { slug: 'forgot-password', path: '/forgot-password', roles: ['guest'] },
   { slug: 'account-suspended', path: '/account-suspended', roles: ['guest'] },
@@ -84,6 +89,7 @@ export const ROUTES: RouteSpec[] = [
   { slug: 'admin-notifications', path: '/admin/notifications', roles: ['admin'] },
   { slug: 'admin-chatops', path: '/admin/chatops', roles: ['admin'] },
   { slug: 'admin-settings', path: '/admin/settings', roles: ['admin'] },
+  { slug: 'admin-contributions', path: '/admin/contributions', roles: ['admin'] },
   { slug: 'admin-health', path: '/admin/health', roles: ['admin'] },
   { slug: 'admin-audit-logs', path: '/admin/audit-logs', roles: ['admin'] },
 ];

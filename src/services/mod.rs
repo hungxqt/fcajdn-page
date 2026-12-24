@@ -16,6 +16,7 @@ pub mod avatars;
 pub mod badges;
 pub mod chatops;
 pub mod check_in_kiosk;
+pub mod contributions;
 pub mod cookies;
 pub mod csrf;
 pub mod data_export;
@@ -76,6 +77,8 @@ pub mod user_notifications;
 pub mod venue_maps;
 pub mod volunteers;
 pub mod webauthn;
+
+pub mod feature_switches;
 
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, QuerySelect, TransactionTrait,

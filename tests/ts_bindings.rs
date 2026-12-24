@@ -27,6 +27,28 @@ use event_platform::{
     models::event_volunteer_roles::VolunteerRoleStatus,
     models::sponsors::{CommunityPartnerTier, EventSponsorTier, SponsorStatus},
     services::name_badges::BadgeRoleKind,
+    views::contributions::{
+        AdminContributionAccessView, AdminContributionBulkAwardResultView,
+        AdminContributionBulkCandidateView, AdminContributionBulkPreviewMemberView,
+        AdminContributionBulkPreviewView, AdminContributionBulkTotalsView,
+        AdminContributionEntryRefView, AdminContributionEntryView, AdminContributionEventRefView,
+        AdminContributionEvidenceUploadView, AdminContributionEvidenceView,
+        AdminContributionHolderView, AdminContributionKindTotalView,
+        AdminContributionMemberRowView, AdminContributionMemberSummaryView,
+        AdminContributionMemberView, AdminContributionNegativeBalanceView,
+        AdminContributionOperationRefView, AdminContributionOperationResultView,
+        AdminContributionOperationView, AdminContributionQueueItemView, AdminContributionQueueView,
+        AdminContributionRescoreFallbackView, AdminContributionRescorePreviewView,
+        AdminContributionRescoreResultView, AdminContributionRescoreRowView,
+        AdminContributionRuleView, AdminContributionRunView, AdminContributionSourceView,
+        AdminContributionUserRefView, AdminFeatureSwitchAuditView, AdminFeatureSwitchRolloutView,
+        AdminFeatureSwitchView, AdminFeatureSwitchesView, ContributionAdjustmentsView,
+        ContributionBadgeView, ContributionBreakdownItemView, ContributionHistoryEventView,
+        ContributionHistoryItemView, ContributionHistoryTopicView, ContributionHistoryView,
+        ContributionMemberRefView, ContributionRuleSummaryView, ContributionSummaryView,
+        ContributionTrendPointView, ContributionsConfigView, LeaderboardEntryView,
+        LeaderboardPeriodView, LeaderboardRangeView, LeaderboardView, LeaderboardViewerView,
+    },
     views::{
         accounts::{
             AccountListResponse, AccountMemberView, AccountUserBriefView,
@@ -292,6 +314,10 @@ fn export_bindings() {
         &mut expected_files,
     );
     export_type::<event_platform::services::data_export::ExportMemberProfileView>(
+        &cfg,
+        &mut expected_files,
+    );
+    export_type::<event_platform::services::data_export::ExportCommunityContributionsView>(
         &cfg,
         &mut expected_files,
     );
@@ -1027,6 +1053,59 @@ fn export_bindings() {
     export_type::<AdminRealtimeAuditEntryView>(&cfg, &mut expected_files);
     export_type::<AdminRealtimeSettingsView>(&cfg, &mut expected_files);
 
+    // views::contributions
+    export_type::<AdminContributionAccessView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionUserRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEventRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionHolderView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionMemberRowView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionKindTotalView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionMemberView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionMemberSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEvidenceView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionOperationRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEntryView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionSourceView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionNegativeBalanceView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionOperationView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRunView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionQueueItemView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionQueueView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRuleView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEntryRefView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionOperationResultView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkCandidateView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkPreviewMemberView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkTotalsView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkPreviewView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionBulkAwardResultView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescoreRowView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescoreFallbackView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescorePreviewView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionRescoreResultView>(&cfg, &mut expected_files);
+    export_type::<AdminContributionEvidenceUploadView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchRolloutView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchAuditView>(&cfg, &mut expected_files);
+    export_type::<AdminFeatureSwitchesView>(&cfg, &mut expected_files);
+    export_type::<ContributionMemberRefView>(&cfg, &mut expected_files);
+    export_type::<ContributionRuleSummaryView>(&cfg, &mut expected_files);
+    export_type::<ContributionsConfigView>(&cfg, &mut expected_files);
+    export_type::<LeaderboardPeriodView>(&cfg, &mut expected_files);
+    export_type::<LeaderboardEntryView>(&cfg, &mut expected_files);
+    export_type::<LeaderboardRangeView>(&cfg, &mut expected_files);
+    export_type::<LeaderboardViewerView>(&cfg, &mut expected_files);
+    export_type::<LeaderboardView>(&cfg, &mut expected_files);
+    export_type::<ContributionBadgeView>(&cfg, &mut expected_files);
+    export_type::<ContributionBreakdownItemView>(&cfg, &mut expected_files);
+    export_type::<ContributionAdjustmentsView>(&cfg, &mut expected_files);
+    export_type::<ContributionTrendPointView>(&cfg, &mut expected_files);
+    export_type::<ContributionSummaryView>(&cfg, &mut expected_files);
+    export_type::<ContributionHistoryEventView>(&cfg, &mut expected_files);
+    export_type::<ContributionHistoryTopicView>(&cfg, &mut expected_files);
+    export_type::<ContributionHistoryItemView>(&cfg, &mut expected_files);
+    export_type::<ContributionHistoryView>(&cfg, &mut expected_files);
+
     // Normalize line endings to LF across all generated files and forbid `bigint`
     let mut actual_files = BTreeSet::new();
     for entry in fs::read_dir(&out_dir).expect("read generated dir") {
@@ -1270,9 +1349,76 @@ fn export_bindings() {
     let export_member = read_gen("ExportMemberProfileView.ts");
     assert!(export_member.contains("public_profile_enabled: boolean"));
     assert!(export_view.contains("member_profile: ExportMemberProfileView"));
+    assert!(export_view.contains("community_contributions: ExportCommunityContributionsView"));
+    let export_contrib = read_gen("ExportCommunityContributionsView.ts");
+    assert!(export_contrib.contains("leaderboard_opt_in: boolean"));
+    assert!(!export_contrib.contains("internal_reason"));
+
+    let member_settings = read_gen("MemberProfileSettingsView.ts");
+    assert!(member_settings.contains("leaderboard_opt_in: boolean"));
+    assert!(member_settings.contains("leaderboard_available: boolean"));
+    let member_patch = read_gen("UpdateMemberProfileParams.ts");
+    assert!(member_patch.contains("leaderboard_opt_in?: boolean"));
 
     let speaker_portfolio = read_gen("SpeakerPortfolioView.ts");
     assert!(speaker_portfolio.contains("public_member_profile_url: string | null"));
+
+    // Public contribution views (ADR-057, design 4.10, AC 22): no internal fields.
+    for name in [
+        "ContributionMemberRefView.ts",
+        "ContributionRuleSummaryView.ts",
+        "ContributionsConfigView.ts",
+        "LeaderboardPeriodView.ts",
+        "LeaderboardEntryView.ts",
+        "LeaderboardRangeView.ts",
+        "LeaderboardViewerView.ts",
+        "LeaderboardView.ts",
+        "ContributionBadgeView.ts",
+        "ContributionBreakdownItemView.ts",
+        "ContributionAdjustmentsView.ts",
+        "ContributionTrendPointView.ts",
+        "ContributionSummaryView.ts",
+        "ContributionHistoryEventView.ts",
+        "ContributionHistoryTopicView.ts",
+        "ContributionHistoryItemView.ts",
+        "ContributionHistoryView.ts",
+    ] {
+        let public_view = read_gen(name);
+        for forbidden in [
+            "internal_reason",
+            "evidence",
+            "operation",
+            "actor",
+            "email",
+            "system_reason",
+        ] {
+            assert!(
+                !public_view.contains(forbidden),
+                "public view {name} must not carry `{forbidden}`:\n{public_view}"
+            );
+        }
+    }
+    assert!(read_gen("ContributionSummaryView.ts").contains("all_time_rank: number | null"));
+    assert!(!read_gen("ContributionSummaryView.ts").contains("as_of:"));
+    assert!(read_gen("ContributionHistoryItemView.ts").contains("replaces_earlier_entry: boolean"));
+    assert!(read_gen("LeaderboardView.ts").contains("snapshot_expired: boolean"));
+    let replacement = event_platform::views::contributions::ContributionHistoryItemView {
+        id: uuid::Uuid::nil(),
+        contributed_on: "2026-01-07".into(),
+        kind: "special_contribution".into(),
+        label: "Special contribution".into(),
+        points: 35,
+        status: "counted".into(),
+        reversed_on: None,
+        replaces_earlier_entry: false,
+        description: None,
+        event: None,
+        topic: None,
+    };
+    let serialized = serde_json::to_value(&replacement).unwrap();
+    assert_eq!(serialized["replaces_earlier_entry"], false);
+    let keys: Vec<&String> = serialized.as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 11);
 
     let _ = out_dir;
 }

@@ -237,6 +237,72 @@ pub async fn read_photo_upload_parts(
     })
 }
 
+/// One uploaded part of [`read_single_upload_part`]: its declared base MIME type (lowercase, one
+/// of the accepted values), the part's file name as sent, and its bytes.
+#[derive(Debug)]
+pub struct UploadPart {
+    pub content_type: &'static str,
+    pub filename: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+/// Stream a `multipart/form-data` body expecting exactly one part named `file` whose declared
+/// MIME type is one of `accept` (generic counterpart of [`read_single_avatar_part`]).
+///
+/// Rejects missing/extra/unknown parts with `400 invalid_request`, a missing or unlisted part
+/// MIME with `415 unsupported_media_type`, and a part over `max_size_bytes` (or a body over the
+/// route limit) with `413 payload_too_large`.
+pub async fn read_single_upload_part(
+    req: Request,
+    ctx: &AppContext,
+    max_size_bytes: usize,
+    accept: &[&'static str],
+) -> Result<UploadPart, AppError> {
+    let mut multipart = Multipart::from_request(req, ctx)
+        .await
+        .map_err(|e| map_multipart_rejection(&e))?;
+
+    let mut part: Option<UploadPart> = None;
+
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| map_multipart_err(&e))?
+    {
+        if field.name() != Some("file") {
+            return Err(AppError::InvalidRequest(
+                "unexpected multipart field".to_string(),
+            ));
+        }
+        if part.is_some() {
+            return Err(AppError::InvalidRequest(
+                "multiple file parts are not allowed".to_string(),
+            ));
+        }
+        let declared = field
+            .content_type()
+            .and_then(|raw| raw.split(';').next())
+            .map(|base| base.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let content_type = accept
+            .iter()
+            .copied()
+            .find(|candidate| *candidate == declared)
+            .ok_or(AppError::UnsupportedMediaType)?;
+        let filename = field.file_name().map(ToOwned::to_owned);
+        let bytes =
+            read_bounded_field_bytes(&mut field, max_size_bytes, || AppError::PayloadTooLarge)
+                .await?;
+        part = Some(UploadPart {
+            content_type,
+            filename,
+            bytes,
+        });
+    }
+
+    part.ok_or_else(|| AppError::InvalidRequest("missing file part".to_string()))
+}
+
 /// Stream a `multipart/form-data` body expecting exactly one part named `file`.
 ///
 /// Rejects missing/extra/unknown parts with `400 invalid_request`, unsupported/missing part MIME

@@ -25,7 +25,7 @@ export default defineConfig({
       // The theme-relevant specs again with a dark OS: the default System preference resolves to Ink.
       name: 'chromium-ink',
       use: { ...devices['Desktop Chrome'], colorScheme: 'dark' },
-      testMatch: /(csp-and-routes|mobile-viewport|share-cards|live-polls|lucky-draw|kiosk-and-badges|feedback-qr\.mock|multi-account)\.spec\.ts/,
+      testMatch: /(csp-and-routes|mobile-viewport|share-cards|live-polls|lucky-draw|kiosk-and-badges|feedback-qr\.mock|multi-account|leaderboard|admin-feature-switches)\.spec\.ts/,
     },
   ],
 });

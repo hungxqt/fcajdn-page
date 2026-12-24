@@ -1177,6 +1177,40 @@ pub fn can_export_badges(
     }
     can_configure_kiosk(actor, actor_email_verified, staff_role)
 }
+
+/// No admin creates, reverses, replaces or credits contribution rows for themselves, and a
+/// re-score touching the actor's rows is refused for that actor (FR-PTS-23, design 5.4). Used by
+/// every admin write path, the bulk preview and the re-score preview.
+#[must_use]
+pub const fn can_adjust_contributions(actor_id: i64, member_id: i64) -> bool {
+    actor_id != member_id
+}
+
+/// Publicly eligible for the community leaderboard (FR-LB-01, design 4.11): an active account
+/// with a public profile that opted in. The Rust mirror of
+/// `services::contributions::PUBLIC_ELIGIBILITY_SQL`, for non-SQL paths and the viewer reason.
+#[must_use]
+pub fn is_publicly_listed(
+    status: AccountStatus,
+    public_profile_enabled: bool,
+    opted_in: bool,
+) -> bool {
+    status == AccountStatus::Active && public_profile_enabled && opted_in
+}
+
+#[cfg(test)]
+mod leaderboard_listing_tests {
+    use super::*;
+
+    #[test]
+    fn only_active_public_opted_in_members_are_listed() {
+        assert!(is_publicly_listed(AccountStatus::Active, true, true));
+        assert!(!is_publicly_listed(AccountStatus::Active, false, true));
+        assert!(!is_publicly_listed(AccountStatus::Active, true, false));
+        assert!(!is_publicly_listed(AccountStatus::Suspended, true, true));
+        assert!(!is_publicly_listed(AccountStatus::Deactivated, true, true));
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

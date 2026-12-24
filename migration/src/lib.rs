@@ -90,6 +90,7 @@ mod m20262104_000001_post_event_followup_notifications;
 mod m20262105_000001_add_system_feature_flags;
 mod m20262106_000001_default_realtime_disabled;
 
+mod m20261221_035136_add_community_contributions;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -182,6 +183,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20262106_000001_default_realtime_disabled::Migration),
             Box::new(m20261216_172918_events_live_engagement_flag::Migration),
             Box::new(m20261218_061301_add_account_session_groups::Migration),
+            Box::new(m20261221_035136_add_community_contributions::Migration),
             // inject-above (do not remove this comment)
         ]
     }

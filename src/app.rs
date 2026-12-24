@@ -91,6 +91,11 @@ impl Hooks for App {
         ctx.shared_store.insert(std::sync::Arc::new(realtime_hub));
         ctx.shared_store
             .insert(std::sync::Arc::new(realtime_config));
+        let feature_switches =
+            crate::services::feature_switches::FeatureSwitches::load_at_boot(&ctx.db, &settings)
+                .await?;
+        ctx.shared_store
+            .insert(std::sync::Arc::new(feature_switches));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
         ctx.shared_store.insert(std::sync::Arc::new(
             crate::services::metrics::MetricsSnapshotCache::default(),
@@ -112,6 +117,7 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::community_leaderboard::routes())
             .add_route(controllers::offline_check_ins::routes())
             .add_route(controllers::accounts::routes())
             .add_route(controllers::metrics::routes())
@@ -196,6 +202,8 @@ impl Hooks for App {
             .add_route(controllers::avatars::routes(ctx))
             .add_route(controllers::brand::routes())
             .add_route(controllers::networking_directory::routes())
+            .add_route(controllers::admin_contributions::routes())
+            .add_route(controllers::admin_feature_switches::routes())
             .add_route(api_fallback_routes())
     }
 
@@ -205,7 +213,12 @@ impl Hooks for App {
         crate::client_ip::middleware_stack(ctx)
     }
 
-    async fn after_routes(router: axum::Router, _ctx: &AppContext) -> Result<axum::Router> {
+    async fn after_routes(router: axum::Router, ctx: &AppContext) -> Result<axum::Router> {
+        // Server start only (Loco runs this hook when it builds the HTTP router): one warning per
+        // runtime switch whose env value differs from the admin setting.
+        crate::services::feature_switches::warn_env_mismatch(ctx);
+        // Server start only: the board and admin SSE notices for ledger writes from any process.
+        crate::services::contributions::notice_watcher::spawn(ctx.clone());
         // Every 503 and fallback 429 gets `Retry-After: 1`: Loco's `CustomError` cannot carry headers.
         Ok(router.layer(axum::middleware::map_response(
             crate::errors::retry_after_headers,
@@ -245,6 +258,10 @@ impl Hooks for App {
         tasks.register(
             tasks::release_expired_rsvp_reconfirmations::ReleaseExpiredRsvpReconfirmations,
         );
+        tasks.register(tasks::contribution_access::ContributionAccess);
+        tasks.register(tasks::contribution_evidence_cleanup::ContributionEvidenceCleanup);
+        tasks.register(tasks::contributions_backfill::ContributionsBackfill);
+        tasks.register(tasks::contributions_reconcile::ContributionsReconcile);
         // tasks-inject (do not remove)
         tasks.register(tasks::chatops_sweep::ChatopsSweep);
         tasks.register(tasks::chatops_threshold_sweep::ChatopsThresholdSweep);
@@ -300,6 +317,33 @@ impl Hooks for App {
             Ok(())
         }
 
+        // Community contribution tables (ADR-057), child first. The eight seed rules
+        // (`created_by IS NULL`) and the ledger state row stay; the counters go back to 0/0.
+        let contributions_exist = ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT to_regclass('contribution_entries') IS NOT NULL AS exists",
+            ))
+            .await?
+            .is_some_and(|row| row.try_get::<bool>("", "exists").unwrap_or(false));
+        if contributions_exist {
+            ctx.db
+                .execute_unprepared(
+                    "DELETE FROM contribution_evidence;
+                     DELETE FROM contribution_entries;
+                     DELETE FROM contribution_reconcile_queue;
+                     DELETE FROM contribution_rules WHERE created_by IS NOT NULL;
+                     DELETE FROM contribution_operations;
+                     DELETE FROM contribution_backfill_runs;
+                     DELETE FROM member_leaderboard_settings;
+                     DELETE FROM admin_capability_grants;
+                     UPDATE contribution_ledger_state
+                        SET revision = 0, public_revision = 0, updated_at = now()
+                      WHERE id = 1;",
+                )
+                .await?;
+        }
         truncate_if_exists(
             &ctx.db,
             "resource_access_counters",

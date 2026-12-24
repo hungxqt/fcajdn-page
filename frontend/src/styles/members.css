@@ -33,6 +33,29 @@
   font-size: 1.5rem;
 }
 
+.member-avatar--xl {
+  width: 6rem;
+  height: 6rem;
+  font-size: 1.5rem;
+}
+
+/* Honor ring for all-time ranks 1-3 (ADR-057 owner-approved color exception; never decorative). */
+.member-avatar--honor {
+  border-width: 2px;
+}
+
+.member-avatar--honor-1 {
+  border-color: var(--color-honor-gold);
+}
+
+.member-avatar--honor-2 {
+  border-color: var(--color-honor-silver);
+}
+
+.member-avatar--honor-3 {
+  border-color: var(--color-honor-bronze);
+}
+
 .member-avatar-img {
   width: 100%;
   height: 100%;

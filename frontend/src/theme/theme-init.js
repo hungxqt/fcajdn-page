@@ -1,6 +1,6 @@
 // Theme init, loaded by index.html as a classic <script src="/theme-init.js"> before first paint
 // (CSP script-src 'self', no inline script). GET /theme-init.js (src/controllers/theme_init.rs)
-// serves this file with the flag line below rewritten from settings.theme.ink_theme_enabled.
+// serves this file with the flag line below rewritten from the admin switch ink_theme_enabled.
 // Keep it ES2017: no import/export, no globals, never throw. src/lib/theme takes over after load.
 (function () {
   var inkTheme = 'enabled'; // @server-flag

@@ -38,6 +38,7 @@ const STEP_UP_ACTION_DESCRIPTIONS: Record<string, string> = {
   oauth_unlink: 'Verify your identity before unlinking Google Sign-In.',
   password_remove: 'Verify your identity before removing your local password.',
   password_set: 'Verify your identity before setting a local password.',
+  admin_security_action: 'Verify your identity before changing contribution points or a protected admin setting.',
 };
 
 interface StepUpModalProps {

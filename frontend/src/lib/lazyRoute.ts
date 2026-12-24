@@ -86,3 +86,57 @@ export function lazyNamed<TKey extends string, TProps>(
     return { default: mod[exportName] as unknown as ReactLazyComponent };
   }) as unknown as LazyExoticComponent<ComponentType<TProps>>;
 }
+
+export interface PreloadableLazyComponent<TProps> {
+  Component: LazyExoticComponent<ComponentType<TProps>>;
+  /** Imports the chunk once and keeps the module; later calls reuse it. */
+  preload: () => Promise<ComponentType<TProps>>;
+}
+
+/**
+ * Like `lazyNamed`, plus a `preload()` that imports the chunk ahead of rendering. Once the
+ * module is kept, the lazy factory returns a synchronous thenable: React's lazy initializer
+ * reads the status right after calling `then`, so the component renders without suspending
+ * (for example inside a view transition's `flushSync`).
+ */
+export function lazyNamedWithPreload<TKey extends string, TProps>(
+  loader: () => Promise<{ [K in TKey]: ComponentType<TProps> }>,
+  exportName: TKey,
+): PreloadableLazyComponent<TProps> {
+  let kept: ComponentType<TProps> | null = null;
+  let pending: Promise<ComponentType<TProps>> | null = null;
+
+  const preload = (): Promise<ComponentType<TProps>> => {
+    if (kept) return Promise.resolve(kept);
+    if (!pending) {
+      pending = loader().then(
+        (mod) => {
+          kept = mod[exportName];
+          return kept;
+        },
+        (err: unknown) => {
+          pending = null;
+          throw err;
+        },
+      );
+    }
+    return pending;
+  };
+
+  const Component = lazy(() => {
+    if (kept) {
+      const moduleObject = { default: kept as unknown as ReactLazyComponent };
+      const syncThenable = {
+        then(onFulfilled: (value: typeof moduleObject) => unknown) {
+          onFulfilled(moduleObject);
+        },
+      };
+      return syncThenable as unknown as Promise<{ default: ReactLazyComponent }>;
+    }
+    return preload().then((component) => ({
+      default: component as unknown as ReactLazyComponent,
+    }));
+  }) as unknown as LazyExoticComponent<ComponentType<TProps>>;
+
+  return { Component, preload };
+}

@@ -12,6 +12,7 @@ import {
   QrCode,
   ScrollText,
   Settings,
+  Trophy,
   UserCheck,
   Users,
   Webhook,
@@ -23,6 +24,8 @@ export interface AdminNavItem {
   path: string;
   icon: LucideIcon;
   match: (pathname: string) => boolean;
+  /** Shown only to admins who hold at least one capability of this kind (ADR-057, R3-3). */
+  requires?: 'contributions';
 }
 
 export interface AdminNavGroup {
@@ -121,6 +124,13 @@ export const adminNavGroups: AdminNavGroup[] = [
         path: '/admin/resources',
         icon: BookOpen,
         match: matchesSection('resources'),
+      },
+      {
+        label: 'Contributions',
+        path: '/admin/contributions',
+        icon: Trophy,
+        match: matchesSection('contributions'),
+        requires: 'contributions',
       },
     ],
   },
