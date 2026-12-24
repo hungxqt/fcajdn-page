@@ -52,3 +52,6 @@ vulnerabilities:
   - id: CVE-2026-91094
     expired_at: 2027-02-16
     statement: "Debian bookworm dpkg 1.21.23 marks quilt-patch symlink traversal fix_deferred (no fixed package); dpkg runs only at image build time via apt-get, the runtime image never unpacks source packages or invokes dpkg, and the container runs as non-root UID 10001 with read_only rootfs, cap_drop ALL and no-new-privileges."
+  - id: CVE-2026-146838
+    expired_at: 2027-03-24
+    statement: "Debian bookworm glibc libc6/libc-bin 2.36-9+deb12u15 is vulnerable with no fixed package (fixed only in forky/sid 2.44-6; trixie marked no-dsa). The overflow needs wcrtomb/wcsrtombs under the CP1255 charset, which only the yi_US locale uses; the runtime image installs no locales package and sets no LANG/LC_*, so only the C/POSIX locale exists, and event_platform-cli does all charset conversion in pure Rust (encoding_rs, charset) without glibc wide-character APIs."
